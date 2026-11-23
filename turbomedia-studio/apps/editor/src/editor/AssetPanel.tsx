@@ -7,6 +7,7 @@ import { notify, notifyError } from '../components/notify';
 import { createEmbedAsset, importFiles } from '../services/assetImport';
 import { replaceAssetFile } from '../services/replaceAsset';
 import { useAssetUrlsVersion, useEditor, useSession } from '../state/context';
+import { RecordDialog } from './RecordDialog';
 
 /** Type MIME interne du glisser-déposer d'un asset vers le canvas. */
 export const ASSET_DRAG_TYPE = 'application/x-turbomedia-asset';
@@ -31,6 +32,7 @@ export function AssetPanel() {
   const [busy, setBusy] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
+  const [recordOpen, setRecordOpen] = useState(false);
   const [replacing, setReplacing] = useState<Asset | null>(null);
 
   const register = async (list: Asset[]) => {
@@ -52,6 +54,14 @@ export function AssetPanel() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Enregistrement micro : asset ajouté comme pour un import, calque inséré à l'instant où l'enregistrement a démarré. */
+  const onRecorded = (asset: Asset, start: number) => {
+    void register([asset]);
+    actions.insertAssetLayerAt(asset, start);
+    setRecordOpen(false);
+    notify(`« ${asset.name} » enregistré`, 'success');
   };
 
   const onDrop = (e: DragEvent) => {
@@ -120,6 +130,9 @@ export function AssetPanel() {
         <button type="button" onClick={() => setEmbedOpen(true)} title="Ressource embarquée par URL (YouTube, page web…)">
           URL
         </button>
+        <button type="button" onClick={() => setRecordOpen(true)} title="Enregistrer une voix off ou un dialogue depuis le micro">
+          🎙 Micro
+        </button>
         <button type="button" onClick={() => actions.addTextLayer()} title="Nouveau calque texte (T)">
           Texte
         </button>
@@ -179,6 +192,7 @@ export function AssetPanel() {
       </ul>
 
       {embedOpen && <EmbedDialog onClose={() => setEmbedOpen(false)} onCreate={(asset) => void register([asset]).then(() => setEmbedOpen(false))} />}
+      {recordOpen && <RecordDialog onClose={() => setRecordOpen(false)} onCreate={onRecorded} />}
     </aside>
   );
 }

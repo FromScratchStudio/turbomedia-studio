@@ -270,3 +270,19 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .mixer__effects-toggle { width: 100%; text-align: left; background: transparent; border: 0; color: var(--text-muted); padding: 6px 0; margin-top: 4px; border-top: 1px solid var(--border); }
 .mixer__channel .inspector__section { padding: 8px 0; border-bottom: none; }
 .mixer__channel .field-row { gap: 6px; }
+
+/* ─── Enregistrement micro ───────────────────────────────────────────────── */
+.recorder__transport { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.recorder__transport-time { font-variant-numeric: tabular-nums; color: var(--text); }
+.recorder { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 8px 0; }
+.recorder__status { display: flex; align-items: center; gap: 8px; font-size: 20px; font-variant-numeric: tabular-nums; }
+.recorder__dot { width: 12px; height: 12px; border-radius: 50%; background: var(--danger); animation: recorder-pulse 1.2s ease-in-out infinite; }
+.recorder__time { color: var(--text); }
+.recorder__meter { width: 100%; max-width: 280px; height: 6px; border-radius: 3px; background: var(--bg-input); overflow: hidden; }
+.recorder__meter-fill { height: 100%; background: var(--success); transition: width 60ms linear; }
+.recorder__error { color: var(--danger); }
+.recorder audio { width: 100%; max-width: 320px; }
+@keyframes recorder-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}

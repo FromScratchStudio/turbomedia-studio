@@ -62,6 +62,15 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
       insertLayer(layer);
     },
 
+    /** Comme `addAssetLayer`, mais à un instant précis plutôt qu'à la tête de lecture courante
+     *  (ex. un enregistrement micro démarré pendant la lecture, dont le calque doit commencer
+     *  là où l'enregistrement a réellement débuté, pas là où la tête se trouve à la validation). */
+    insertAssetLayerAt(asset: Asset, start: number) {
+      const { project } = store.getState();
+      const layer = createLayerForAsset(asset, project.stage, { start, end: currentSequence().duration });
+      insertLayer(layer);
+    },
+
     addTextLayer() {
       insertLayer(createTextLayer(store.getState().project.stage, insertionRange()));
     },
