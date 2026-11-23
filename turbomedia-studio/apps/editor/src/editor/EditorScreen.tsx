@@ -6,6 +6,7 @@ import { Autosaver } from '../state/autosave';
 import { PlaybackClock } from '../state/clock';
 import { selectSequence, SessionProvider, type EditorSession } from '../state/context';
 import { EditorStore } from '../state/store';
+import { ThumbnailCache } from '../state/thumbnails';
 import type { OpenedProject, StorageMode } from '../storage/types';
 import { AssetPanel } from './AssetPanel';
 import { ExportDialog } from './ExportDialog';
@@ -33,6 +34,7 @@ function createSession(opened: OpenedProject, mode: StorageMode): { session: Edi
     store,
     clock,
     assetUrls: new AssetUrlCache(opened.files),
+    thumbnails: new ThumbnailCache(),
     actions: createActions(store, clock),
     saveNow: () => autosaver.flush(),
   };

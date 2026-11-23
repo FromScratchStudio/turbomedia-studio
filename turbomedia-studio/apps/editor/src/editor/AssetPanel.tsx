@@ -22,7 +22,7 @@ const REPLACE_ACCEPT: Record<Asset['type'], string> = {
 };
 
 export function AssetPanel() {
-  const { store, files, assetUrls, actions } = useSession();
+  const { store, files, assetUrls, thumbnails, actions } = useSession();
   const assets = useEditor((s) => s.project.assets);
   const sequences = useEditor((s) => s.project.sequences);
   useAssetUrlsVersion();
@@ -88,6 +88,7 @@ export function AssetPanel() {
       const update = await replaceAssetFile(asset, file, files);
       store.updateProject((p) => replaceAssetRecord(p, asset.id, update));
       assetUrls.invalidate([oldSrc, update.src]);
+      thumbnails.invalidate([oldSrc, update.src]);
       await assetUrls.load([{ ...asset, src: update.src }]);
       notify(`« ${asset.name} » remplacé`, 'success');
     } catch (error) {

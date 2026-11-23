@@ -5,6 +5,7 @@ import type { EditorActions } from './actions';
 import type { AssetUrlCache } from './assetUrls';
 import type { ClockSnapshot, PlaybackClock } from './clock';
 import type { EditorState, EditorStore } from './store';
+import type { ThumbnailCache } from './thumbnails';
 
 export interface EditorSession {
   ref: ProjectRef;
@@ -13,6 +14,7 @@ export interface EditorSession {
   store: EditorStore;
   clock: PlaybackClock;
   assetUrls: AssetUrlCache;
+  thumbnails: ThumbnailCache;
   actions: EditorActions;
   /** Sauvegarde immédiate (Ctrl+S, sortie de l'éditeur). */
   saveNow: () => Promise<void>;
@@ -44,6 +46,11 @@ export function useClock(): ClockSnapshot {
 export function useAssetUrlsVersion(): number {
   const { assetUrls } = useSession();
   return useSyncExternalStore(assetUrls.subscribe, assetUrls.getVersion);
+}
+
+export function useThumbnailsVersion(): number {
+  const { thumbnails } = useSession();
+  return useSyncExternalStore(thumbnails.subscribe, thumbnails.getVersion);
 }
 
 export const selectSequence = (state: EditorState): Sequence =>

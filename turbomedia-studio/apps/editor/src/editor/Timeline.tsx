@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ANIMATABLE_PROPS,
   isAnimated,
@@ -12,13 +12,15 @@ import {
   updateMarker,
   removeMarker,
   type AnimatableProp,
+  type Asset,
   type Layer,
   type Sequence,
 } from '@turbomedia/core';
 import { startDrag } from '../components/drag';
 import { NumberField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
-import { selectSequence, useClock, useEditor, useSession, type EditorSession } from '../state/context';
+import { selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession, useThumbnailsVersion, type EditorSession } from '../state/context';
+import type { Thumbnail } from '../state/thumbnails';
 
 const LABEL_WIDTH = 230;
 const MIN_PPS = 10;
@@ -86,6 +88,8 @@ export function Timeline() {
   const session = useSession();
   const { clock, actions } = session;
   const sequence = useEditor(selectSequence);
+  const assets = useEditor((s) => s.project.assets);
+  const assetById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [pps, setPps] = useState(100);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -148,6 +152,7 @@ export function Timeline() {
             <LayerRows
               key={layer.id}
               layer={layer}
+              asset={layer.assetId ? assetById.get(layer.assetId) : undefined}
               scale={scale}
               expanded={expanded.has(layer.id)}
               onToggleExpanded={() => toggleExpanded(layer.id)}
@@ -251,6 +256,7 @@ function Ruler({ sequence, scale }: { sequence: Sequence; scale: Scale }) {
 
 interface LayerRowsProps {
   layer: Layer;
+  asset: Asset | undefined;
   scale: Scale;
   expanded: boolean;
   onToggleExpanded: () => void;
@@ -258,7 +264,7 @@ interface LayerRowsProps {
   isBack: boolean;
 }
 
-function LayerRows({ layer, scale, expanded, onToggleExpanded, isFront, isBack }: LayerRowsProps) {
+function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack }: LayerRowsProps) {
   const session = useSession();
   const { store, clock, actions } = session;
   const selectedLayerId = useEditor((s) => s.selectedLayerId);
@@ -266,6 +272,9 @@ function LayerRows({ layer, scale, expanded, onToggleExpanded, isFront, isBack }
   const selected = selectedLayerId === layer.id;
   const animatedProps = ANIMATABLE_PROPS.filter((p) => isAnimated(layer, p));
   const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
+  const thumb = useAssetThumbnail(asset);
+  const previewable = thumb?.kind === 'image' || thumb?.kind === 'video';
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   type BarMode = 'move' | 'start' | 'end';
   const dragBar = (e: ReactPointerEvent, mode: BarMode) => {
@@ -349,11 +358,16 @@ function LayerRows({ layer, scale, expanded, onToggleExpanded, isFront, isBack }
             className={`tl-bar tl-bar--${layer.kind}`}
             style={{ left: scale.toPx(layer.start), width: Math.max(4, scale.toPx(layer.end - layer.start)) }}
             onPointerDown={(e) => dragBar(e, 'move')}
+            onPointerEnter={(e) => previewable && setHover({ x: e.clientX, y: e.clientY })}
+            onPointerMove={(e) => previewable && setHover({ x: e.clientX, y: e.clientY })}
+            onPointerLeave={() => setHover(null)}
           >
+            <LayerThumb thumb={thumb} />
             <span className="tl-bar__edge tl-bar__edge--start" onPointerDown={(e) => dragBar(e, 'start')} />
             <span className="tl-bar__label">{layer.name}</span>
             <span className="tl-bar__edge tl-bar__edge--end" onPointerDown={(e) => dragBar(e, 'end')} />
           </div>
+          {hover && thumb && (thumb.kind === 'image' || thumb.kind === 'video') && <HoverPreview x={hover.x} y={hover.y} url={thumb.url} />}
           {keyframeTimes(layer).map((t) => (
             <span
               key={t}
@@ -384,5 +398,48 @@ function LayerRows({ layer, scale, expanded, onToggleExpanded, isFront, isBack }
           </div>
         ))}
     </>
+  );
+}
+
+// ─── Miniatures ───────────────────────────────────────────────────────────────
+
+const PEAK_BAR_WIDTH = 0.8;
+const HOVER_PREVIEW_OFFSET = 14;
+
+/** Résout (et déclenche la génération de) la miniature d'un asset ; `undefined` si pas encore prête. */
+function useAssetThumbnail(asset: Asset | undefined): Thumbnail | undefined {
+  const { assetUrls, thumbnails } = useSession();
+  useAssetUrlsVersion();
+  useThumbnailsVersion();
+  const url = asset ? assetUrls.resolve(asset) : '';
+
+  useEffect(() => {
+    if (asset && url) thumbnails.ensure(asset, url);
+  }, [asset, url, thumbnails]);
+
+  return asset ? thumbnails.resolve(asset) : undefined;
+}
+
+/** Image pour une image/vidéo (filmstrip tuilé), crêtes pour un son ; rien pour texte/embed/html. */
+function LayerThumb({ thumb }: { thumb: Thumbnail | undefined }) {
+  if (!thumb) return null;
+  if (thumb.kind === 'audio') {
+    return (
+      <svg className="tl-bar__waveform" viewBox={`0 0 ${thumb.peaks.length} 100`} preserveAspectRatio="none" aria-hidden>
+        {thumb.peaks.map((p, i) => (
+          <rect key={i} x={i} y={(100 - Math.max(4, p * 100)) / 2} width={PEAK_BAR_WIDTH} height={Math.max(4, p * 100)} />
+        ))}
+      </svg>
+    );
+  }
+  return <div className="tl-bar__thumb" style={{ backgroundImage: `url(${thumb.url})` }} />;
+}
+
+/** Aperçu agrandi suivant le curseur, affiché au survol d'un calque image/vidéo. */
+function HoverPreview({ x, y, url }: { x: number; y: number; url: string }) {
+  return (
+    <div className="tl-hover-preview" style={{ left: x, top: y - HOVER_PREVIEW_OFFSET }}>
+      <img src={url} alt="" />
+    </div>
   );
 }

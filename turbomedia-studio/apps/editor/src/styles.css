@@ -220,14 +220,30 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-bar--html, .tl-bar--embed { background: #2f4f6b; border-color: #3f74a0; }
 .tl-bar--text { background: #6b2f3d; border-color: #a03f59; }
 .tl-layer--selected .tl-bar { box-shadow: 0 0 0 1.5px var(--accent); }
-.tl-bar__label { flex: 1; padding: 0 8px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-.tl-bar__edge { width: 7px; align-self: stretch; cursor: ew-resize; flex: none; }
+.tl-bar__thumb, .tl-bar__waveform { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.tl-bar__thumb { background-repeat: repeat-x; background-position: left center; background-size: auto 100%; opacity: 0.55; }
+.tl-bar__waveform { opacity: 0.7; fill: #fff; }
+.tl-bar__label { position: relative; z-index: 1; flex: 1; padding: 0 8px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+.tl-bar__edge { position: relative; z-index: 1; width: 7px; align-self: stretch; cursor: ew-resize; flex: none; }
 .tl-bar__edge:hover { background: rgba(255, 255, 255, 0.25); }
 .tl-key { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--key); border: 1px solid #000; transform: rotate(45deg); cursor: ew-resize; z-index: 3; }
 .tl-key--small { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
 .tl-key--selected { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
 .tl-subrow { height: 22px; background: rgba(0, 0, 0, 0.15); }
 .tl-label--sub { padding-left: 46px; color: var(--text-muted); font-size: 11px; }
+
+.tl-hover-preview {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.tl-hover-preview img { display: block; max-width: 260px; max-height: 180px; width: auto; height: auto; border-radius: 3px; }
 
 /* ─── Aperçu & export ────────────────────────────────────────────────────── */
 .preview__options { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
