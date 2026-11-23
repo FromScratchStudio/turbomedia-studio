@@ -26,6 +26,42 @@ describe('parseProject', () => {
     expect(layer.props.width).toBe(100);
   });
 
+  it('complète les effets audio partiels avec les valeurs neutres', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      assets: [{ id: 'a1', type: 'audio', name: 'son', src: 'assets/a1.mp3' }],
+      sequences: [
+        {
+          id: 's',
+          duration: 1000,
+          layers: [
+            {
+              id: 'l',
+              kind: 'audio',
+              assetId: 'a1',
+              end: 500,
+              muted: true,
+              props: { pan: -0.5 },
+              audioEffects: { eq: { low: 6 }, reverb: { mix: 0.3 } },
+            },
+          ],
+        },
+      ],
+    });
+    const layer = parsed.sequences[0]!.layers[0]!;
+    expect(layer.muted).toBe(true);
+    expect(layer.props.pan).toBe(-0.5);
+    expect(layer.audioEffects).toEqual({
+      eq: { low: 6, mid: 0, high: 0 },
+      filter: { type: 'none', frequency: 1000, resonance: 1 },
+      compressor: { enabled: false, threshold: -24, ratio: 4, attack: 0.02, release: 0.25 },
+      reverb: { mix: 0.3, decay: 1.5 },
+    });
+  });
+
   it('situe précisément l\'erreur', () => {
     const bad = {
       format: 'turbomedia',

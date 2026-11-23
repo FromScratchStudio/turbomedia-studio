@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addMarker, createProject, createTextLayer, type Project } from '@turbomedia/core';
+import { addMarker, createLayerForAsset, createProject, createTextLayer, type Asset, type Project } from '@turbomedia/core';
 import { SceneRenderer, TurboMediaPlayer } from '../src';
 
 /** rAF piloté à la main : `advance(ms)` exécute une image après `ms` millisecondes. */
@@ -44,6 +45,35 @@ describe('SceneRenderer', () => {
 
     renderer.setScene(project, { ...project.sequences[0]!, layers: [] });
     expect(host.querySelector('.tm-layer')).toBeNull();
+  });
+
+  it('applique volume/muet sur l\'élément natif quand Web Audio est indisponible (ex. jsdom)', () => {
+    const project = createProject({ title: 'Audio', width: 800, height: 600 });
+    const asset: Asset = { id: 'a1', type: 'audio', name: 'son', src: 'audio.mp3' };
+    project.assets.push(asset);
+    const sequence = project.sequences[0]!;
+    sequence.duration = 2000;
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 2000 });
+    layer.muted = true;
+    layer.props.volume = 0.5;
+    sequence.layers.push(layer);
+
+    const host = document.createElement('div');
+    const renderer = new SceneRenderer(host, { mode: 'editor', resolveUrl: () => 'audio.mp3' });
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+
+    const media = host.querySelector<HTMLAudioElement>('.tm-layer--audio')!;
+    expect(media.muted).toBe(true);
+    expect(media.volume).toBeCloseTo(0.5);
+
+    layer.muted = false;
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+    expect(media.muted).toBe(false);
+
+    renderer.setMuted(true);
+    expect(media.muted).toBe(true);
   });
 });
 

@@ -37,6 +37,7 @@ const PROP_LABELS: Record<AnimatableProp, string> = {
   scale: 'Échelle',
   opacity: 'Opacité',
   volume: 'Volume',
+  pan: 'Pan (balance)',
 };
 
 /** Conversion temps ↔ pixels et magnétisme (tête de lecture, points d'arrêt, bornes). Alt désactive le magnétisme. */

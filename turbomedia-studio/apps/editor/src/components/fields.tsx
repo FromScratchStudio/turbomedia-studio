@@ -101,6 +101,15 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="inspector__section">
+      <h4>{title}</h4>
+      {children}
+    </section>
+  );
+}
+
 export function ColorField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const transparent = value === 'transparent';
   return (

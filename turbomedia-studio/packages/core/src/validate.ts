@@ -1,7 +1,8 @@
-import { defaultLayerProps, DEFAULT_TEXT } from './factory';
+import { defaultLayerProps, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
+  AUDIO_FILTER_TYPES,
   EASINGS,
   FITS,
   FORMAT_ID,
@@ -10,6 +11,7 @@ import {
   TEXT_ALIGNS,
   type Asset,
   type AssetReplacement,
+  type AudioEffects,
   type Keyframe,
   type Layer,
   type Marker,
@@ -164,6 +166,37 @@ function parseText(r: Reader | undefined): TextContent {
   };
 }
 
+function parseAudioEffects(r: Reader | undefined): AudioEffects | undefined {
+  if (!r) return undefined;
+  const eq = r.child('eq');
+  const filter = r.child('filter');
+  const compressor = r.child('compressor');
+  const reverb = r.child('reverb');
+  return {
+    eq: {
+      low: eq?.number('low', DEFAULT_AUDIO_EFFECTS.eq.low) ?? DEFAULT_AUDIO_EFFECTS.eq.low,
+      mid: eq?.number('mid', DEFAULT_AUDIO_EFFECTS.eq.mid) ?? DEFAULT_AUDIO_EFFECTS.eq.mid,
+      high: eq?.number('high', DEFAULT_AUDIO_EFFECTS.eq.high) ?? DEFAULT_AUDIO_EFFECTS.eq.high,
+    },
+    filter: {
+      type: filter?.oneOf('type', AUDIO_FILTER_TYPES, DEFAULT_AUDIO_EFFECTS.filter.type) ?? DEFAULT_AUDIO_EFFECTS.filter.type,
+      frequency: filter?.number('frequency', DEFAULT_AUDIO_EFFECTS.filter.frequency) ?? DEFAULT_AUDIO_EFFECTS.filter.frequency,
+      resonance: filter?.number('resonance', DEFAULT_AUDIO_EFFECTS.filter.resonance) ?? DEFAULT_AUDIO_EFFECTS.filter.resonance,
+    },
+    compressor: {
+      enabled: compressor?.boolean('enabled', DEFAULT_AUDIO_EFFECTS.compressor.enabled) ?? DEFAULT_AUDIO_EFFECTS.compressor.enabled,
+      threshold: compressor?.number('threshold', DEFAULT_AUDIO_EFFECTS.compressor.threshold) ?? DEFAULT_AUDIO_EFFECTS.compressor.threshold,
+      ratio: compressor?.number('ratio', DEFAULT_AUDIO_EFFECTS.compressor.ratio) ?? DEFAULT_AUDIO_EFFECTS.compressor.ratio,
+      attack: compressor?.number('attack', DEFAULT_AUDIO_EFFECTS.compressor.attack) ?? DEFAULT_AUDIO_EFFECTS.compressor.attack,
+      release: compressor?.number('release', DEFAULT_AUDIO_EFFECTS.compressor.release) ?? DEFAULT_AUDIO_EFFECTS.compressor.release,
+    },
+    reverb: {
+      mix: reverb?.number('mix', DEFAULT_AUDIO_EFFECTS.reverb.mix) ?? DEFAULT_AUDIO_EFFECTS.reverb.mix,
+      decay: reverb?.number('decay', DEFAULT_AUDIO_EFFECTS.reverb.decay) ?? DEFAULT_AUDIO_EFFECTS.reverb.decay,
+    },
+  };
+}
+
 function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
   const r = Reader.of(value, path);
   const kind = r.oneOf('kind', LAYER_KINDS);
@@ -182,12 +215,16 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
     visible: r.boolean('visible', true),
     locked: r.boolean('locked', false),
     interactive: r.boolean('interactive', false),
+    muted: r.boolean('muted', false),
     fit: r.oneOf('fit', FITS, 'fill'),
     mediaOffset: r.number('mediaOffset', 0),
     loop: r.boolean('loop', false),
     props,
     tracks: parseTracks(r.child('tracks')),
   };
+
+  const audioEffects = parseAudioEffects(r.child('audioEffects'));
+  if (audioEffects) layer.audioEffects = audioEffects;
 
   if (kind === 'text') {
     layer.text = parseText(r.child('text'));

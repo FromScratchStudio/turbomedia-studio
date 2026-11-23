@@ -1,4 +1,5 @@
-import { computeLayerState, findAsset, type Asset, type Layer, type Project, type Sequence } from '@turbomedia/core';
+import { computeLayerState, findAsset, getAudioEffects, type Asset, type Layer, type LayerState, type Project, type Sequence } from '@turbomedia/core';
+import { LayerAudioChain } from './audio';
 
 export type AssetUrlResolver = (asset: Asset) => string;
 
@@ -21,6 +22,10 @@ const DRIFT_WHILE_PAUSED = 0.04;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
+function getAudioContextClass(): typeof AudioContext | undefined {
+  return window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+}
+
 /**
  * Rend une séquence dans le DOM à un instant donné.
  * Sans état temporel : l'appelant (player ou éditeur) pilote le temps via `render(t, playing)`.
@@ -28,6 +33,8 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 export class SceneRenderer {
   readonly stage: HTMLDivElement;
   private readonly nodes = new Map<string, LayerNode>();
+  private readonly audioChains = new Map<string, LayerAudioChain>();
+  private audioContext: AudioContext | null = null;
   private muted = false;
 
   constructor(
@@ -79,6 +86,7 @@ export class SceneRenderer {
   }
 
   render(t: number, playing: boolean): void {
+    if (playing && this.audioContext?.state === 'suspended') void this.audioContext.resume().catch(() => undefined);
     for (const node of this.nodes.values()) {
       const state = computeLayerState(node.layer, t);
       const { style } = node.el;
@@ -92,13 +100,20 @@ export class SceneRenderer {
       style.height = `${state.height}px`;
       style.opacity = String(clamp01(state.opacity));
       style.transform = `translate(${state.x}px, ${state.y}px) rotate(${state.rotation}deg) scale(${state.scale})`;
-      if (node.media) this.syncMedia(node.media, node.layer, t, playing, state.volume);
+      if (node.media) this.syncMedia(node, t, playing, state);
     }
   }
 
+  /** Coupe le son de toutes les pistes (indépendamment du mixeur par calque). */
   setMuted(muted: boolean): void {
     this.muted = muted;
-    for (const node of this.nodes.values()) if (node.media) node.media.muted = muted;
+    for (const node of this.nodes.values()) {
+      if (!node.media) continue;
+      const effective = muted || node.layer.muted;
+      const chain = this.audioChains.get(node.layer.id);
+      if (chain) chain.setMuted(effective);
+      else node.media.muted = effective;
+    }
   }
 
   /** Met en pause tous les médias (ex. fermeture de l'aperçu). */
@@ -110,6 +125,10 @@ export class SceneRenderer {
     for (const node of this.nodes.values()) this.dispose(node);
     this.nodes.clear();
     this.stage.remove();
+    if (this.audioContext) {
+      void this.audioContext.close().catch(() => undefined);
+      this.audioContext = null;
+    }
   }
 
   private createNode(layer: Layer, url: string, signature: string): LayerNode {
@@ -134,6 +153,7 @@ export class SceneRenderer {
         media.preload = 'auto';
         if (media instanceof HTMLVideoElement) media.playsInline = true;
         el = media;
+        this.attachAudioChain(layer.id, media);
         break;
       }
       case 'html':
@@ -166,7 +186,7 @@ export class SceneRenderer {
     if (layer.kind === 'image' || layer.kind === 'video') el.style.objectFit = layer.fit;
     if (node.media) {
       node.media.loop = false; // la boucle est calculée dans syncMedia
-      node.media.muted = this.muted;
+      if (!this.audioChains.has(layer.id)) node.media.muted = this.muted || layer.muted;
       if (node.media instanceof HTMLVideoElement) node.media.controls = interactive;
     }
     if (layer.kind === 'text' && layer.text) {
@@ -183,12 +203,21 @@ export class SceneRenderer {
     }
   }
 
-  private syncMedia(media: HTMLMediaElement, layer: Layer, t: number, playing: boolean, volume: number): void {
+  private syncMedia(node: LayerNode, t: number, playing: boolean, state: LayerState): void {
+    const { media, layer } = node;
+    if (!media) return;
     let target = Math.max(0, (t - layer.start + layer.mediaOffset) / 1000);
     const duration = media.duration;
     const known = Number.isFinite(duration) && duration > 0;
     if (known) target = layer.loop ? target % duration : Math.min(target, duration);
-    media.volume = clamp01(volume);
+
+    const chain = this.audioChains.get(layer.id);
+    const effectiveMuted = this.muted || layer.muted;
+    if (chain) chain.update(getAudioEffects(layer), state.volume, state.pan, effectiveMuted);
+    else {
+      media.volume = clamp01(state.volume);
+      media.muted = effectiveMuted;
+    }
 
     const drift = Math.abs(media.currentTime - target);
     try {
@@ -206,11 +235,27 @@ export class SceneRenderer {
   }
 
   private dispose(node: LayerNode): void {
+    this.audioChains.get(node.layer.id)?.dispose();
+    this.audioChains.delete(node.layer.id);
     if (node.media) {
       node.media.pause();
       node.media.removeAttribute('src');
       node.media.load();
     }
     node.el.remove();
+  }
+
+  /** Relie le média au graphe Web Audio partagé ; repli silencieux sur le volume natif si indisponible. */
+  private attachAudioChain(layerId: string, media: HTMLMediaElement): void {
+    try {
+      if (!this.audioContext) {
+        const Ctx = getAudioContextClass();
+        if (!Ctx) return;
+        this.audioContext = new Ctx();
+      }
+      this.audioChains.set(layerId, new LayerAudioChain(this.audioContext, media));
+    } catch {
+      // Web Audio indisponible ou média déjà relié : syncMedia utilisera le volume natif de l'élément.
+    }
   }
 }

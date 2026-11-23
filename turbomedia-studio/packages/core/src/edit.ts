@@ -12,9 +12,9 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { createSequence } from './factory';
+import { createSequence, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, AssetReplacement, Easing, Layer, Marker, Project, Sequence, Stage } from './types';
+import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Easing, Layer, Marker, Project, Sequence, Stage } from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -113,6 +113,11 @@ export function moveKeyframesAt(layer: Layer, from: number, to: number): Layer {
     if (findKeyframe(layer.tracks[prop], from)) next = moveLayerKeyframe(next, prop, from, to);
   }
   return next;
+}
+
+/** Modifie la chaîne d'effets audio du calque, à partir des valeurs neutres si elle n'en a pas encore. */
+export function updateAudioEffects(layer: Layer, fn: (effects: AudioEffects) => AudioEffects): Layer {
+  return { ...layer, audioEffects: fn(layer.audioEffects ?? DEFAULT_AUDIO_EFFECTS) };
 }
 
 // ─── Temporalité des calques ──────────────────────────────────────────────────

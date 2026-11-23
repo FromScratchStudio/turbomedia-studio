@@ -255,3 +255,18 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .export-result h4 { margin: 10px 0 6px; }
 .file-list { margin: 0; padding-left: 18px; columns: 2; }
 .snippet { background: #0d0e11; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow: auto; white-space: pre; }
+
+/* ─── Mixeur audio ───────────────────────────────────────────────────────── */
+.mixer-dialog { width: min(960px, 100%); }
+.mixer { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
+.mixer__channel { flex: none; width: 220px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; }
+.mixer__header { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+.mixer__name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.icon-button--active { color: var(--danger); }
+.mixer__fader { display: grid; grid-template-columns: 46px 1fr 40px auto; align-items: center; gap: 6px; margin-bottom: 6px; }
+.mixer__fader input[type='range'] { width: 100%; }
+.mixer__fader-label { color: var(--text-muted); font-size: 11px; }
+.mixer__fader-value { color: var(--text-muted); font-size: 11px; text-align: right; }
+.mixer__effects-toggle { width: 100%; text-align: left; background: transparent; border: 0; color: var(--text-muted); padding: 6px 0; margin-top: 4px; border-top: 1px solid var(--border); }
+.mixer__channel .inspector__section { padding: 8px 0; border-bottom: none; }
+.mixer__channel .field-row { gap: 6px; }

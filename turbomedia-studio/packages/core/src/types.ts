@@ -45,7 +45,7 @@ export interface AssetReplacement {
 export const LAYER_KINDS = [...ASSET_TYPES, 'text'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
-export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume'] as const;
+export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume', 'pan'] as const;
 export type AnimatableProp = (typeof ANIMATABLE_PROPS)[number];
 export type LayerProps = Record<AnimatableProp, number>;
 
@@ -76,6 +76,49 @@ export interface TextContent {
   align: TextAlign;
 }
 
+/** Égaliseur 3 bandes (gains en dB, 0 = plat). */
+export interface AudioEQ {
+  low: number;
+  mid: number;
+  high: number;
+}
+
+export const AUDIO_FILTER_TYPES = ['none', 'lowpass', 'highpass'] as const;
+export type AudioFilterType = (typeof AUDIO_FILTER_TYPES)[number];
+
+export interface AudioFilter {
+  type: AudioFilterType;
+  /** Fréquence de coupure (Hz). */
+  frequency: number;
+  /** Résonance (Q) autour de la coupure. */
+  resonance: number;
+}
+
+export interface AudioCompressor {
+  enabled: boolean;
+  /** Seuil (dB) au-delà duquel la compression s'applique. */
+  threshold: number;
+  ratio: number;
+  /** Attaque et relâchement, en secondes. */
+  attack: number;
+  release: number;
+}
+
+export interface AudioReverb {
+  /** Proportion de signal traité (0 = sec, 1 = tout mouillé). */
+  mix: number;
+  /** Durée de la décroissance, en secondes. */
+  decay: number;
+}
+
+/** Chaîne d'effets audio d'un calque, indépendante des autres pistes du mixeur. */
+export interface AudioEffects {
+  eq: AudioEQ;
+  filter: AudioFilter;
+  compressor: AudioCompressor;
+  reverb: AudioReverb;
+}
+
 export interface Layer {
   id: string;
   name: string;
@@ -91,6 +134,8 @@ export interface Layer {
   locked: boolean;
   /** Interactif : reçoit les clics dans le player (iframe, vidéo avec contrôles…). */
   interactive: boolean;
+  /** Muet dans le mixeur, indépendamment de `visible` (qui masque aussi l'image d'une vidéo). */
+  muted: boolean;
   fit: Fit;
   /** Décalage de lecture du média (ms) au début du calque. */
   mediaOffset: number;
@@ -98,6 +143,8 @@ export interface Layer {
   /** Valeurs de base, utilisées quand une propriété n'a pas d'images clés. */
   props: LayerProps;
   tracks: Tracks;
+  /** Effets audio (calques audio/vidéo) ; absent = valeurs neutres (`DEFAULT_AUDIO_EFFECTS`). */
+  audioEffects?: AudioEffects;
 }
 
 /** Point d'arrêt turbomédia : la lecture s'y suspend jusqu'à l'action du lecteur. */

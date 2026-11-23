@@ -4,6 +4,7 @@ import {
   applyTransitionPreset,
   createProject,
   createTextLayer,
+  DEFAULT_AUDIO_EFFECTS,
   moveLayerInTime,
   reorderLayer,
   replaceAssetRecord,
@@ -11,6 +12,7 @@ import {
   stepStops,
   toggleKeyframe,
   addLayer,
+  updateAudioEffects,
   type Asset,
   type Sequence,
 } from '../src';
@@ -99,6 +101,20 @@ describe('replaceAssetRecord', () => {
   it('laisse les autres assets intacts', () => {
     const next = replaceAssetRecord(withAsset, 'nope', { src: 'x', originalName: 'x', backup: 'x' });
     expect(next).toEqual(withAsset);
+  });
+});
+
+describe('updateAudioEffects', () => {
+  it('part des valeurs neutres si le calque n\'a pas encore d\'effets', () => {
+    const next = updateAudioEffects(baseLayer, (e) => ({ ...e, eq: { ...e.eq, low: 6 } }));
+    expect(next.audioEffects).toEqual({ ...DEFAULT_AUDIO_EFFECTS, eq: { ...DEFAULT_AUDIO_EFFECTS.eq, low: 6 } });
+  });
+
+  it('part des effets existants pour les modifications suivantes', () => {
+    const once = updateAudioEffects(baseLayer, (e) => ({ ...e, eq: { ...e.eq, low: 6 } }));
+    const twice = updateAudioEffects(once, (e) => ({ ...e, reverb: { ...e.reverb, mix: 0.4 } }));
+    expect(twice.audioEffects?.eq.low).toBe(6);
+    expect(twice.audioEffects?.reverb.mix).toBe(0.4);
   });
 });
 

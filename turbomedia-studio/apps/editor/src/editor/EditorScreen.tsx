@@ -11,6 +11,7 @@ import type { OpenedProject, StorageMode } from '../storage/types';
 import { AssetPanel } from './AssetPanel';
 import { ExportDialog } from './ExportDialog';
 import { Inspector } from './Inspector';
+import { MixerPanel } from './MixerPanel';
 import { PreviewModal } from './PreviewModal';
 import { bindShortcuts } from './shortcuts';
 import { StageCanvas } from './StageCanvas';
@@ -43,7 +44,7 @@ function createSession(opened: OpenedProject, mode: StorageMode): { session: Edi
 
 export function EditorScreen({ opened, mode, onClose }: Props) {
   const { session, autosaver } = useMemo(() => createSession(opened, mode), [opened, mode]);
-  const [overlay, setOverlay] = useState<'preview' | 'export' | null>(null);
+  const [overlay, setOverlay] = useState<'preview' | 'export' | 'mixer' | null>(null);
 
   useEffect(() => {
     void session.assetUrls.load(session.store.getState().project.assets).then((failed) => {
@@ -87,7 +88,7 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
   return (
     <SessionProvider session={session}>
       <div className="editor">
-        <TopBar onClose={close} onPreview={() => setOverlay('preview')} onExport={() => setOverlay('export')} />
+        <TopBar onClose={close} onPreview={() => setOverlay('preview')} onExport={() => setOverlay('export')} onMixer={() => setOverlay('mixer')} />
         <div className="editor__main">
           <AssetPanel />
           <StageCanvas />
@@ -96,6 +97,7 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
         <Timeline />
         {overlay === 'preview' && <PreviewModal onClose={() => setOverlay(null)} />}
         {overlay === 'export' && <ExportDialog onClose={() => setOverlay(null)} />}
+        {overlay === 'mixer' && <MixerPanel onClose={() => setOverlay(null)} />}
       </div>
     </SessionProvider>
   );

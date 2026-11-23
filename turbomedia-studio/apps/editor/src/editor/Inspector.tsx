@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
 import {
   applyTransitionPreset,
   EASINGS,
   findAsset,
   findKeyframe,
   FITS,
+  getAudioEffects,
   isAnimated,
   keyframeTimes,
   moveSequence,
@@ -15,6 +15,7 @@ import {
   TEXT_ALIGNS,
   toggleKeyframe,
   TRANSITION_PRESETS,
+  updateAudioEffects,
   updateMarker,
   type AnimatableProp,
   type Easing,
@@ -22,9 +23,10 @@ import {
   type TextContent,
   type TransitionPreset,
 } from '@turbomedia/core';
-import { ColorField, Field, NumberField, TextField } from '../components/fields';
+import { ColorField, Field, NumberField, Section, TextField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
 import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
+import { AudioEffectsFields } from './AudioEffectsFields';
 
 interface PropSpec {
   prop: AnimatableProp;
@@ -47,6 +49,7 @@ const TRANSFORM_PROPS: PropSpec[] = [
   { prop: 'opacity', label: 'Opacité', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 },
 ];
 const VOLUME_PROP: PropSpec = { prop: 'volume', label: 'Volume', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
+const PAN_PROP: PropSpec = { prop: 'pan', label: 'Pan (balance)', step: 5, precision: 0, suffix: '%', min: -1, max: 1, scale: 100 };
 
 const EASING_LABELS: Record<Easing, string> = {
   linear: 'Linéaire',
@@ -55,15 +58,6 @@ const EASING_LABELS: Record<Easing, string> = {
   'ease-in-out': 'Accélération + décélération',
   hold: 'Maintien (saut)',
 };
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="inspector__section">
-      <h4>{title}</h4>
-      {children}
-    </section>
-  );
-}
 
 export function Inspector() {
   const layer = useEditor(selectLayer);
@@ -164,7 +158,7 @@ function LayerInspector({ layer }: { layer: Layer }) {
   const asset = findAsset(project, layer.assetId);
   const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
   const isMedia = layer.kind === 'video' || layer.kind === 'audio';
-  const props = layer.kind === 'audio' ? [VOLUME_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP] : TRANSFORM_PROPS;
+  const props = layer.kind === 'audio' ? [VOLUME_PROP, PAN_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP, PAN_PROP] : TRANSFORM_PROPS;
   const times = keyframeTimes(layer);
   const prevKey = [...times].reverse().find((t) => t < time - 0.5);
   const nextKey = times.find((t) => t > time + 0.5);
@@ -304,12 +298,20 @@ function LayerInspector({ layer }: { layer: Layer }) {
               <input type="checkbox" checked={layer.loop} onChange={(e) => update((l) => ({ ...l, loop: e.target.checked }))} />
               Lecture en boucle
             </label>
+            <label className="checkbox">
+              <input type="checkbox" checked={layer.muted} onChange={(e) => update((l) => ({ ...l, muted: e.target.checked }))} />
+              Muet (mixeur)
+            </label>
             <Field label="Décalage de lecture">
               <NumberField value={layer.mediaOffset} scale={0.001} precision={3} step={0.1} min={0} suffix="s" onCommit={(mediaOffset) => update((l) => ({ ...l, mediaOffset: Math.round(mediaOffset) }))} />
             </Field>
           </>
         )}
       </Section>
+
+      {isMedia && (
+        <AudioEffectsFields effects={getAudioEffects(layer)} onChange={(fn) => update((l) => updateAudioEffects(l, fn))} />
+      )}
     </>
   );
 }

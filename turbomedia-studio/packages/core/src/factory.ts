@@ -6,6 +6,7 @@ import {
   FORMAT_VERSION,
   type Asset,
   type AssetType,
+  type AudioEffects,
   type Layer,
   type LayerProps,
   type Project,
@@ -47,7 +48,19 @@ export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATIO
 }
 
 export function defaultLayerProps(stage: Stage): LayerProps {
-  return { x: 0, y: 0, width: stage.width, height: stage.height, rotation: 0, scale: 1, opacity: 1, volume: 1 };
+  return { x: 0, y: 0, width: stage.width, height: stage.height, rotation: 0, scale: 1, opacity: 1, volume: 1, pan: 0 };
+}
+
+/** Effets neutres : chaîne audio inchangée. Point de départ des réglages par piste. */
+export const DEFAULT_AUDIO_EFFECTS: AudioEffects = {
+  eq: { low: 0, mid: 0, high: 0 },
+  filter: { type: 'none', frequency: 1000, resonance: 1 },
+  compressor: { enabled: false, threshold: -24, ratio: 4, attack: 0.02, release: 0.25 },
+  reverb: { mix: 0, decay: 1.5 },
+};
+
+export function getAudioEffects(layer: Layer): AudioEffects {
+  return layer.audioEffects ?? DEFAULT_AUDIO_EFFECTS;
 }
 
 export const DEFAULT_TEXT: TextContent = {
@@ -74,6 +87,7 @@ function baseLayer(name: string, kind: Layer['kind'], stage: Stage, timing: Laye
     visible: true,
     locked: false,
     interactive: false,
+    muted: false,
     fit: 'fill',
     mediaOffset: 0,
     loop: false,
