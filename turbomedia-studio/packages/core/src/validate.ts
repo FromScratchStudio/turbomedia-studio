@@ -1,0 +1,241 @@
+import { defaultLayerProps, DEFAULT_TEXT } from './factory';
+import {
+  ANIMATABLE_PROPS,
+  ASSET_TYPES,
+  EASINGS,
+  FITS,
+  FORMAT_ID,
+  FORMAT_VERSION,
+  LAYER_KINDS,
+  TEXT_ALIGNS,
+  type Asset,
+  type Keyframe,
+  type Layer,
+  type Marker,
+  type Project,
+  type Sequence,
+  type Stage,
+  type TextContent,
+  type Tracks,
+} from './types';
+
+export class ProjectValidationError extends Error {
+  constructor(
+    readonly path: string,
+    reason: string,
+  ) {
+    super(`${path} : ${reason}`);
+    this.name = 'ProjectValidationError';
+  }
+}
+
+type Obj = Record<string, unknown>;
+
+/** Lecteur typé d'un objet JSON, qui situe chaque erreur par son chemin. */
+class Reader {
+  constructor(
+    private readonly value: Obj,
+    readonly path: string,
+  ) {}
+
+  static of(value: unknown, path: string): Reader {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new ProjectValidationError(path, 'objet attendu');
+    }
+    return new Reader(value as Obj, path);
+  }
+
+  private fail(key: string, reason: string): never {
+    throw new ProjectValidationError(`${this.path}.${key}`, reason);
+  }
+
+  string(key: string, fallback?: string): string {
+    const v = this.value[key];
+    if (v === undefined && fallback !== undefined) return fallback;
+    if (typeof v !== 'string') this.fail(key, 'chaîne attendue');
+    return v;
+  }
+
+  optionalString(key: string): string | undefined {
+    return this.value[key] === undefined ? undefined : this.string(key);
+  }
+
+  number(key: string, fallback?: number): number {
+    const v = this.value[key];
+    if (v === undefined && fallback !== undefined) return fallback;
+    if (typeof v !== 'number' || !Number.isFinite(v)) this.fail(key, 'nombre fini attendu');
+    return v;
+  }
+
+  optionalNumber(key: string): number | undefined {
+    return this.value[key] === undefined ? undefined : this.number(key);
+  }
+
+  boolean(key: string, fallback: boolean): boolean {
+    const v = this.value[key];
+    if (v === undefined) return fallback;
+    if (typeof v !== 'boolean') this.fail(key, 'booléen attendu');
+    return v;
+  }
+
+  oneOf<T extends string>(key: string, allowed: readonly T[], fallback?: T): T {
+    const v = this.string(key, fallback);
+    if (!(allowed as readonly string[]).includes(v)) this.fail(key, `valeur parmi ${allowed.join(', ')} attendue`);
+    return v as T;
+  }
+
+  array<T>(key: string, parse: (item: unknown, path: string) => T, fallback?: T[]): T[] {
+    const v = this.value[key];
+    if (v === undefined && fallback !== undefined) return fallback;
+    if (!Array.isArray(v)) this.fail(key, 'tableau attendu');
+    return v.map((item, i) => parse(item, `${this.path}.${key}[${i}]`));
+  }
+
+  child(key: string): Reader | undefined {
+    const v = this.value[key];
+    return v === undefined ? undefined : Reader.of(v, `${this.path}.${key}`);
+  }
+
+  raw(key: string): unknown {
+    return this.value[key];
+  }
+}
+
+function parseStage(r: Reader): Stage {
+  return {
+    width: Math.max(1, r.number('width')),
+    height: Math.max(1, r.number('height')),
+    background: r.string('background', '#000000'),
+  };
+}
+
+function parseAsset(value: unknown, path: string): Asset {
+  const r = Reader.of(value, path);
+  const asset: Asset = {
+    id: r.string('id'),
+    type: r.oneOf('type', ASSET_TYPES),
+    name: r.string('name', ''),
+    src: r.string('src'),
+  };
+  const width = r.optionalNumber('width');
+  const height = r.optionalNumber('height');
+  const duration = r.optionalNumber('duration');
+  if (width !== undefined) asset.width = width;
+  if (height !== undefined) asset.height = height;
+  if (duration !== undefined) asset.duration = duration;
+  return asset;
+}
+
+function parseKeyframe(value: unknown, path: string): Keyframe {
+  const r = Reader.of(value, path);
+  return { t: Math.max(0, r.number('t')), v: r.number('v'), ease: r.oneOf('ease', EASINGS, 'linear') };
+}
+
+function parseTracks(r: Reader | undefined): Tracks {
+  const tracks: Tracks = {};
+  if (!r) return tracks;
+  for (const prop of ANIMATABLE_PROPS) {
+    if (r.raw(prop) === undefined) continue;
+    const keys = r.array(prop, parseKeyframe).sort((a, b) => a.t - b.t);
+    if (keys.length > 0) tracks[prop] = keys;
+  }
+  return tracks;
+}
+
+function parseText(r: Reader | undefined): TextContent {
+  if (!r) return { ...DEFAULT_TEXT };
+  return {
+    text: r.string('text', DEFAULT_TEXT.text),
+    fontFamily: r.string('fontFamily', DEFAULT_TEXT.fontFamily),
+    fontSize: r.number('fontSize', DEFAULT_TEXT.fontSize),
+    color: r.string('color', DEFAULT_TEXT.color),
+    background: r.string('background', DEFAULT_TEXT.background),
+    align: r.oneOf('align', TEXT_ALIGNS, DEFAULT_TEXT.align),
+  };
+}
+
+function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
+  const r = Reader.of(value, path);
+  const kind = r.oneOf('kind', LAYER_KINDS);
+  const defaults = defaultLayerProps(stage);
+  const propsReader = r.child('props');
+  const props = { ...defaults };
+  for (const prop of ANIMATABLE_PROPS) props[prop] = propsReader?.number(prop, defaults[prop]) ?? defaults[prop];
+
+  const start = Math.max(0, r.number('start', 0));
+  const layer: Layer = {
+    id: r.string('id'),
+    name: r.string('name', kind),
+    kind,
+    start,
+    end: Math.max(start + 1, r.number('end')),
+    visible: r.boolean('visible', true),
+    locked: r.boolean('locked', false),
+    interactive: r.boolean('interactive', false),
+    fit: r.oneOf('fit', FITS, 'fill'),
+    mediaOffset: r.number('mediaOffset', 0),
+    loop: r.boolean('loop', false),
+    props,
+    tracks: parseTracks(r.child('tracks')),
+  };
+
+  if (kind === 'text') {
+    layer.text = parseText(r.child('text'));
+  } else {
+    const assetId = r.string('assetId');
+    if (!assetIds.has(assetId)) throw new ProjectValidationError(`${path}.assetId`, `asset inconnu « ${assetId} »`);
+    layer.assetId = assetId;
+  }
+  return layer;
+}
+
+function parseMarker(value: unknown, path: string): Marker {
+  const r = Reader.of(value, path);
+  return { id: r.string('id'), t: Math.max(0, r.number('t')), label: r.string('label', '') };
+}
+
+function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Sequence {
+  const r = Reader.of(value, path);
+  return {
+    id: r.string('id'),
+    name: r.string('name', 'Séquence'),
+    duration: Math.max(1, r.number('duration')),
+    background: r.string('background', 'transparent'),
+    layers: r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds), []),
+    markers: r.array('markers', parseMarker, []).sort((a, b) => a.t - b.t),
+  };
+}
+
+/**
+ * Valide un document turbomédia et le normalise (valeurs par défaut, tri des clés).
+ * Lève `ProjectValidationError` avec le chemin du champ fautif.
+ */
+export function parseProject(input: unknown): Project {
+  const r = Reader.of(input, '$');
+  if (r.string('format') !== FORMAT_ID) throw new ProjectValidationError('$.format', `« ${FORMAT_ID} » attendu`);
+  const version = r.number('version');
+  if (version > FORMAT_VERSION) {
+    throw new ProjectValidationError('$.version', `version ${version} plus récente que ce logiciel (${FORMAT_VERSION})`);
+  }
+
+  const stageReader = r.child('stage');
+  if (!stageReader) throw new ProjectValidationError('$.stage', 'champ obligatoire');
+  const stage = parseStage(stageReader);
+  const assets = r.array('assets', parseAsset, []);
+  const assetIds = new Set(assets.map((a) => a.id));
+  const sequences = r.array('sequences', (item, p) => parseSequence(item, p, stage, assetIds));
+  if (sequences.length === 0) throw new ProjectValidationError('$.sequences', 'au moins une séquence attendue');
+
+  const now = new Date().toISOString();
+  return {
+    format: FORMAT_ID,
+    version: FORMAT_VERSION,
+    id: r.string('id'),
+    title: r.string('title', 'Sans titre'),
+    createdAt: r.string('createdAt', now),
+    updatedAt: r.string('updatedAt', now),
+    stage,
+    assets,
+    sequences,
+  };
+}

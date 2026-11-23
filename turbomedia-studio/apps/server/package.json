@@ -1,0 +1,13 @@
+{
+  "name": "@turbomedia/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Serveur local (sans dépendance) : accès disque pour l'éditeur turbomédia, écoute uniquement sur 127.0.0.1",
+  "type": "module",
+  "bin": {
+    "turbomedia-studio": "./src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  }
+}

@@ -1,0 +1,29 @@
+const STYLE_ID = 'turbomedia-player-styles';
+
+export const PLAYER_CSS = `
+.tm-stage{position:relative;overflow:hidden;transform-origin:0 0}
+.tm-layer{position:absolute;left:0;top:0;box-sizing:border-box;transform-origin:50% 50%;margin:0;border:0;max-width:none}
+.tm-layer--audio{display:none!important}
+.tm-layer--text{display:flex;align-items:center;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;padding:.2em .4em}
+.tm-player{position:relative;width:100%;max-height:100%;overflow:hidden;background:#000;outline:none;user-select:none;-webkit-user-select:none;cursor:pointer;font-family:system-ui,sans-serif;touch-action:manipulation}
+.tm-player:fullscreen{max-height:none;height:100%;aspect-ratio:auto!important}
+.tm-viewport{position:absolute;left:0;top:0;transform-origin:0 0}
+.tm-start{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);border:0;cursor:pointer;width:100%;padding:0}
+.tm-start::before{content:"";width:0;height:0;border-style:solid;border-width:28px 0 28px 46px;border-color:transparent transparent transparent #fff;margin-left:10px;filter:drop-shadow(0 2px 8px rgba(0,0,0,.6))}
+.tm-controls{position:absolute;left:0;right:0;bottom:0;z-index:10;display:flex;align-items:center;gap:6px;padding:8px 10px;background:linear-gradient(transparent,rgba(0,0,0,.65));color:#fff;opacity:0;transition:opacity .2s;cursor:default;font-size:13px}
+.tm-player:hover .tm-controls,.tm-player:focus-within .tm-controls{opacity:1}
+@media (hover:none){.tm-controls{opacity:1}}
+.tm-controls button{background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:4px;min-width:32px;height:28px;cursor:pointer;font-size:14px;line-height:1}
+.tm-controls button:hover{background:rgba(255,255,255,.3)}
+.tm-controls .tm-counter{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.85}
+.tm-progress{position:absolute;left:0;bottom:0;height:3px;background:#fff;opacity:.8;z-index:11;pointer-events:none;transition:width .1s linear}
+`;
+
+/** Injecte la feuille de style du player une seule fois par document. */
+export function injectPlayerStyles(doc: Document = document): void {
+  if (doc.getElementById(STYLE_ID)) return;
+  const style = doc.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = PLAYER_CSS;
+  doc.head.appendChild(style);
+}

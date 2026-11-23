@@ -1,0 +1,34 @@
+{
+  "name": "turbomedia-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Éditeur local de séquences turbomédia pour le web + moteur de rendu embarquable",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:player": "npm run build -w @turbomedia/player",
+    "build:editor": "npm run build -w @turbomedia/editor",
+    "build": "npm run build:player && npm run build:editor",
+    "dev": "npm run build:player && npm run dev -w @turbomedia/editor",
+    "start": "npm run build && npm run serve",
+    "serve": "node apps/server/src/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/core && tsc -p packages/player && tsc -p apps/editor && tsc -p apps/server"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  }
+}

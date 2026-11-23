@@ -1,0 +1,200 @@
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { computeLayerState, findAsset, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
+import { SceneRenderer } from '@turbomedia/player';
+import { startDrag } from '../components/drag';
+import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
+import { ASSET_DRAG_TYPE } from './AssetPanel';
+
+type Point = { x: number; y: number };
+type Handle = 'nw' | 'ne' | 'sw' | 'se';
+
+const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+const FIT_MARGIN = 48;
+const MIN_SIZE = 4;
+
+const toRadians = (deg: number) => (deg * Math.PI) / 180;
+
+/** Le point (coordonnées de scène) est-il dans le rectangle transformé du calque ? */
+function containsPoint(s: LayerState, p: Point): boolean {
+  const angle = -toRadians(s.rotation);
+  const dx = p.x - (s.x + s.width / 2);
+  const dy = p.y - (s.y + s.height / 2);
+  const scale = s.scale || 1;
+  const lx = (dx * Math.cos(angle) - dy * Math.sin(angle)) / scale;
+  const ly = (dx * Math.sin(angle) + dy * Math.cos(angle)) / scale;
+  return Math.abs(lx) <= s.width / 2 && Math.abs(ly) <= s.height / 2;
+}
+
+/** Calque visible le plus en avant sous le point. */
+function hitTest(sequence: Sequence, p: Point, t: number): Layer | undefined {
+  for (let i = sequence.layers.length - 1; i >= 0; i--) {
+    const layer = sequence.layers[i]!;
+    if (layer.kind === 'audio' || layer.locked) continue;
+    const state = computeLayerState(layer, t);
+    if (state.active && containsPoint(state, p)) return layer;
+  }
+  return undefined;
+}
+
+export function StageCanvas() {
+  const { store, clock, assetUrls, actions } = useSession();
+  const project = useEditor((s) => s.project);
+  const sequence = useEditor(selectSequence);
+  const urlsVersion = useAssetUrlsVersion();
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<SceneRenderer | null>(null);
+  const [fitZoom, setFitZoom] = useState(0.5);
+  const [zoomChoice, setZoomChoice] = useState<'fit' | number>('fit');
+  const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
+  const { width: stageWidth, height: stageHeight } = project.stage;
+
+  useEffect(() => {
+    const renderer = new SceneRenderer(hostRef.current!, { mode: 'editor', resolveUrl: assetUrls.resolve });
+    rendererRef.current = renderer;
+    return () => {
+      renderer.destroy();
+      rendererRef.current = null;
+    };
+  }, [assetUrls]);
+
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    renderer.setScene(project, sequence);
+    renderer.render(clock.time, clock.playing);
+  }, [project, sequence, urlsVersion, clock]);
+
+  // Rendu impératif à chaque image : pas de re-rendu React du canvas pendant la lecture.
+  useEffect(() => clock.subscribe(() => rendererRef.current?.render(clock.time, clock.playing)), [clock]);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current!;
+    const update = () => {
+      const { clientWidth, clientHeight } = viewport;
+      setFitZoom(Math.max(0.05, Math.min((clientWidth - FIT_MARGIN) / stageWidth, (clientHeight - FIT_MARGIN) / stageHeight)));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [stageWidth, stageHeight]);
+
+  const toStage = (e: { clientX: number; clientY: number }): Point => {
+    const rect = frameRef.current!.getBoundingClientRect();
+    return { x: (e.clientX - rect.left) / zoom, y: (e.clientY - rect.top) / zoom };
+  };
+
+  /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
+  const gesture = (e: ReactPointerEvent, apply: (dx: number, dy: number, ev: PointerEvent) => void) => {
+    let recorded = false;
+    startDrag(e, (dx, dy, ev) => {
+      if (!recorded) {
+        store.checkpoint();
+        recorded = true;
+      }
+      apply(dx, dy, ev);
+    });
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    clock.pause();
+    const t = clock.time;
+    const handle = (e.target as HTMLElement).dataset['handle'] as Handle | undefined;
+    const selected = selectLayer(store.getState());
+
+    if (handle && selected && !selected.locked) {
+      const s0 = computeLayerState(selected, t);
+      const angle = -toRadians(s0.rotation);
+      const sx = handle.endsWith('e') ? 1 : -1;
+      const sy = handle.startsWith('s') ? 1 : -1;
+      gesture(e, (dx, dy, ev) => {
+        // Déplacement exprimé dans le repère local du calque (rotation et échelle annulées)
+        const factor = zoom * (s0.scale || 1);
+        const ldx = (dx * Math.cos(angle) - dy * Math.sin(angle)) / factor;
+        const ldy = (dx * Math.sin(angle) + dy * Math.cos(angle)) / factor;
+        let width = Math.max(MIN_SIZE, s0.width + sx * ldx);
+        let height = Math.max(MIN_SIZE, s0.height + sy * ldy);
+        if (ev.shiftKey) {
+          const ratio = s0.width / s0.height;
+          if (Math.abs(width - s0.width) / s0.width > Math.abs(height - s0.height) / s0.height) height = width / ratio;
+          else width = height * ratio;
+        }
+        const x = sx < 0 ? s0.x + (s0.width - width) : s0.x;
+        const y = sy < 0 ? s0.y + (s0.height - height) : s0.y;
+        actions.setValues(selected.id, { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, { record: false });
+      });
+      return;
+    }
+
+    const hit = hitTest(sequence, toStage(e), t);
+    store.selectLayer(hit?.id ?? null);
+    if (!hit) return;
+    const s0 = computeLayerState(hit, t);
+    gesture(e, (dx, dy) => {
+      actions.setValues(hit.id, { x: Math.round(s0.x + dx / zoom), y: Math.round(s0.y + dy / zoom) }, { record: false });
+    });
+  };
+
+  const onDrop = (e: DragEvent) => {
+    const assetId = e.dataTransfer.getData(ASSET_DRAG_TYPE);
+    const asset = findAsset(store.getState().project, assetId);
+    if (!asset) return;
+    e.preventDefault();
+    actions.addAssetLayer(asset, toStage(e));
+  };
+
+  return (
+    <section className="canvas">
+      <div ref={viewportRef} className="canvas__viewport" onPointerDown={(e) => e.target === e.currentTarget && store.selectLayer(null)}>
+        <div
+          ref={frameRef}
+          className="canvas__frame"
+          style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
+          onPointerDown={onPointerDown}
+          onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
+          onDrop={onDrop}
+        >
+          <div ref={hostRef} className="canvas__host" style={{ transform: `scale(${zoom})` }} />
+          <SelectionOverlay zoom={zoom} />
+        </div>
+      </div>
+      <div className="canvas__toolbar">
+        <select value={String(zoomChoice)} onChange={(e) => setZoomChoice(e.target.value === 'fit' ? 'fit' : Number(e.target.value))} aria-label="Zoom">
+          <option value="fit">Ajuster ({Math.round(fitZoom * 100)} %)</option>
+          {ZOOM_LEVELS.map((z) => (
+            <option key={z} value={z}>
+              {z * 100} %
+            </option>
+          ))}
+        </select>
+        <span className="muted">
+          {stageWidth} × {stageHeight}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/** Cadre de sélection : suit la tête de lecture (re-rendu à chaque image, composant isolé). */
+function SelectionOverlay({ zoom }: { zoom: number }) {
+  const layer = useEditor(selectLayer);
+  const { time } = useClock();
+  if (!layer || layer.kind === 'audio') return null;
+  const s = computeLayerState(layer, time);
+  if (!s.active) return null;
+  return (
+    <div
+      className={`selection${layer.locked ? ' selection--locked' : ''}`}
+      style={{
+        width: s.width * zoom,
+        height: s.height * zoom,
+        transform: `translate(${s.x * zoom}px, ${s.y * zoom}px) rotate(${s.rotation}deg) scale(${s.scale})`,
+      }}
+    >
+      {!layer.locked && (['nw', 'ne', 'sw', 'se'] as const).map((h) => <span key={h} className={`selection__handle selection__handle--${h}`} data-handle={h} />)}
+    </div>
+  );
+}

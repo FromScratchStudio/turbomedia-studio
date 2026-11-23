@@ -1,0 +1,293 @@
+/**
+ * Opérations d'édition pures et immuables : chaque fonction renvoie un nouvel objet,
+ * ce qui rend l'annuler/rétablir trivial côté éditeur.
+ */
+import {
+  findKeyframe,
+  isAnimated,
+  KEYFRAME_EPSILON,
+  moveKeyframe,
+  removeKeyframe,
+  samplePropertyAt,
+  shiftTracks,
+  upsertKeyframe,
+} from './animation';
+import { createSequence } from './factory';
+import { createId } from './ids';
+import type { AnimatableProp, Asset, Easing, Layer, Marker, Project, Sequence, Stage } from './types';
+
+// ─── Accès ────────────────────────────────────────────────────────────────────
+
+export function findSequence(project: Project, sequenceId: string): Sequence | undefined {
+  return project.sequences.find((s) => s.id === sequenceId);
+}
+
+export function findLayer(sequence: Sequence | undefined, layerId: string | null | undefined): Layer | undefined {
+  return layerId ? sequence?.layers.find((l) => l.id === layerId) : undefined;
+}
+
+export function findAsset(project: Project, assetId: string | undefined): Asset | undefined {
+  return assetId ? project.assets.find((a) => a.id === assetId) : undefined;
+}
+
+export function mapSequence(project: Project, sequenceId: string, fn: (s: Sequence) => Sequence): Project {
+  return { ...project, sequences: project.sequences.map((s) => (s.id === sequenceId ? fn(s) : s)) };
+}
+
+export function mapLayer(project: Project, sequenceId: string, layerId: string, fn: (l: Layer) => Layer): Project {
+  return mapSequence(project, sequenceId, (s) => ({
+    ...s,
+    layers: s.layers.map((l) => (l.id === layerId ? fn(l) : l)),
+  }));
+}
+
+export function touch(project: Project, now = new Date()): Project {
+  return { ...project, updatedAt: now.toISOString() };
+}
+
+// ─── Propriétés & images clés ─────────────────────────────────────────────────
+
+/**
+ * Modifie une propriété à l'instant `t` : si elle est animée, crée/met à jour la clé à `t`,
+ * sinon modifie la valeur de base.
+ */
+export function setLayerValue(layer: Layer, prop: AnimatableProp, value: number, t: number): Layer {
+  if (isAnimated(layer, prop)) {
+    return { ...layer, tracks: { ...layer.tracks, [prop]: upsertKeyframe(layer.tracks[prop], t, value) } };
+  }
+  return { ...layer, props: { ...layer.props, [prop]: value } };
+}
+
+export function setLayerValues(layer: Layer, values: Partial<Record<AnimatableProp, number>>, t: number): Layer {
+  let next = layer;
+  for (const [prop, value] of Object.entries(values) as [AnimatableProp, number][]) {
+    next = setLayerValue(next, prop, value, t);
+  }
+  return next;
+}
+
+/** Ajoute une clé à `t` avec la valeur courante, ou la supprime si elle existe déjà. */
+export function toggleKeyframe(layer: Layer, prop: AnimatableProp, t: number): Layer {
+  const keys = layer.tracks[prop];
+  if (findKeyframe(keys, t)) {
+    const remaining = removeKeyframe(keys, t);
+    const tracks = { ...layer.tracks };
+    if (remaining.length > 0) tracks[prop] = remaining;
+    else {
+      delete tracks[prop];
+      // La dernière clé supprimée devient la valeur de base pour ne pas faire « sauter » le calque.
+      return { ...layer, tracks, props: { ...layer.props, [prop]: samplePropertyAt(layer, prop, t) } };
+    }
+    return { ...layer, tracks };
+  }
+  const value = samplePropertyAt(layer, prop, t);
+  return { ...layer, tracks: { ...layer.tracks, [prop]: upsertKeyframe(keys, t, value) } };
+}
+
+export function removeKeyframeAt(layer: Layer, prop: AnimatableProp, t: number): Layer {
+  return findKeyframe(layer.tracks[prop], t) ? toggleKeyframe(layer, prop, t) : layer;
+}
+
+/** Supprime toutes les clés situées à `t`, toutes propriétés confondues. */
+export function removeKeyframesAt(layer: Layer, t: number): Layer {
+  let next = layer;
+  for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) next = removeKeyframeAt(next, prop, t);
+  return next;
+}
+
+export function setKeyframeEase(layer: Layer, prop: AnimatableProp, t: number, ease: Easing): Layer {
+  const keys = layer.tracks[prop];
+  if (!findKeyframe(keys, t)) return layer;
+  const updated = (keys ?? []).map((k) => (Math.abs(k.t - t) < KEYFRAME_EPSILON ? { ...k, ease } : k));
+  return { ...layer, tracks: { ...layer.tracks, [prop]: updated } };
+}
+
+export function moveLayerKeyframe(layer: Layer, prop: AnimatableProp, from: number, to: number): Layer {
+  return { ...layer, tracks: { ...layer.tracks, [prop]: moveKeyframe(layer.tracks[prop], from, to) } };
+}
+
+/** Déplace les clés de toutes les propriétés situées à `from`. */
+export function moveKeyframesAt(layer: Layer, from: number, to: number): Layer {
+  let next = layer;
+  for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) {
+    if (findKeyframe(layer.tracks[prop], from)) next = moveLayerKeyframe(next, prop, from, to);
+  }
+  return next;
+}
+
+// ─── Temporalité des calques ──────────────────────────────────────────────────
+
+/** Déplace le calque dans le temps en emportant ses images clés. */
+export function moveLayerInTime(layer: Layer, newStart: number): Layer {
+  const start = Math.max(0, Math.round(newStart));
+  const delta = start - layer.start;
+  if (delta === 0) return layer;
+  return { ...layer, start, end: layer.end + delta, tracks: shiftTracks(layer.tracks, delta) };
+}
+
+export function setLayerRange(layer: Layer, start: number, end: number): Layer {
+  const s = Math.max(0, Math.round(start));
+  return { ...layer, start: s, end: Math.max(s + 1, Math.round(end)) };
+}
+
+// ─── Calques ──────────────────────────────────────────────────────────────────
+
+/** Ajoute le calque au premier plan. */
+export function addLayer(sequence: Sequence, layer: Layer): Sequence {
+  return { ...sequence, layers: [...sequence.layers, layer] };
+}
+
+export function removeLayer(sequence: Sequence, layerId: string): Sequence {
+  return { ...sequence, layers: sequence.layers.filter((l) => l.id !== layerId) };
+}
+
+export function duplicateLayer(sequence: Sequence, layerId: string): { sequence: Sequence; layer?: Layer } {
+  const index = sequence.layers.findIndex((l) => l.id === layerId);
+  const source = sequence.layers[index];
+  if (!source) return { sequence };
+  const copy: Layer = { ...structuredClone(source), id: createId(), name: `${source.name} (copie)` };
+  const layers = [...sequence.layers];
+  layers.splice(index + 1, 0, copy);
+  return { sequence: { ...sequence, layers }, layer: copy };
+}
+
+/** `forward` rapproche le calque du premier plan. */
+export function reorderLayer(sequence: Sequence, layerId: string, direction: 'forward' | 'backward'): Sequence {
+  const index = sequence.layers.findIndex((l) => l.id === layerId);
+  const target = direction === 'forward' ? index + 1 : index - 1;
+  if (index < 0 || target < 0 || target >= sequence.layers.length) return sequence;
+  const layers = [...sequence.layers];
+  [layers[index], layers[target]] = [layers[target]!, layers[index]!];
+  return { ...sequence, layers };
+}
+
+// ─── Assets ───────────────────────────────────────────────────────────────────
+
+export function addAsset(project: Project, asset: Asset): Project {
+  return { ...project, assets: [...project.assets, asset] };
+}
+
+/** Retire l'asset et les calques qui l'utilisent (le fichier sur disque n'est pas supprimé). */
+export function removeAsset(project: Project, assetId: string): Project {
+  return {
+    ...project,
+    assets: project.assets.filter((a) => a.id !== assetId),
+    sequences: project.sequences.map((s) => ({ ...s, layers: s.layers.filter((l) => l.assetId !== assetId) })),
+  };
+}
+
+export function renameAsset(project: Project, assetId: string, name: string): Project {
+  return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
+}
+
+// ─── Points d'arrêt ───────────────────────────────────────────────────────────
+
+const sortMarkers = (markers: Marker[]) => [...markers].sort((a, b) => a.t - b.t);
+
+export function addMarker(sequence: Sequence, t: number, label = ''): { sequence: Sequence; marker?: Marker } {
+  const time = Math.min(sequence.duration, Math.max(0, Math.round(t)));
+  if (sequence.markers.some((m) => Math.abs(m.t - time) < KEYFRAME_EPSILON)) return { sequence };
+  const marker: Marker = { id: createId(), t: time, label };
+  return { sequence: { ...sequence, markers: sortMarkers([...sequence.markers, marker]) }, marker };
+}
+
+export function updateMarker(sequence: Sequence, markerId: string, patch: Partial<Omit<Marker, 'id'>>): Sequence {
+  const markers = sequence.markers.map((m) => {
+    if (m.id !== markerId) return m;
+    const t = patch.t === undefined ? m.t : Math.min(sequence.duration, Math.max(0, Math.round(patch.t)));
+    return { ...m, ...patch, t };
+  });
+  return { ...sequence, markers: sortMarkers(markers) };
+}
+
+export function removeMarker(sequence: Sequence, markerId: string): Sequence {
+  return { ...sequence, markers: sequence.markers.filter((m) => m.id !== markerId) };
+}
+
+/**
+ * Arrêts de lecture d'une séquence : points d'arrêt + fin de séquence, triés et dédoublonnés.
+ * Un point d'arrêt à 0 est ignoré (la lecture démarre toujours depuis 0).
+ */
+export function stepStops(sequence: Sequence): number[] {
+  const stops = sequence.markers.map((m) => m.t).filter((t) => t > 0 && t < sequence.duration);
+  stops.push(sequence.duration);
+  return [...new Set(stops)].sort((a, b) => a - b);
+}
+
+// ─── Séquences ────────────────────────────────────────────────────────────────
+
+export function addSequence(project: Project, name?: string): { project: Project; sequence: Sequence } {
+  const sequence = createSequence(name ?? `Séquence ${project.sequences.length + 1}`);
+  return { project: { ...project, sequences: [...project.sequences, sequence] }, sequence };
+}
+
+export function removeSequence(project: Project, sequenceId: string): Project {
+  if (project.sequences.length <= 1) return project;
+  return { ...project, sequences: project.sequences.filter((s) => s.id !== sequenceId) };
+}
+
+export function duplicateSequence(project: Project, sequenceId: string): { project: Project; sequence?: Sequence } {
+  const index = project.sequences.findIndex((s) => s.id === sequenceId);
+  const source = project.sequences[index];
+  if (!source) return { project };
+  const copy: Sequence = {
+    ...structuredClone(source),
+    id: createId(),
+    name: `${source.name} (copie)`,
+  };
+  copy.layers = copy.layers.map((l) => ({ ...l, id: createId() }));
+  copy.markers = copy.markers.map((m) => ({ ...m, id: createId() }));
+  const sequences = [...project.sequences];
+  sequences.splice(index + 1, 0, copy);
+  return { project: { ...project, sequences }, sequence: copy };
+}
+
+export function moveSequence(project: Project, sequenceId: string, direction: -1 | 1): Project {
+  const index = project.sequences.findIndex((s) => s.id === sequenceId);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= project.sequences.length) return project;
+  const sequences = [...project.sequences];
+  [sequences[index], sequences[target]] = [sequences[target]!, sequences[index]!];
+  return { ...project, sequences };
+}
+
+// ─── Transitions prédéfinies ──────────────────────────────────────────────────
+
+export const TRANSITION_PRESETS = {
+  'fade-in': 'Fondu entrant',
+  'fade-out': 'Fondu sortant',
+  'slide-in-left': 'Glissement depuis la gauche',
+  'slide-in-bottom': 'Glissement depuis le bas',
+  'zoom-in': 'Zoom lent (Ken Burns)',
+} as const;
+export type TransitionPreset = keyof typeof TRANSITION_PRESETS;
+
+const PRESET_DURATION = 600;
+
+/** Génère les images clés d'une transition, calées sur le début ou la fin du calque. */
+export function applyTransitionPreset(layer: Layer, preset: TransitionPreset, stage: Stage): Layer {
+  const { start, end } = layer;
+  const span = Math.min(PRESET_DURATION, end - start);
+  const set = (l: Layer, prop: AnimatableProp, pairs: [number, number][], ease: Easing = 'ease-out') =>
+    pairs.reduce((acc, [t, v]) => ({ ...acc, tracks: { ...acc.tracks, [prop]: upsertKeyframe(acc.tracks[prop], t, v, ease) } }), l);
+  const at = (prop: AnimatableProp, t: number) => samplePropertyAt(layer, prop, t);
+
+  switch (preset) {
+    case 'fade-in':
+      return set(layer, 'opacity', [[start, 0], [start + span, at('opacity', start + span) || 1]]);
+    case 'fade-out':
+      return set(layer, 'opacity', [[end - span, at('opacity', end - span) || 1], [end - 1, 0]]);
+    case 'slide-in-left': {
+      const x = at('x', start + span);
+      return set(layer, 'x', [[start, -at('width', start) * at('scale', start)], [start + span, x]]);
+    }
+    case 'slide-in-bottom': {
+      const y = at('y', start + span);
+      return set(layer, 'y', [[start, stage.height], [start + span, y]]);
+    }
+    case 'zoom-in': {
+      const s = at('scale', start);
+      return set(layer, 'scale', [[start, s], [end - 1, s * 1.15]], 'linear');
+    }
+  }
+}

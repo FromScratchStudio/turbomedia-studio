@@ -1,0 +1,388 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  ANIMATABLE_PROPS,
+  isAnimated,
+  KEYFRAME_EPSILON,
+  keyframeTimes,
+  moveKeyframesAt,
+  moveLayerInTime,
+  moveLayerKeyframe,
+  reorderLayer,
+  setLayerRange,
+  updateMarker,
+  removeMarker,
+  type AnimatableProp,
+  type Layer,
+  type Sequence,
+} from '@turbomedia/core';
+import { startDrag } from '../components/drag';
+import { NumberField } from '../components/fields';
+import { ASSET_ICONS, formatTime } from '../components/format';
+import { selectSequence, useClock, useEditor, useSession, type EditorSession } from '../state/context';
+
+const LABEL_WIDTH = 230;
+const MIN_PPS = 10;
+const MAX_PPS = 800;
+const SNAP_PX = 8;
+const TICK_STEPS = [50, 100, 250, 500, 1000, 2000, 5000, 10_000, 30_000, 60_000];
+
+const PROP_LABELS: Record<AnimatableProp, string> = {
+  x: 'Position X',
+  y: 'Position Y',
+  width: 'Largeur',
+  height: 'Hauteur',
+  rotation: 'Rotation',
+  scale: 'Échelle',
+  opacity: 'Opacité',
+  volume: 'Volume',
+};
+
+/** Conversion temps ↔ pixels et magnétisme (tête de lecture, points d'arrêt, bornes). Alt désactive le magnétisme. */
+interface Scale {
+  toPx: (ms: number) => number;
+  toMs: (px: number) => number;
+  snap: (ms: number, disabled: boolean) => number;
+  /** Début magnétisé d'un intervalle : le début, sinon la fin, accroche un repère. */
+  snapRange: (start: number, length: number, disabled: boolean) => number;
+}
+
+function createScale(pps: number, sequence: Sequence, playhead: () => number): Scale {
+  const toPx = (ms: number) => (ms / 1000) * pps;
+  const toMs = (px: number) => (px / pps) * 1000;
+  const fixedAnchors = [0, sequence.duration, ...sequence.markers.map((m) => m.t)];
+  const round = (ms: number) => Math.max(0, Math.round(ms / 10) * 10);
+  const anchorNear = (ms: number): number | null => {
+    const closest = [playhead(), ...fixedAnchors].reduce((best, a) => (Math.abs(a - ms) < Math.abs(best - ms) ? a : best), Number.POSITIVE_INFINITY);
+    return Math.abs(toPx(closest - ms)) <= SNAP_PX ? closest : null;
+  };
+  const snap = (ms: number, disabled: boolean) => (disabled ? round(ms) : (anchorNear(ms) ?? round(ms)));
+  const snapRange = (start: number, length: number, disabled: boolean) => {
+    if (disabled) return round(start);
+    const startAnchor = anchorNear(start);
+    if (startAnchor !== null) return startAnchor;
+    const endAnchor = anchorNear(start + length);
+    return endAnchor !== null ? Math.max(0, endAnchor - length) : round(start);
+  };
+  return { toPx, toMs, snap, snapRange };
+}
+
+/** Geste continu : l'historique n'est alimenté qu'au premier mouvement réel. */
+function recordedDrag(session: EditorSession, e: ReactPointerEvent, onMove: (dx: number, ev: PointerEvent) => void, onEnd?: (moved: boolean) => void) {
+  let recorded = false;
+  startDrag(
+    e,
+    (dx, _dy, ev) => {
+      if (!recorded) {
+        session.store.checkpoint();
+        recorded = true;
+      }
+      onMove(dx, ev);
+    },
+    (moved) => onEnd?.(moved),
+  );
+}
+
+export function Timeline() {
+  const session = useSession();
+  const { clock, actions } = session;
+  const sequence = useEditor(selectSequence);
+  const [pps, setPps] = useState(100);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const scale = createScale(pps, sequence, () => clock.time);
+  const trackWidth = Math.max(scale.toPx(sequence.duration), 200);
+
+  // Ctrl + molette : zoom horizontal (écouteur natif pour pouvoir annuler le défilement).
+  useEffect(() => {
+    const el = scrollRef.current!;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      setPps((p) => Math.min(MAX_PPS, Math.max(MIN_PPS, p * (e.deltaY < 0 ? 1.15 : 1 / 1.15))));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const fit = () => {
+    const width = (scrollRef.current?.clientWidth ?? 800) - LABEL_WIDTH - 24;
+    setPps(Math.min(MAX_PPS, Math.max(MIN_PPS, width / (sequence.duration / 1000))));
+  };
+
+  const toggleExpanded = (id: string) =>
+    setExpanded((set) => {
+      const next = new Set(set);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const layersFrontFirst = [...sequence.layers].reverse();
+
+  return (
+    <section className="timeline">
+      <div className="timeline__toolbar">
+        <PlayControls />
+        <span className="timeline__sep" />
+        <label className="inline-field">
+          Durée
+          <NumberField value={sequence.duration} scale={0.001} precision={3} step={0.5} min={100} suffix="s" onCommit={(d) => actions.updateSequence((s) => ({ ...s, duration: Math.round(d) }))} />
+        </label>
+        <button type="button" onClick={() => actions.addMarkerAtPlayhead()} title="Point d’arrêt turbomédia à la tête de lecture (M)">
+          ⏸ Point d’arrêt
+        </button>
+        <div className="spacer" />
+        <label className="inline-field" title="Ctrl + molette sur la timeline">
+          Zoom
+          <input type="range" min={MIN_PPS} max={MAX_PPS} value={pps} onChange={(e) => setPps(Number(e.target.value))} />
+        </label>
+        <button type="button" onClick={fit}>
+          Ajuster
+        </button>
+      </div>
+
+      <div ref={scrollRef} className="timeline__scroll">
+        <div className="timeline__grid" style={{ width: LABEL_WIDTH + trackWidth + 24 }}>
+          <Ruler sequence={sequence} scale={scale} />
+          {layersFrontFirst.map((layer, i) => (
+            <LayerRows
+              key={layer.id}
+              layer={layer}
+              scale={scale}
+              expanded={expanded.has(layer.id)}
+              onToggleExpanded={() => toggleExpanded(layer.id)}
+              isFront={i === 0}
+              isBack={i === layersFrontFirst.length - 1}
+            />
+          ))}
+          {sequence.layers.length === 0 && <div className="timeline__empty">Ajoutez une ressource (double-clic) ou un texte pour créer un calque.</div>}
+          {sequence.markers.map((m) => (
+            <div key={m.id} className="timeline__marker-line" style={{ left: LABEL_WIDTH + scale.toPx(m.t) }} />
+          ))}
+          <div className="timeline__end-line" style={{ left: LABEL_WIDTH + scale.toPx(sequence.duration) }} />
+          <Playhead scale={scale} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PlayControls() {
+  const { clock } = useSession();
+  const { time, playing } = useClock();
+  const duration = useEditor((s) => selectSequence(s).duration);
+  return (
+    <>
+      <button type="button" className="icon-button" onClick={() => clock.seek(0)} title="Début (Début)">
+        ⏮
+      </button>
+      <button type="button" className="icon-button play-button" onClick={() => clock.toggle()} title="Lecture / pause (Espace)">
+        {playing ? '⏸' : '▶'}
+      </button>
+      <span className="timecode">
+        {formatTime(time)} <span className="muted">/ {formatTime(duration)}</span>
+      </span>
+    </>
+  );
+}
+
+function Playhead({ scale }: { scale: Scale }) {
+  const { time } = useClock();
+  return <div className="timeline__playhead" style={{ left: LABEL_WIDTH + scale.toPx(time) }} />;
+}
+
+// ─── Règle & points d'arrêt ───────────────────────────────────────────────────
+
+function Ruler({ sequence, scale }: { sequence: Sequence; scale: Scale }) {
+  const session = useSession();
+  const { clock, store, actions } = session;
+  const selectedMarkerId = useEditor((s) => s.selectedMarkerId);
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const step = TICK_STEPS.find((s) => scale.toPx(s) >= 70) ?? 60_000;
+  const ticks: number[] = [];
+  for (let t = 0; t <= sequence.duration; t += step) ticks.push(t);
+
+  const timeAt = (clientX: number) => scale.toMs(clientX - trackRef.current!.getBoundingClientRect().left);
+
+  const scrub = (e: ReactPointerEvent) => {
+    if (e.button !== 0) return;
+    clock.pause();
+    clock.seek(timeAt(e.clientX));
+    startDrag(e, (_dx, _dy, ev) => clock.seek(timeAt(ev.clientX)));
+  };
+
+  const dragMarker = (e: ReactPointerEvent, markerId: string, t0: number) => {
+    e.stopPropagation();
+    store.selectMarker(markerId);
+    recordedDrag(session, e, (dx, ev) => {
+      const t = Math.min(sequence.duration, scale.snap(t0 + scale.toMs(dx), ev.altKey));
+      actions.updateSequence((s) => updateMarker(s, markerId, { t }), { record: false });
+    });
+  };
+
+  return (
+    <div className="tl-row tl-ruler">
+      <div className="tl-label tl-label--ruler">Temps</div>
+      <div ref={trackRef} className="tl-track tl-ruler__track" onPointerDown={scrub}>
+        {ticks.map((t) => (
+          <span key={t} className="tl-tick" style={{ left: scale.toPx(t) }}>
+            {t % 1000 === 0 ? `${t / 1000}s` : `${(t / 1000).toFixed(step < 100 ? 2 : 1)}`}
+          </span>
+        ))}
+        {sequence.markers.map((m, i) => (
+          <span
+            key={m.id}
+            className={`tl-marker${m.id === selectedMarkerId ? ' tl-marker--selected' : ''}`}
+            style={{ left: scale.toPx(m.t) }}
+            title={`Point d’arrêt #${i + 1}${m.label ? ` — ${m.label}` : ''} (double-clic pour supprimer)`}
+            onPointerDown={(e) => dragMarker(e, m.id, m.t)}
+            onDoubleClick={() => actions.updateSequence((s) => removeMarker(s, m.id))}
+          >
+            {i + 1}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Calques ──────────────────────────────────────────────────────────────────
+
+interface LayerRowsProps {
+  layer: Layer;
+  scale: Scale;
+  expanded: boolean;
+  onToggleExpanded: () => void;
+  isFront: boolean;
+  isBack: boolean;
+}
+
+function LayerRows({ layer, scale, expanded, onToggleExpanded, isFront, isBack }: LayerRowsProps) {
+  const session = useSession();
+  const { store, clock, actions } = session;
+  const selectedLayerId = useEditor((s) => s.selectedLayerId);
+  const selectedKeyframe = useEditor((s) => s.selectedKeyframe);
+  const selected = selectedLayerId === layer.id;
+  const animatedProps = ANIMATABLE_PROPS.filter((p) => isAnimated(layer, p));
+  const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
+
+  type BarMode = 'move' | 'start' | 'end';
+  const dragBar = (e: ReactPointerEvent, mode: BarMode) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    store.selectLayer(layer.id);
+    const original = layer;
+    recordedDrag(session, e, (dx, ev) => {
+      const delta = scale.toMs(dx);
+      let next: Layer;
+      if (mode === 'move') {
+        next = moveLayerInTime(original, scale.snapRange(original.start + delta, original.end - original.start, ev.altKey));
+      } else if (mode === 'start') {
+        next = setLayerRange(original, Math.min(scale.snap(original.start + delta, ev.altKey), original.end - 10), original.end);
+      } else {
+        next = setLayerRange(original, original.start, Math.max(scale.snap(original.end + delta, ev.altKey), original.start + 10));
+      }
+      actions.updateLayer(layer.id, () => next, { record: false });
+    });
+  };
+
+  const dragKey = (e: ReactPointerEvent, t0: number, prop: AnimatableProp | null) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    clock.pause();
+    clock.seek(t0);
+    store.selectKeyframe({ layerId: layer.id, prop, t: t0 });
+    const original = layer;
+    let current = t0;
+    recordedDrag(
+      session,
+      e,
+      (dx, ev) => {
+        current = scale.snap(t0 + scale.toMs(dx), ev.altKey);
+        const moved = prop ? moveLayerKeyframe(original, prop, t0, current) : moveKeyframesAt(original, t0, current);
+        actions.updateLayer(layer.id, () => moved, { record: false });
+        clock.seek(current);
+      },
+      (moved) => moved && store.selectKeyframe({ layerId: layer.id, prop, t: current }),
+    );
+  };
+
+  const isKeySelected = (t: number, prop: AnimatableProp | null) =>
+    selectedKeyframe?.layerId === layer.id && selectedKeyframe.prop === prop && Math.abs(selectedKeyframe.t - t) < KEYFRAME_EPSILON;
+
+  const onTrackPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    store.selectLayer(layer.id);
+    clock.pause();
+    clock.seek(scale.toMs(e.clientX - e.currentTarget.getBoundingClientRect().left));
+  };
+
+  return (
+    <>
+      <div className={`tl-row tl-layer${selected ? ' tl-layer--selected' : ''}${layer.visible ? '' : ' tl-layer--hidden'}`}>
+        <div className="tl-label" onPointerDown={() => store.selectLayer(layer.id)}>
+          <button type="button" className="tl-expand" onClick={onToggleExpanded} disabled={animatedProps.length === 0} title="Afficher les pistes animées">
+            {animatedProps.length === 0 ? '' : expanded ? '▾' : '▸'}
+          </button>
+          <span className="tl-kind">{ASSET_ICONS[layer.kind]}</span>
+          <span className="tl-name" title={layer.name}>
+            {layer.name}
+          </span>
+          <span className="tl-buttons">
+            <button type="button" onClick={() => update((l) => ({ ...l, visible: !l.visible }))} title={layer.visible ? 'Masquer' : 'Afficher'}>
+              {layer.visible ? '👁' : '◌'}
+            </button>
+            <button type="button" onClick={() => update((l) => ({ ...l, locked: !l.locked }))} title={layer.locked ? 'Déverrouiller' : 'Verrouiller'}>
+              {layer.locked ? '🔒' : '🔓'}
+            </button>
+            <button type="button" disabled={isFront} onClick={() => actions.updateSequence((s) => reorderLayer(s, layer.id, 'forward'))} title="Avancer d’un plan">
+              ▲
+            </button>
+            <button type="button" disabled={isBack} onClick={() => actions.updateSequence((s) => reorderLayer(s, layer.id, 'backward'))} title="Reculer d’un plan">
+              ▼
+            </button>
+          </span>
+        </div>
+        <div className="tl-track" onPointerDown={onTrackPointerDown}>
+          <div
+            className={`tl-bar tl-bar--${layer.kind}`}
+            style={{ left: scale.toPx(layer.start), width: Math.max(4, scale.toPx(layer.end - layer.start)) }}
+            onPointerDown={(e) => dragBar(e, 'move')}
+          >
+            <span className="tl-bar__edge tl-bar__edge--start" onPointerDown={(e) => dragBar(e, 'start')} />
+            <span className="tl-bar__label">{layer.name}</span>
+            <span className="tl-bar__edge tl-bar__edge--end" onPointerDown={(e) => dragBar(e, 'end')} />
+          </div>
+          {keyframeTimes(layer).map((t) => (
+            <span
+              key={t}
+              className={`tl-key${isKeySelected(t, null) ? ' tl-key--selected' : ''}`}
+              style={{ left: scale.toPx(t) }}
+              onPointerDown={(e) => dragKey(e, t, null)}
+              title={`${formatTime(t)} — toutes les propriétés`}
+            />
+          ))}
+        </div>
+      </div>
+
+      {expanded &&
+        animatedProps.map((prop) => (
+          <div key={prop} className={`tl-row tl-subrow${selected ? ' tl-layer--selected' : ''}`}>
+            <div className="tl-label tl-label--sub">{PROP_LABELS[prop]}</div>
+            <div className="tl-track" onPointerDown={onTrackPointerDown}>
+              {(layer.tracks[prop] ?? []).map((k) => (
+                <span
+                  key={k.t}
+                  className={`tl-key tl-key--small${isKeySelected(k.t, prop) ? ' tl-key--selected' : ''}`}
+                  style={{ left: scale.toPx(k.t) }}
+                  onPointerDown={(e) => dragKey(e, k.t, prop)}
+                  title={`${formatTime(k.t)} — ${PROP_LABELS[prop]} = ${Number(k.v.toFixed(3))} (${k.ease})`}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+    </>
+  );
+}

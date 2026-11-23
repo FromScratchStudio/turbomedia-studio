@@ -1,0 +1,144 @@
+import { createId } from './ids';
+import {
+  ASSETS_DIR,
+  FORMAT_ID,
+  FORMAT_VERSION,
+  type Asset,
+  type AssetType,
+  type Layer,
+  type LayerProps,
+  type Project,
+  type Sequence,
+  type Stage,
+  type TextContent,
+} from './types';
+
+export const DEFAULT_SEQUENCE_DURATION = 10_000;
+
+export interface NewProjectOptions {
+  title: string;
+  width?: number;
+  height?: number;
+  background?: string;
+}
+
+export function createProject(options: NewProjectOptions, now = new Date()): Project {
+  const stamp = now.toISOString();
+  return {
+    format: FORMAT_ID,
+    version: FORMAT_VERSION,
+    id: createId(),
+    title: options.title.trim() || 'Sans titre',
+    createdAt: stamp,
+    updatedAt: stamp,
+    stage: {
+      width: options.width ?? 1920,
+      height: options.height ?? 1080,
+      background: options.background ?? '#000000',
+    },
+    assets: [],
+    sequences: [createSequence('Séquence 1')],
+  };
+}
+
+export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATION): Sequence {
+  return { id: createId(), name, duration, background: 'transparent', layers: [], markers: [] };
+}
+
+export function defaultLayerProps(stage: Stage): LayerProps {
+  return { x: 0, y: 0, width: stage.width, height: stage.height, rotation: 0, scale: 1, opacity: 1, volume: 1 };
+}
+
+export const DEFAULT_TEXT: TextContent = {
+  text: 'Texte',
+  fontFamily: 'system-ui, sans-serif',
+  fontSize: 64,
+  color: '#ffffff',
+  background: 'transparent',
+  align: 'center',
+};
+
+interface LayerTiming {
+  start: number;
+  end: number;
+}
+
+function baseLayer(name: string, kind: Layer['kind'], stage: Stage, timing: LayerTiming): Layer {
+  return {
+    id: createId(),
+    name,
+    kind,
+    start: timing.start,
+    end: Math.max(timing.end, timing.start + 1),
+    visible: true,
+    locked: false,
+    interactive: false,
+    fit: 'fill',
+    mediaOffset: 0,
+    loop: false,
+    props: defaultLayerProps(stage),
+    tracks: {},
+  };
+}
+
+/** Taille initiale : dimensions intrinsèques, réduites pour tenir dans la scène, puis centrées. */
+function fitIntoStage(asset: Asset, stage: Stage): Pick<LayerProps, 'x' | 'y' | 'width' | 'height'> {
+  if (!asset.width || !asset.height) return { x: 0, y: 0, width: stage.width, height: stage.height };
+  const ratio = Math.min(1, stage.width / asset.width, stage.height / asset.height);
+  const width = Math.round(asset.width * ratio);
+  const height = Math.round(asset.height * ratio);
+  return { x: Math.round((stage.width - width) / 2), y: Math.round((stage.height - height) / 2), width, height };
+}
+
+export function createLayerForAsset(asset: Asset, stage: Stage, timing: LayerTiming): Layer {
+  const end = asset.duration && asset.type !== 'image' ? Math.min(timing.end, timing.start + asset.duration) : timing.end;
+  const layer = baseLayer(asset.name, asset.type, stage, { start: timing.start, end });
+  layer.assetId = asset.id;
+  layer.props = { ...layer.props, ...fitIntoStage(asset, stage) };
+  if (asset.type === 'html' || asset.type === 'embed') layer.interactive = true;
+  if (asset.type === 'video') layer.fit = 'contain';
+  return layer;
+}
+
+export function createTextLayer(stage: Stage, timing: LayerTiming): Layer {
+  const layer = baseLayer('Texte', 'text', stage, timing);
+  const width = Math.round(stage.width * 0.6);
+  const height = Math.round(stage.height * 0.2);
+  layer.text = { ...DEFAULT_TEXT };
+  layer.props = { ...layer.props, x: Math.round((stage.width - width) / 2), y: Math.round((stage.height - height) / 2), width, height };
+  return layer;
+}
+
+const EXTENSIONS: Record<Exclude<AssetType, 'embed'>, readonly string[]> = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp'],
+  video: ['mp4', 'webm', 'ogv', 'mov', 'm4v'],
+  audio: ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'opus'],
+  html: ['html', 'htm'],
+};
+
+export function fileExtension(fileName: string): string {
+  const dot = fileName.lastIndexOf('.');
+  return dot < 0 ? '' : fileName.slice(dot + 1).toLowerCase();
+}
+
+/** Déduit le type d'asset depuis le type MIME puis l'extension ; `null` si non pris en charge. */
+export function detectAssetType(fileName: string, mime = ''): Exclude<AssetType, 'embed'> | null {
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime === 'text/html') return 'html';
+  const ext = fileExtension(fileName);
+  for (const [type, exts] of Object.entries(EXTENSIONS)) {
+    if (exts.includes(ext)) return type as Exclude<AssetType, 'embed'>;
+  }
+  return null;
+}
+
+export function assetPathFor(assetId: string, fileName: string): string {
+  const ext = fileExtension(fileName);
+  return `${ASSETS_DIR}/${assetId}${ext ? `.${ext}` : ''}`;
+}
+
+export function isExternalUrl(src: string): boolean {
+  return /^(https?:)?\/\//i.test(src) || src.startsWith('data:') || src.startsWith('blob:');
+}

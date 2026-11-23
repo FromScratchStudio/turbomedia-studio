@@ -1,0 +1,381 @@
+import type { ReactNode } from 'react';
+import {
+  applyTransitionPreset,
+  EASINGS,
+  findAsset,
+  findKeyframe,
+  FITS,
+  isAnimated,
+  keyframeTimes,
+  moveSequence,
+  removeMarker,
+  samplePropertyAt,
+  setKeyframeEase,
+  setLayerRange,
+  TEXT_ALIGNS,
+  toggleKeyframe,
+  TRANSITION_PRESETS,
+  updateMarker,
+  type AnimatableProp,
+  type Easing,
+  type Layer,
+  type TextContent,
+  type TransitionPreset,
+} from '@turbomedia/core';
+import { ColorField, Field, NumberField, TextField } from '../components/fields';
+import { ASSET_ICONS, formatTime } from '../components/format';
+import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
+
+interface PropSpec {
+  prop: AnimatableProp;
+  label: string;
+  step: number;
+  precision: number;
+  suffix?: string;
+  min?: number;
+  max?: number;
+  scale?: number;
+}
+
+const TRANSFORM_PROPS: PropSpec[] = [
+  { prop: 'x', label: 'X', step: 1, precision: 1, suffix: 'px' },
+  { prop: 'y', label: 'Y', step: 1, precision: 1, suffix: 'px' },
+  { prop: 'width', label: 'Largeur', step: 1, precision: 1, suffix: 'px', min: 1 },
+  { prop: 'height', label: 'Hauteur', step: 1, precision: 1, suffix: 'px', min: 1 },
+  { prop: 'rotation', label: 'Rotation', step: 1, precision: 1, suffix: '°' },
+  { prop: 'scale', label: 'Échelle', step: 0.05, precision: 3, suffix: '×', min: 0 },
+  { prop: 'opacity', label: 'Opacité', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 },
+];
+const VOLUME_PROP: PropSpec = { prop: 'volume', label: 'Volume', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
+
+const EASING_LABELS: Record<Easing, string> = {
+  linear: 'Linéaire',
+  'ease-in': 'Accélération',
+  'ease-out': 'Décélération',
+  'ease-in-out': 'Accélération + décélération',
+  hold: 'Maintien (saut)',
+};
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="inspector__section">
+      <h4>{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+export function Inspector() {
+  const layer = useEditor(selectLayer);
+  // La clé remonte le panneau à chaque changement de sélection (défilement remis en haut).
+  return (
+    <aside key={layer?.id ?? 'sequence'} className="panel inspector">
+      {layer ? <LayerInspector layer={layer} /> : <SequenceInspector />}
+    </aside>
+  );
+}
+
+// ─── Projet & séquence ────────────────────────────────────────────────────────
+
+function SequenceInspector() {
+  const { store, actions, clock } = useSession();
+  const project = useEditor((s) => s.project);
+  const sequence = useEditor(selectSequence);
+  const selectedMarkerId = useEditor((s) => s.selectedMarkerId);
+  const index = project.sequences.findIndex((s) => s.id === sequence.id);
+  const setStage = (patch: Partial<typeof project.stage>) => store.updateProject((p) => ({ ...p, stage: { ...p.stage, ...patch } }));
+
+  return (
+    <>
+      <header className="panel__header">
+        <h3>Séquence</h3>
+      </header>
+      <Section title="Séquence active">
+        <Field label="Nom">
+          <TextField value={sequence.name} onCommit={(name) => actions.updateSequence((s) => ({ ...s, name: name.trim() || s.name }))} />
+        </Field>
+        <Field label="Durée">
+          <NumberField value={sequence.duration} scale={0.001} precision={3} step={0.5} min={100} suffix="s" onCommit={(duration) => actions.updateSequence((s) => ({ ...s, duration: Math.round(duration) }))} />
+        </Field>
+        <Field label="Fond">
+          <ColorField value={sequence.background} onCommit={(background) => actions.updateSequence((s) => ({ ...s, background }))} />
+        </Field>
+        <div className="button-row">
+          <button type="button" disabled={index <= 0} onClick={() => store.updateProject((p) => moveSequence(p, sequence.id, -1))}>
+            ← Déplacer avant
+          </button>
+          <button type="button" disabled={index >= project.sequences.length - 1} onClick={() => store.updateProject((p) => moveSequence(p, sequence.id, 1))}>
+            Déplacer après →
+          </button>
+        </div>
+      </Section>
+
+      <Section title="Points d’arrêt (clics du lecteur)">
+        {sequence.markers.length === 0 && <p className="hint">Ajoutez des points d’arrêt (touche M) : la lecture s’y suspend jusqu’au clic suivant.</p>}
+        <ul className="marker-list">
+          {sequence.markers.map((m, i) => (
+            <li key={m.id} className={m.id === selectedMarkerId ? 'selected' : ''}>
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  store.selectMarker(m.id);
+                  clock.seek(m.t);
+                }}
+              >
+                #{i + 1} · {formatTime(m.t)}
+              </button>
+              <TextField value={m.label} placeholder="Libellé" onCommit={(label) => actions.updateSequence((s) => updateMarker(s, m.id, { label }))} />
+              <button type="button" className="icon-button" onClick={() => actions.updateSequence((s) => removeMarker(s, m.id))} title="Supprimer">
+                ✕
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button type="button" onClick={() => actions.addMarkerAtPlayhead()}>
+          ＋ Point d’arrêt à {formatTime(clock.time)}
+        </button>
+      </Section>
+
+      <Section title="Scène (tout le projet)">
+        <div className="field-row">
+          <Field label="Largeur">
+            <NumberField value={project.stage.width} precision={0} min={16} max={8192} suffix="px" onCommit={(width) => setStage({ width: Math.round(width) })} />
+          </Field>
+          <Field label="Hauteur">
+            <NumberField value={project.stage.height} precision={0} min={16} max={8192} suffix="px" onCommit={(height) => setStage({ height: Math.round(height) })} />
+          </Field>
+        </div>
+        <Field label="Fond de scène">
+          <ColorField value={project.stage.background} onCommit={(background) => setStage({ background })} />
+        </Field>
+      </Section>
+    </>
+  );
+}
+
+// ─── Calque ───────────────────────────────────────────────────────────────────
+
+function LayerInspector({ layer }: { layer: Layer }) {
+  const { actions, clock } = useSession();
+  const project = useEditor((s) => s.project);
+  const selectedKeyframe = useEditor((s) => s.selectedKeyframe);
+  const { time } = useClock();
+  const asset = findAsset(project, layer.assetId);
+  const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
+  const isMedia = layer.kind === 'video' || layer.kind === 'audio';
+  const props = layer.kind === 'audio' ? [VOLUME_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP] : TRANSFORM_PROPS;
+  const times = keyframeTimes(layer);
+  const prevKey = [...times].reverse().find((t) => t < time - 0.5);
+  const nextKey = times.find((t) => t > time + 0.5);
+
+  return (
+    <>
+      <header className="panel__header">
+        <h3>
+          {ASSET_ICONS[layer.kind]} Calque
+        </h3>
+        <div className="panel__header-actions">
+          <button type="button" className="icon-button" onClick={() => update((l) => ({ ...l, visible: !l.visible }))} title={layer.visible ? 'Masquer' : 'Afficher'}>
+            {layer.visible ? '👁' : '◌'}
+          </button>
+          <button type="button" className="icon-button" onClick={() => update((l) => ({ ...l, locked: !l.locked }))} title={layer.locked ? 'Déverrouiller' : 'Verrouiller'}>
+            {layer.locked ? '🔒' : '🔓'}
+          </button>
+          <button type="button" className="icon-button" onClick={() => actions.duplicateSelectedLayer()} title="Dupliquer (Ctrl+D)">
+            ⧉
+          </button>
+          <button type="button" className="icon-button" onClick={() => actions.deleteLayer(layer.id)} title="Supprimer le calque">
+            🗑
+          </button>
+        </div>
+      </header>
+
+      <Section title="Général">
+        <Field label="Nom">
+          <TextField value={layer.name} onCommit={(name) => update((l) => ({ ...l, name: name.trim() || l.name }))} />
+        </Field>
+        {asset && (
+          <p className="hint" title={asset.src}>
+            Ressource : {asset.name}
+          </p>
+        )}
+        <div className="field-row">
+          <Field label="Début">
+            <NumberField value={layer.start} scale={0.001} precision={3} step={0.1} min={0} suffix="s" onCommit={(start) => update((l) => setLayerRange(l, start, l.end))} />
+          </Field>
+          <Field label="Fin">
+            <NumberField value={layer.end} scale={0.001} precision={3} step={0.1} min={0} suffix="s" onCommit={(end) => update((l) => setLayerRange(l, l.start, end))} />
+          </Field>
+        </div>
+        <div className="button-row">
+          <button type="button" onClick={() => update((l) => setLayerRange(l, clock.time, l.end))} title="Début = tête de lecture">
+            ⇤ Début ici
+          </button>
+          <button type="button" onClick={() => update((l) => setLayerRange(l, l.start, clock.time))} title="Fin = tête de lecture">
+            Fin ici ⇥
+          </button>
+        </div>
+      </Section>
+
+      <Section title={`Animation à ${formatTime(time)}`}>
+        <div className="keyframe-nav">
+          <button type="button" disabled={prevKey === undefined} onClick={() => prevKey !== undefined && clock.seek(prevKey)} title="Image clé précédente">
+            ◀◆
+          </button>
+          <span className="muted">{times.length} instant(s) clé</span>
+          <button type="button" disabled={nextKey === undefined} onClick={() => nextKey !== undefined && clock.seek(nextKey)} title="Image clé suivante">
+            ◆▶
+          </button>
+        </div>
+        <table className="props-table">
+          <tbody>
+            {props.map((spec) => {
+              const animated = isAnimated(layer, spec.prop);
+              const hasKey = Boolean(findKeyframe(layer.tracks[spec.prop], time));
+              return (
+                <tr key={spec.prop}>
+                  <th>{spec.label}</th>
+                  <td>
+                    <NumberField
+                      value={samplePropertyAt(layer, spec.prop, time)}
+                      step={spec.step}
+                      precision={spec.precision}
+                      min={spec.min}
+                      max={spec.max}
+                      scale={spec.scale}
+                      suffix={spec.suffix}
+                      onCommit={(v) => actions.setValues(layer.id, { [spec.prop]: v })}
+                    />
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`key-toggle${hasKey ? ' key-toggle--on' : animated ? ' key-toggle--animated' : ''}`}
+                      onClick={() => update((l) => toggleKeyframe(l, spec.prop, clock.time))}
+                      title={hasKey ? 'Supprimer l’image clé' : 'Ajouter une image clé à la tête de lecture'}
+                    >
+                      {hasKey ? '◆' : '◇'}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p className="hint">Dès qu’une propriété a une image clé (◆), chaque modification crée ou met à jour la clé à la tête de lecture.</p>
+      </Section>
+
+      {selectedKeyframe && selectedKeyframe.layerId === layer.id && <KeyframeSection layer={layer} />}
+
+      <Section title="Transitions rapides">
+        <div className="button-grid">
+          {(Object.entries(TRANSITION_PRESETS) as [TransitionPreset, string][]).map(([preset, label]) => (
+            <button key={preset} type="button" onClick={() => update((l) => applyTransitionPreset(l, preset, project.stage))}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      {layer.kind === 'text' && layer.text && <TextSection text={layer.text} onChange={(patch) => update((l) => ({ ...l, text: { ...l.text!, ...patch } }))} />}
+
+      <Section title="Comportement">
+        {(layer.kind === 'image' || layer.kind === 'video') && (
+          <Field label="Ajustement">
+            <select value={layer.fit} onChange={(e) => update((l) => ({ ...l, fit: e.target.value as Layer['fit'] }))}>
+              {FITS.map((f) => (
+                <option key={f} value={f}>
+                  {{ fill: 'Étirer', contain: 'Contenir', cover: 'Couvrir' }[f]}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {layer.kind !== 'audio' && (
+          <label className="checkbox" title="Le calque reçoit les clics dans le lecteur (iframe, vidéo avec contrôles…) au lieu de faire avancer la séquence">
+            <input type="checkbox" checked={layer.interactive} onChange={(e) => update((l) => ({ ...l, interactive: e.target.checked }))} />
+            Interactif dans le lecteur
+          </label>
+        )}
+        {isMedia && (
+          <>
+            <label className="checkbox">
+              <input type="checkbox" checked={layer.loop} onChange={(e) => update((l) => ({ ...l, loop: e.target.checked }))} />
+              Lecture en boucle
+            </label>
+            <Field label="Décalage de lecture">
+              <NumberField value={layer.mediaOffset} scale={0.001} precision={3} step={0.1} min={0} suffix="s" onCommit={(mediaOffset) => update((l) => ({ ...l, mediaOffset: Math.round(mediaOffset) }))} />
+            </Field>
+          </>
+        )}
+      </Section>
+    </>
+  );
+}
+
+function KeyframeSection({ layer }: { layer: Layer }) {
+  const { store, actions } = useSession();
+  const selection = useEditor((s) => s.selectedKeyframe)!;
+  const props = selection.prop ? [selection.prop] : (Object.keys(layer.tracks) as AnimatableProp[]).filter((p) => findKeyframe(layer.tracks[p], selection.t));
+  const first = props.map((p) => findKeyframe(layer.tracks[p], selection.t)).find(Boolean);
+  if (!first) return null;
+
+  const setEase = (ease: Easing) =>
+    actions.updateLayer(layer.id, (l) => props.reduce((acc, p) => setKeyframeEase(acc, p, selection.t, ease), l));
+
+  return (
+    <Section title={`Image clé ${formatTime(selection.t)}${selection.prop ? ` · ${selection.prop}` : ` · ${props.length} propriété(s)`}`}>
+      <Field label="Courbe vers la clé suivante">
+        <select value={first.ease} onChange={(e) => setEase(e.target.value as Easing)}>
+          {EASINGS.map((e) => (
+            <option key={e} value={e}>
+              {EASING_LABELS[e]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="button-row">
+        <button type="button" onClick={() => actions.deleteSelection()}>
+          Supprimer
+        </button>
+        <button type="button" onClick={() => store.selectKeyframe(null)}>
+          Désélectionner
+        </button>
+      </div>
+    </Section>
+  );
+}
+
+function TextSection({ text, onChange }: { text: TextContent; onChange: (patch: Partial<TextContent>) => void }) {
+  return (
+    <Section title="Texte">
+      <TextField multiline value={text.text} onCommit={(value) => onChange({ text: value })} />
+      <div className="field-row">
+        <Field label="Taille">
+          <NumberField value={text.fontSize} precision={0} min={4} max={1000} suffix="px" onCommit={(fontSize) => onChange({ fontSize })} />
+        </Field>
+        <Field label="Alignement">
+          <select value={text.align} onChange={(e) => onChange({ align: e.target.value as TextContent['align'] })}>
+            {TEXT_ALIGNS.map((a) => (
+              <option key={a} value={a}>
+                {{ left: 'Gauche', center: 'Centre', right: 'Droite' }[a]}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <Field label="Police (CSS)">
+        <TextField value={text.fontFamily} onCommit={(fontFamily) => onChange({ fontFamily })} />
+      </Field>
+      <div className="field-row">
+        <Field label="Couleur">
+          <ColorField value={text.color} onCommit={(color) => onChange({ color })} />
+        </Field>
+        <Field label="Fond">
+          <ColorField value={text.background} onCommit={(background) => onChange({ background })} />
+        </Field>
+      </div>
+    </Section>
+  );
+}

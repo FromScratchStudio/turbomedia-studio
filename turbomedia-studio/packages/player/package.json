@@ -1,0 +1,17 @@
+{
+  "name": "@turbomedia/player",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Moteur de rendu turbomédia DOM/CSS sans dépendance, intégrable dans n'importe quelle page HTML",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./dist/*": "./dist/*"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@turbomedia/core": "*"
+  }
+}

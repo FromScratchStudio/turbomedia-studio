@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addMarker, createProject, createTextLayer, type Project } from '@turbomedia/core';
+import { SceneRenderer, TurboMediaPlayer } from '../src';
+
+/** rAF piloté à la main : `advance(ms)` exécute une image après `ms` millisecondes. */
+function installFakeRaf() {
+  let now = 0;
+  let queue: FrameRequestCallback[] = [];
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => (queue.push(cb), queue.length));
+  vi.stubGlobal('cancelAnimationFrame', () => (queue = []));
+  return {
+    advance(ms: number) {
+      now += ms;
+      const callbacks = queue;
+      queue = [];
+      for (const cb of callbacks) cb(now);
+    },
+  };
+}
+
+function buildProject(): Project {
+  const project = createProject({ title: 'Démo', width: 800, height: 600 });
+  const sequence = project.sequences[0]!;
+  sequence.duration = 3000;
+  const layer = createTextLayer(project.stage, { start: 0, end: 3000 });
+  layer.tracks = { x: [{ t: 0, v: 0, ease: 'linear' }, { t: 1000, v: 100, ease: 'linear' }] };
+  sequence.layers.push(layer);
+  project.sequences[0] = addMarker(sequence, 1000).sequence;
+  return project;
+}
+
+describe('SceneRenderer', () => {
+  it('crée les éléments et applique l\'état interpolé', () => {
+    const project = buildProject();
+    const host = document.createElement('div');
+    const renderer = new SceneRenderer(host, { mode: 'editor', resolveUrl: () => '' });
+    renderer.setScene(project, project.sequences[0]!);
+    renderer.render(500, false);
+    const el = host.querySelector<HTMLElement>('.tm-layer--text')!;
+    expect(el.textContent).toBe('Texte');
+    expect(el.style.transform).toContain('translate(50px');
+    expect(el.style.pointerEvents).toBe('none');
+
+    renderer.setScene(project, { ...project.sequences[0]!, layers: [] });
+    expect(host.querySelector('.tm-layer')).toBeNull();
+  });
+});
+
+describe('TurboMediaPlayer (mode pas-à-pas)', () => {
+  let raf: ReturnType<typeof installFakeRaf>;
+  beforeEach(() => (raf = installFakeRaf()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('s\'arrête à chaque point d\'arrêt puis à la fin', () => {
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });
+    const steps: number[] = [];
+    player.on('step', (s) => steps.push(s.time));
+    const ended = vi.fn();
+    player.on('end', ended);
+
+    for (let i = 0; i < 20; i++) raf.advance(100);
+    expect(player.state.time).toBe(1000);
+    expect(player.state.playing).toBe(false);
+    expect(steps).toEqual([1000]);
+
+    player.next();
+    raf.advance(100);
+    player.next(); // pendant la transition : saute directement à l'arrêt suivant
+    expect(player.state.time).toBe(3000);
+    expect(ended).toHaveBeenCalledOnce();
+
+    player.prev();
+    expect(player.state.time).toBe(1000);
+    player.destroy();
+    expect(container.children).toHaveLength(0);
+  });
+
+  it('ne recule pas si l\'horodatage rAF précède le lancement', () => {
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });
+    for (let i = 0; i < 20; i++) raf.advance(100);
+    expect(player.state.time).toBe(1000);
+    player.next();
+    raf.advance(-5); // image datée d'avant play()
+    raf.advance(16);
+    expect(player.state.playing).toBe(true);
+    expect(player.state.time).toBeGreaterThan(1000);
+  });
+
+  it('attend un clic quand l\'écran de lancement est actif', () => {
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProject());
+    raf.advance(500);
+    expect(player.state.playing).toBe(false);
+    container.querySelector<HTMLButtonElement>('.tm-start')!.click();
+    expect(player.state.playing).toBe(true);
+  });
+});
