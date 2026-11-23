@@ -2,7 +2,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ASSETS_DIR, CLIENT_HEADER, PROJECT_FILE } from './constants.js';
-import { sendFile, writeStreamAtomic } from './files.js';
+import { deleteFile, sendFile, writeStreamAtomic } from './files.js';
 import { createFolder, homeFolder, listFolders } from './folders.js';
 import { HttpError, readJsonBody, sendError, sendJson } from './http.js';
 import { requireAbsoluteDir, resolveInside } from './paths.js';
@@ -126,6 +126,14 @@ export function createApp({ registry, staticDir, version }) {
       const title = await readProjectTitle(ref.location).catch(() => ref.title);
       await registry.update(ref.id, { title, updatedAt: new Date().toISOString() });
     }
+    res.writeHead(204).end();
+  });
+
+  route('DELETE', filesPattern, async ({ res, params }) => {
+    const ref = await projectRoot(params[0] ?? '');
+    const relative = decodePath(params[1] ?? '');
+    if (relative === PROJECT_FILE) throw new HttpError(400, 'Le fichier projet ne peut pas être supprimé ainsi');
+    await deleteFile(resolveInside(ref.location, relative));
     res.writeHead(204).end();
   });
 

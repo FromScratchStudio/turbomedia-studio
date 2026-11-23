@@ -1,10 +1,11 @@
-import { EXPORT_DIR, isExternalUrl, type Project } from '@turbomedia/core';
+import { EXPORT_DIR, isExternalUrl, type Asset, type Project } from '@turbomedia/core';
 import type { PlaybackMode } from '@turbomedia/player';
 import playerScript from '@turbomedia/player/dist/turbomedia-player.js?raw';
 import type { ProjectFiles } from '../storage/types';
 
 export const PLAYER_FILE = 'turbomedia-player.js';
 export const SEQUENCE_FILE = 'sequence.json';
+export const ASSETS_MANIFEST_FILE = 'assets-manifest.json';
 
 export interface ExportOptions {
   mode: PlaybackMode;
@@ -78,6 +79,27 @@ function demoPage(project: Project, options: ExportOptions): string {
 }
 
 /**
+ * Associe chaque asset exporté à son fichier d'origine, pour retrouver la provenance d'un import
+ * (y compris après un renommage dans l'éditeur) et pouvoir remplacer plus tard un fichier source
+ * par une variante renommée sans perdre le lien avec l'asset.
+ */
+function assetsManifest(
+  project: Project,
+): Record<string, { originalName: string | null; name: string; fileName: string; type: string; history: Asset['history'] }> {
+  const manifest: Record<string, { originalName: string | null; name: string; fileName: string; type: string; history: Asset['history'] }> = {};
+  for (const asset of project.assets) {
+    manifest[asset.id] = {
+      originalName: asset.originalName ?? null,
+      name: asset.name,
+      fileName: isExternalUrl(asset.src) ? asset.src : asset.src.slice(asset.src.lastIndexOf('/') + 1),
+      type: asset.type,
+      history: asset.history,
+    };
+  }
+  return manifest;
+}
+
+/**
  * Exporte le projet dans `export/` : JSON, assets locaux, moteur de rendu et page de démonstration.
  * Les fichiers existants sont remplacés ; les anciens assets devenus inutiles ne sont pas supprimés.
  */
@@ -103,6 +125,7 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
 
   await write(PLAYER_FILE, playerScript, 'text/javascript');
   await write(SEQUENCE_FILE, `${JSON.stringify(exported, null, 2)}\n`, 'application/json');
+  await write(ASSETS_MANIFEST_FILE, `${JSON.stringify(assetsManifest(exported), null, 2)}\n`, 'application/json');
   await write('index.html', demoPage(exported, options), 'text/html');
 
   return { folder: EXPORT_DIR, files: written, missing, snippet: embedSnippet(options) };

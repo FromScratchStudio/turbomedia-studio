@@ -11,6 +11,8 @@ export const FORMAT_VERSION = 1;
 export const PROJECT_FILE = 'project.turbomedia.json';
 export const ASSETS_DIR = 'assets';
 export const EXPORT_DIR = 'export';
+/** Fichiers archivés lors d'un remplacement d'asset, classés par date (`<BACKUP_DIR>/2026-11-23/…`). */
+export const BACKUP_DIR = `${ASSETS_DIR}/.backup`;
 
 export const ASSET_TYPES = ['image', 'video', 'audio', 'html', 'embed'] as const;
 export type AssetType = (typeof ASSET_TYPES)[number];
@@ -25,6 +27,19 @@ export interface Asset {
   height?: number;
   /** Durée intrinsèque des médias, en ms. */
   duration?: number;
+  /** Nom du fichier tel qu'importé à l'origine (conservé même si `name` est renommé ensuite). */
+  originalName?: string;
+  /** Remplacements de fichier subis par cet asset, du plus ancien au plus récent (même id conservé). */
+  history?: AssetReplacement[];
+}
+
+/** Une entrée d'historique : le fichier qu'elle décrit a été archivé puis remplacé. */
+export interface AssetReplacement {
+  /** Nom du fichier remplacé, tel qu'importé à l'origine. */
+  originalName: string;
+  /** Chemin de la copie archivée (ex. `assets/.backup/2026-11-23/153045-abc.png`). */
+  backup: string;
+  replacedAt: string;
 }
 
 export const LAYER_KINDS = [...ASSET_TYPES, 'text'] as const;

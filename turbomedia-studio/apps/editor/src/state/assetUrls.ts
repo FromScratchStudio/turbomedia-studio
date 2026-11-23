@@ -23,6 +23,11 @@ export class AssetUrlCache {
 
   readonly resolve = (asset: Asset): string => (isExternalUrl(asset.src) ? asset.src : (this.urls.get(asset.src) ?? ''));
 
+  /** Oublie les URL mises en cache pour ces chemins, pour forcer leur rechargement par `load`. */
+  readonly invalidate = (paths: readonly string[]): void => {
+    for (const path of paths) this.urls.delete(path);
+  };
+
   /** Charge les URL manquantes ; les échecs (fichier supprimé…) sont renvoyés sans interrompre les autres. */
   async load(assets: readonly Asset[]): Promise<Asset[]> {
     const missing = assets.filter((a) => !isExternalUrl(a.src) && !this.urls.has(a.src));

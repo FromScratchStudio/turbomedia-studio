@@ -90,6 +90,16 @@ describe('API du serveur local', () => {
     const escape = await fetch(`${base}/api/projects/${ref.id}/files/..%2F..%2Fetc%2Fpasswd`);
     expect(escape.status).toBe(400);
 
+    const delFile = await fetch(`${base}/api/projects/${ref.id}/files/assets/note%201.txt`, { method: 'DELETE', headers: client });
+    expect(delFile.status).toBe(204);
+    await expect(readFile(path.join(dir, 'assets', 'note 1.txt'), 'utf8')).rejects.toThrow();
+
+    const delMissing = await fetch(`${base}/api/projects/${ref.id}/files/assets/note%201.txt`, { method: 'DELETE', headers: client });
+    expect(delMissing.status).toBe(204);
+
+    const delProjectFile = await fetch(`${base}/api/projects/${ref.id}/files/project.turbomedia.json`, { method: 'DELETE', headers: client });
+    expect(delProjectFile.status).toBe(400);
+
     const putProject = await fetch(`${base}/api/projects/${ref.id}/files/project.turbomedia.json`, {
       method: 'PUT',
       headers: { 'x-turbomedia-client': '1' },

@@ -73,6 +73,14 @@ export function parseRange(header, size) {
 }
 
 /**
+ * Supprime un fichier ; silencieux s'il n'existe déjà plus.
+ * @param {string} filePath
+ */
+export async function deleteFile(filePath) {
+  await rm(filePath, { force: true });
+}
+
+/**
  * Écrit le corps de la requête dans `filePath` de façon atomique (fichier temporaire puis renommage).
  * @param {import('node:stream').Readable} body
  * @param {string} filePath

@@ -78,6 +78,11 @@ class HttpProjectFiles implements ProjectFiles {
     this.versions.set(path, (this.versions.get(path) ?? 0) + 1);
   }
 
+  async deleteBlob(path: string): Promise<void> {
+    await request<void>(this.url(path), { method: 'DELETE' });
+    this.versions.delete(path);
+  }
+
   writeText(path: string, text: string): Promise<void> {
     return this.writeBlob(path, new Blob([text], { type: 'application/json' }));
   }

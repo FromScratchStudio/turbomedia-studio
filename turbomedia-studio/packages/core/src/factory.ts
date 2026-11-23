@@ -1,6 +1,7 @@
 import { createId } from './ids';
 import {
   ASSETS_DIR,
+  BACKUP_DIR,
   FORMAT_ID,
   FORMAT_VERSION,
   type Asset,
@@ -137,6 +138,14 @@ export function detectAssetType(fileName: string, mime = ''): Exclude<AssetType,
 export function assetPathFor(assetId: string, fileName: string): string {
   const ext = fileExtension(fileName);
   return `${ASSETS_DIR}/${assetId}${ext ? `.${ext}` : ''}`;
+}
+
+/** Chemin d'archive pour le fichier remplacé, classé par date puis horodaté pour éviter les collisions. */
+export function backupPathFor(now: Date, fileName: string): string {
+  const iso = now.toISOString();
+  const date = iso.slice(0, 10);
+  const time = iso.slice(11, 19).replace(/:/g, '');
+  return `${BACKUP_DIR}/${date}/${time}-${fileName}`;
 }
 
 export function isExternalUrl(src: string): boolean {

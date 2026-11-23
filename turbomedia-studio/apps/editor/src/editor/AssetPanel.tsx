@@ -1,10 +1,11 @@
 import { useRef, useState, type DragEvent } from 'react';
-import { addAsset, removeAsset, renameAsset, type Asset } from '@turbomedia/core';
+import { addAsset, removeAsset, renameAsset, replaceAssetRecord, type Asset } from '@turbomedia/core';
 import { Dialog } from '../components/Dialog';
 import { Field } from '../components/fields';
 import { ASSET_ICONS } from '../components/format';
 import { notify, notifyError } from '../components/notify';
 import { createEmbedAsset, importFiles } from '../services/assetImport';
+import { replaceAssetFile } from '../services/replaceAsset';
 import { useAssetUrlsVersion, useEditor, useSession } from '../state/context';
 
 /** Type MIME interne du glisser-déposer d'un asset vers le canvas. */
@@ -12,15 +13,25 @@ export const ASSET_DRAG_TYPE = 'application/x-turbomedia-asset';
 
 const ACCEPT = 'image/*,video/*,audio/*,.html,.htm';
 
+const REPLACE_ACCEPT: Record<Asset['type'], string> = {
+  image: 'image/*',
+  video: 'video/*',
+  audio: 'audio/*',
+  html: '.html,.htm',
+  embed: '',
+};
+
 export function AssetPanel() {
   const { store, files, assetUrls, actions } = useSession();
   const assets = useEditor((s) => s.project.assets);
   const sequences = useEditor((s) => s.project.sequences);
   useAssetUrlsVersion();
   const input = useRef<HTMLInputElement>(null);
+  const replaceInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
+  const [replacing, setReplacing] = useState<Asset | null>(null);
 
   const register = async (list: Asset[]) => {
     if (list.length === 0) return;
@@ -61,6 +72,31 @@ export function AssetPanel() {
     if (name?.trim()) store.updateProject((p) => renameAsset(p, asset.id, name.trim()));
   };
 
+  const startReplace = (asset: Asset) => {
+    setReplacing(asset);
+    replaceInput.current?.click();
+  };
+
+  const onReplaceFile = async (fileList: FileList | null) => {
+    const asset = replacing;
+    setReplacing(null);
+    const file = fileList?.[0];
+    if (!file || !asset) return;
+    setBusy(true);
+    try {
+      const oldSrc = asset.src;
+      const update = await replaceAssetFile(asset, file, files);
+      store.updateProject((p) => replaceAssetRecord(p, asset.id, update));
+      assetUrls.invalidate([oldSrc, update.src]);
+      await assetUrls.load([{ ...asset, src: update.src }]);
+      notify(`« ${asset.name} » remplacé`, 'success');
+    } catch (error) {
+      notifyError(error, 'Remplacement');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <aside
       className={`panel assets${dropping ? ' assets--dropping' : ''}`}
@@ -87,6 +123,13 @@ export function AssetPanel() {
           Texte
         </button>
         <input ref={input} type="file" multiple accept={ACCEPT} hidden onChange={(e) => void importList(e.target.files).finally(() => (e.target.value = ''))} />
+        <input
+          ref={replaceInput}
+          type="file"
+          accept={replacing ? REPLACE_ACCEPT[replacing.type] : undefined}
+          hidden
+          onChange={(e) => void onReplaceFile(e.target.files).finally(() => (e.target.value = ''))}
+        />
       </div>
 
       <ul className="assets__list">
@@ -121,6 +164,11 @@ export function AssetPanel() {
               <button type="button" className="icon-button" onClick={() => rename(asset)} title="Renommer">
                 ✎
               </button>
+              {asset.type !== 'embed' && (
+                <button type="button" className="icon-button" onClick={() => startReplace(asset)} disabled={busy} title="Remplacer le fichier (même id, ancien fichier archivé)">
+                  ⇄
+                </button>
+              )}
               <button type="button" className="icon-button" onClick={() => remove(asset)} title="Retirer du projet">
                 ✕
               </button>

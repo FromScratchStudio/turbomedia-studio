@@ -9,6 +9,7 @@ import {
   LAYER_KINDS,
   TEXT_ALIGNS,
   type Asset,
+  type AssetReplacement,
   type Keyframe,
   type Layer,
   type Marker,
@@ -109,6 +110,11 @@ function parseStage(r: Reader): Stage {
   };
 }
 
+function parseAssetReplacement(value: unknown, path: string): AssetReplacement {
+  const r = Reader.of(value, path);
+  return { originalName: r.string('originalName', ''), backup: r.string('backup', ''), replacedAt: r.string('replacedAt', '') };
+}
+
 function parseAsset(value: unknown, path: string): Asset {
   const r = Reader.of(value, path);
   const asset: Asset = {
@@ -120,9 +126,13 @@ function parseAsset(value: unknown, path: string): Asset {
   const width = r.optionalNumber('width');
   const height = r.optionalNumber('height');
   const duration = r.optionalNumber('duration');
+  const originalName = r.optionalString('originalName');
+  const history = r.array('history', parseAssetReplacement, []);
   if (width !== undefined) asset.width = width;
   if (height !== undefined) asset.height = height;
   if (duration !== undefined) asset.duration = duration;
+  if (originalName !== undefined) asset.originalName = originalName;
+  if (history.length > 0) asset.history = history;
   return asset;
 }
 

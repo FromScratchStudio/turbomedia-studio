@@ -6,10 +6,12 @@ import {
   createTextLayer,
   moveLayerInTime,
   reorderLayer,
+  replaceAssetRecord,
   setLayerValue,
   stepStops,
   toggleKeyframe,
   addLayer,
+  type Asset,
   type Sequence,
 } from '../src';
 
@@ -69,6 +71,34 @@ describe('séquence', () => {
     const s = addLayer(addLayer(sequence, a), b);
     expect(reorderLayer(s, a.id, 'forward').layers.map((l) => l.id)).toEqual([b.id, a.id]);
     expect(reorderLayer(s, a.id, 'backward')).toBe(s);
+  });
+});
+
+describe('replaceAssetRecord', () => {
+  const asset: Asset = { id: 'a1', type: 'image', name: 'case', src: 'assets/a1.png', originalName: 'Case 01.png' };
+  const withAsset = { ...project, assets: [asset] };
+
+  it('conserve l\'id et archive l\'ancien fichier dans l\'historique', () => {
+    const next = replaceAssetRecord(withAsset, 'a1', { src: 'assets/a1.jpg', originalName: 'Case 01 v2.jpg', backup: 'assets/.backup/2026-11-23/120000-a1.png' });
+    const updated = next.assets[0]!;
+    expect(updated.id).toBe('a1');
+    expect(updated.src).toBe('assets/a1.jpg');
+    expect(updated.originalName).toBe('Case 01 v2.jpg');
+    expect(updated.name).toBe('case');
+    expect(updated.history).toEqual([
+      { originalName: 'Case 01.png', backup: 'assets/.backup/2026-11-23/120000-a1.png', replacedAt: expect.any(String) },
+    ]);
+  });
+
+  it('empile les remplacements successifs', () => {
+    const once = replaceAssetRecord(withAsset, 'a1', { src: 'assets/a1.jpg', originalName: 'v2.jpg', backup: 'b1' });
+    const twice = replaceAssetRecord(once, 'a1', { src: 'assets/a1.webp', originalName: 'v3.webp', backup: 'b2' });
+    expect(twice.assets[0]!.history?.map((h) => h.originalName)).toEqual(['Case 01.png', 'v2.jpg']);
+  });
+
+  it('laisse les autres assets intacts', () => {
+    const next = replaceAssetRecord(withAsset, 'nope', { src: 'x', originalName: 'x', backup: 'x' });
+    expect(next).toEqual(withAsset);
   });
 });
 

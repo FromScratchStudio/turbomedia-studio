@@ -10,7 +10,7 @@ function withTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
 }
 
 /** Lit dimensions et durée d'un média local, sans bloquer l'import en cas d'échec. */
-function probeMedia(type: Asset['type'], file: Blob): Promise<MediaMeta> {
+export function probeMedia(type: Asset['type'], file: Blob): Promise<MediaMeta> {
   if (type !== 'image' && type !== 'video' && type !== 'audio') return Promise.resolve({});
   const url = URL.createObjectURL(file);
   const probe = new Promise<MediaMeta>((resolve) => {
@@ -58,7 +58,7 @@ export async function importFiles(fileList: Iterable<File>, files: ProjectFiles)
     const src = assetPathFor(id, file.name);
     await files.writeBlob(src, file);
     const meta = await probeMedia(type, file);
-    result.assets.push({ id, type, name: baseName(file.name), src, ...meta });
+    result.assets.push({ id, type, name: baseName(file.name), src, originalName: file.name, ...meta });
   }
   return result;
 }

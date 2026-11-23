@@ -95,6 +95,13 @@ class HandleProjectFiles implements ProjectFiles {
     return this.writeBlob(path, new Blob([text], { type: 'application/json' }));
   }
 
+  async deleteBlob(path: string): Promise<void> {
+    const { dirs, name } = splitPath(path);
+    const dir = await directoryAt(this.root, dirs, false).catch(() => null);
+    await dir?.removeEntry(name).catch(() => {});
+    this.revoke(path);
+  }
+
   async fileUrl(path: string): Promise<string> {
     const cached = this.objectUrls.get(path);
     if (cached) return cached;
@@ -187,6 +194,7 @@ class TrackedFiles implements ProjectFiles {
   readText = (path: string) => this.inner.readText(path);
   readBlob = (path: string) => this.inner.readBlob(path);
   writeBlob = (path: string, data: Blob) => this.inner.writeBlob(path, data);
+  deleteBlob = (path: string) => this.inner.deleteBlob(path);
   fileUrl = (path: string) => this.inner.fileUrl(path);
   dispose = () => this.inner.dispose();
 

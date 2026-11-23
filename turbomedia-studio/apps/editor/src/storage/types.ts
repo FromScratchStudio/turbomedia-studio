@@ -19,6 +19,8 @@ export interface ProjectFiles {
   writeText(path: string, text: string): Promise<void>;
   readBlob(path: string): Promise<Blob>;
   writeBlob(path: string, data: Blob): Promise<void>;
+  /** Pas d'erreur si le fichier n'existe déjà plus. */
+  deleteBlob(path: string): Promise<void>;
   /** URL affichable dans <img>, <video>, <iframe>… */
   fileUrl(path: string): Promise<string>;
   dispose(): void;

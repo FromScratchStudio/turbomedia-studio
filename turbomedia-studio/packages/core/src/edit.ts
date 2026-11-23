@@ -14,7 +14,7 @@ import {
 } from './animation';
 import { createSequence } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, Easing, Layer, Marker, Project, Sequence, Stage } from './types';
+import type { AnimatableProp, Asset, AssetReplacement, Easing, Layer, Marker, Project, Sequence, Stage } from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -178,6 +178,37 @@ export function removeAsset(project: Project, assetId: string): Project {
 
 export function renameAsset(project: Project, assetId: string, name: string): Project {
   return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
+}
+
+/** Fichier de substitution déjà écrit sur disque (voir `assetImport`/`replaceAsset` côté éditeur). */
+export interface AssetFileReplacement {
+  src: string;
+  originalName: string;
+  /** Chemin où l'ancien fichier a été archivé. */
+  backup: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+}
+
+/**
+ * Remplace le fichier d'un asset en conservant son id (les calques qui le référencent restent valides).
+ * L'ancien fichier, déjà archivé par l'appelant, est consigné dans `history`.
+ */
+export function replaceAssetRecord(project: Project, assetId: string, update: AssetFileReplacement): Project {
+  const replacedAt = new Date().toISOString();
+  return {
+    ...project,
+    assets: project.assets.map((a) => {
+      if (a.id !== assetId) return a;
+      const entry: AssetReplacement = { originalName: a.originalName ?? a.name, backup: update.backup, replacedAt };
+      const next: Asset = { ...a, src: update.src, originalName: update.originalName, history: [...(a.history ?? []), entry] };
+      if (update.width !== undefined) next.width = update.width;
+      if (update.height !== undefined) next.height = update.height;
+      if (update.duration !== undefined) next.duration = update.duration;
+      return next;
+    }),
+  };
 }
 
 // ─── Points d'arrêt ───────────────────────────────────────────────────────────
