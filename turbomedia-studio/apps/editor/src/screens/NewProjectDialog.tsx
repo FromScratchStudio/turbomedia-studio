@@ -3,17 +3,11 @@ import { createProject } from '@turbomedia/core';
 import { Dialog } from '../components/Dialog';
 import { Field, NumberField } from '../components/fields';
 import { notifyError } from '../components/notify';
+import { StageFormatPicker } from '../components/StageFormatPicker';
 import { pickDirectory } from '../storage/browserBackend';
 import { folderApi } from '../storage/serverBackend';
 import type { FolderTarget, ProjectRef, StorageBackend } from '../storage/types';
 import { FolderBrowser } from './FolderBrowser';
-
-const FORMATS = [
-  { label: 'Paysage 16:9 — 1920 × 1080', width: 1920, height: 1080 },
-  { label: 'Portrait mobile 9:16 — 1080 × 1920', width: 1080, height: 1920 },
-  { label: 'Carré — 1080 × 1080', width: 1080, height: 1080 },
-  { label: 'Planche 4:3 — 1600 × 1200', width: 1600, height: 1200 },
-] as const;
 
 /** Nom de dossier sûr sur tous les systèmes. */
 export function folderNameFor(title: string): string {
@@ -68,8 +62,6 @@ export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
     }
   };
 
-  const formatValue = FORMATS.findIndex((f) => f.width === size.width && f.height === size.height);
-
   return (
     <Dialog
       title="Nouveau projet"
@@ -89,22 +81,7 @@ export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
       <Field label="Titre">
         <input autoFocus type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
       </Field>
-      <Field label="Format de scène">
-        <select
-          value={formatValue}
-          onChange={(e) => {
-            const format = FORMATS[Number(e.target.value)];
-            if (format) setSize({ width: format.width, height: format.height });
-          }}
-        >
-          {FORMATS.map((f, i) => (
-            <option key={f.label} value={i}>
-              {f.label}
-            </option>
-          ))}
-          {formatValue < 0 && <option value={-1}>Personnalisé</option>}
-        </select>
-      </Field>
+      <StageFormatPicker width={size.width} height={size.height} onChange={setSize} />
       <div className="field-row">
         <Field label="Largeur">
           <NumberField value={size.width} min={16} max={8192} precision={0} onCommit={(width) => setSize((s) => ({ ...s, width }))} suffix="px" />

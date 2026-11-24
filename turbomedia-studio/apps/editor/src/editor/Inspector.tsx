@@ -25,6 +25,7 @@ import {
 } from '@turbomedia/core';
 import { ColorField, Field, NumberField, Section, TextField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
+import { StageFormatPicker } from '../components/StageFormatPicker';
 import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
 
@@ -132,6 +133,7 @@ function SequenceInspector() {
       </Section>
 
       <Section title="Scène (tout le projet)">
+        <StageFormatPicker width={project.stage.width} height={project.stage.height} onChange={setStage} />
         <div className="field-row">
           <Field label="Largeur">
             <NumberField value={project.stage.width} precision={0} min={16} max={8192} suffix="px" onCommit={(width) => setStage({ width: Math.round(width) })} />
