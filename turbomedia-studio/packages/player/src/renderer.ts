@@ -26,6 +26,29 @@ function getAudioContextClass(): typeof AudioContext | undefined {
   return window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
 }
 
+/** Décode le `data:text/html;charset=utf-8,<...>` d'un asset `code` (voir `createCodeAsset`) en HTML brut. */
+function decodeCodeHtml(dataUri: string): string {
+  const comma = dataUri.indexOf(',');
+  if (comma < 0) return '';
+  try {
+    return decodeURIComponent(dataUri.slice(comma + 1));
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Les codes « Intégrer » collés (YouTube, Vimeo…) fixent une taille en dur sur leur `<iframe>`
+ * (ex. `width="560" height="315"`) : sans correction, elle ignore la taille du calque et laisse un
+ * vide autour. On l'étire pour remplir le calque, comme les autres types de calque en mode « fill ».
+ */
+function wrapCodeHtml(html: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+iframe, embed, object, video { display: block; width: 100% !important; height: 100% !important; border: 0; }
+</style></head><body>${html}</body></html>`;
+}
+
 /**
  * Rend une séquence dans le DOM à un instant donné.
  * Sans état temporel : l'appelant (player ou éditeur) pilote le temps via `render(t, playing)`.
@@ -161,6 +184,19 @@ export class SceneRenderer {
         const frame = doc.createElement('iframe');
         frame.src = url;
         frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+        frame.referrerPolicy = 'strict-origin-when-cross-origin';
+        frame.setAttribute('frameborder', '0');
+        el = frame;
+        break;
+      }
+      case 'code': {
+        // `srcdoc` (plutôt que `src="data:...”`) : l'origine est celle de la page hôte, pas une origine
+        // opaque. De nombreux lecteurs intégrés (YouTube, Vimeo…) vérifient l'origine via postMessage et
+        // refusent de jouer (ex. « Erreur 153 » YouTube) quand elle est opaque, comme c'est le cas pour
+        // une data: URI chargée directement en `src`.
+        const frame = doc.createElement('iframe');
+        frame.srcdoc = wrapCodeHtml(decodeCodeHtml(url));
+        frame.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share';
         frame.referrerPolicy = 'strict-origin-when-cross-origin';
         frame.setAttribute('frameborder', '0');
         el = frame;

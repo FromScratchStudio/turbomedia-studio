@@ -217,7 +217,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-bar--image { background: #2f5d50; border-color: #3f8a73; }
 .tl-bar--video { background: #5a3d6b; border-color: #8459a0; }
 .tl-bar--audio { background: #6b5a2f; border-color: #a0853f; }
-.tl-bar--html, .tl-bar--embed { background: #2f4f6b; border-color: #3f74a0; }
+.tl-bar--html, .tl-bar--embed, .tl-bar--code { background: #2f4f6b; border-color: #3f74a0; }
 .tl-bar--text { background: #6b2f3d; border-color: #a03f59; }
 .tl-layer--selected .tl-bar { box-shadow: 0 0 0 1.5px var(--accent); }
 .tl-bar__thumb, .tl-bar__waveform { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
@@ -286,3 +286,6 @@ input[type='checkbox'] { accent-color: var(--accent); }
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
 }
+
+/* ─── Composant via code HTML ────────────────────────────────────────────── */
+.code-textarea { width: 100%; min-height: 160px; font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; font-size: 12px; white-space: pre; }

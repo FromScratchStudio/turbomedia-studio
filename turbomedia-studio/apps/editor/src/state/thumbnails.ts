@@ -37,7 +37,7 @@ export class ThumbnailCache {
 
   /** Lance la génération si besoin ; asynchrone, les abonnés sont notifiés une fois le résultat prêt. */
   ensure(asset: Asset, url: string): void {
-    if (!url || asset.type === 'embed' || asset.type === 'html') return;
+    if (!url || asset.type === 'embed' || asset.type === 'html' || asset.type === 'code') return;
     if (this.entries.has(asset.src) || this.pending.has(asset.src)) return;
     this.pending.add(asset.src);
     const done = (value: Thumbnail | null) => {

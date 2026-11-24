@@ -18,5 +18,6 @@ export const ASSET_ICONS = {
   audio: '🔊',
   html: '🌐',
   embed: '🔗',
+  code: '🧩',
   text: '🅣',
 } as const;

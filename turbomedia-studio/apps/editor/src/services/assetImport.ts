@@ -69,3 +69,27 @@ export function createEmbedAsset(url: string, name: string): Asset {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('Seules les URL http(s) sont acceptées');
   return { id: createId(), type: 'embed', name: name.trim() || parsed.hostname, src: parsed.href, width: 1280, height: 720 };
 }
+
+/** Préfixe des assets `code` : le src est l'extrait HTML collé, encodé en URI de données (pas de fichier). */
+const CODE_DATA_PREFIX = 'data:text/html;charset=utf-8,';
+
+function codeAssetSrc(html: string): string {
+  const trimmed = html.trim();
+  if (!trimmed) throw new Error('Collez un code HTML (ex. le code « Intégrer » de YouTube)');
+  return `${CODE_DATA_PREFIX}${encodeURIComponent(trimmed)}`;
+}
+
+/** Composant embarqué défini par un extrait HTML collé (code « Intégrer » YouTube, widget tiers…). */
+export function createCodeAsset(html: string, name: string): Asset {
+  return { id: createId(), type: 'code', name: name.trim() || 'Code intégré', src: codeAssetSrc(html), width: 1280, height: 720 };
+}
+
+/** Remplace le code d'un asset `code` existant (même id), pour l'éditer depuis le panneau de ressources. */
+export function updateCodeAsset(asset: Asset, html: string, name: string): Asset {
+  return { ...asset, name: name.trim() || asset.name, src: codeAssetSrc(html) };
+}
+
+/** Code HTML d'origine d'un asset `code`, pour pré-remplir le formulaire d'édition. */
+export function htmlFromCodeAsset(asset: Asset): string {
+  return asset.src.startsWith(CODE_DATA_PREFIX) ? decodeURIComponent(asset.src.slice(CODE_DATA_PREFIX.length)) : '';
+}

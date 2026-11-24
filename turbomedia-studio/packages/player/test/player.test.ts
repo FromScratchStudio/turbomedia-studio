@@ -47,6 +47,26 @@ describe('SceneRenderer', () => {
     expect(host.querySelector('.tm-layer')).toBeNull();
   });
 
+  it('rend un asset « code » via `srcdoc` plutôt que `src` (évite l\'origine opaque d\'une data: URI, ex. Erreur 153 YouTube)', () => {
+    const project = createProject({ title: 'Code', width: 800, height: 600 });
+    const html = '<iframe src="https://www.youtube.com/embed/abc"></iframe>';
+    const asset: Asset = { id: 'a1', type: 'code', name: 'Vidéo', src: `data:text/html;charset=utf-8,${encodeURIComponent(html)}`, width: 1280, height: 720 };
+    project.assets.push(asset);
+    const sequence = project.sequences[0]!;
+    sequence.duration = 2000;
+    sequence.layers.push(createLayerForAsset(asset, project.stage, { start: 0, end: 2000 }));
+
+    const host = document.createElement('div');
+    const renderer = new SceneRenderer(host, { mode: 'editor', resolveUrl: (a) => a.src });
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+
+    const frame = host.querySelector<HTMLIFrameElement>('.tm-layer--code')!;
+    expect(frame.srcdoc).toContain(html);
+    expect(frame.srcdoc).toContain('width: 100% !important'); // étire l'iframe collée (taille fixe dans le code YouTube) au calque
+    expect(frame.getAttribute('src')).toBeNull();
+  });
+
   it('applique volume/muet sur l\'élément natif quand Web Audio est indisponible (ex. jsdom)', () => {
     const project = createProject({ title: 'Audio', width: 800, height: 600 });
     const asset: Asset = { id: 'a1', type: 'audio', name: 'son', src: 'audio.mp3' };

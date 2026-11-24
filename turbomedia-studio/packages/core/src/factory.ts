@@ -110,7 +110,7 @@ export function createLayerForAsset(asset: Asset, stage: Stage, timing: LayerTim
   const layer = baseLayer(asset.name, asset.type, stage, { start: timing.start, end });
   layer.assetId = asset.id;
   layer.props = { ...layer.props, ...fitIntoStage(asset, stage) };
-  if (asset.type === 'html' || asset.type === 'embed') layer.interactive = true;
+  if (asset.type === 'html' || asset.type === 'embed' || asset.type === 'code') layer.interactive = true;
   if (asset.type === 'video') layer.fit = 'contain';
   return layer;
 }
@@ -124,7 +124,8 @@ export function createTextLayer(stage: Stage, timing: LayerTiming): Layer {
   return layer;
 }
 
-const EXTENSIONS: Record<Exclude<AssetType, 'embed'>, readonly string[]> = {
+/** `embed` (URL) et `code` (extrait HTML collé) n'ont pas de fichier : non détectés par extension. */
+const EXTENSIONS: Record<Exclude<AssetType, 'embed' | 'code'>, readonly string[]> = {
   image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'bmp'],
   video: ['mp4', 'webm', 'ogv', 'mov', 'm4v'],
   audio: ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'opus'],
@@ -137,14 +138,14 @@ export function fileExtension(fileName: string): string {
 }
 
 /** Déduit le type d'asset depuis le type MIME puis l'extension ; `null` si non pris en charge. */
-export function detectAssetType(fileName: string, mime = ''): Exclude<AssetType, 'embed'> | null {
+export function detectAssetType(fileName: string, mime = ''): Exclude<AssetType, 'embed' | 'code'> | null {
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'audio';
   if (mime === 'text/html') return 'html';
   const ext = fileExtension(fileName);
   for (const [type, exts] of Object.entries(EXTENSIONS)) {
-    if (exts.includes(ext)) return type as Exclude<AssetType, 'embed'>;
+    if (exts.includes(ext)) return type as Exclude<AssetType, 'embed' | 'code'>;
   }
   return null;
 }

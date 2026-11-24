@@ -4,7 +4,7 @@ import { Dialog } from '../components/Dialog';
 import { Field } from '../components/fields';
 import { ASSET_ICONS } from '../components/format';
 import { notify, notifyError } from '../components/notify';
-import { createEmbedAsset, importFiles } from '../services/assetImport';
+import { createCodeAsset, createEmbedAsset, htmlFromCodeAsset, importFiles, updateCodeAsset } from '../services/assetImport';
 import { replaceAssetFile } from '../services/replaceAsset';
 import { useAssetUrlsVersion, useEditor, useSession } from '../state/context';
 import { RecordDialog } from './RecordDialog';
@@ -20,6 +20,7 @@ const REPLACE_ACCEPT: Record<Asset['type'], string> = {
   audio: 'audio/*',
   html: '.html,.htm',
   embed: '',
+  code: '',
 };
 
 export function AssetPanel() {
@@ -33,6 +34,8 @@ export function AssetPanel() {
   const [dropping, setDropping] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
   const [recordOpen, setRecordOpen] = useState(false);
+  const [editingCode, setEditingCode] = useState<Asset | null>(null);
+  const [addingCode, setAddingCode] = useState(false);
   const [replacing, setReplacing] = useState<Asset | null>(null);
 
   const register = async (list: Asset[]) => {
@@ -130,6 +133,9 @@ export function AssetPanel() {
         <button type="button" onClick={() => setEmbedOpen(true)} title="Ressource embarquée par URL (YouTube, page web…)">
           URL
         </button>
+        <button type="button" onClick={() => setAddingCode(true)} title="Composant embarqué via du code HTML collé (code « Intégrer » YouTube, widget tiers…)">
+          🧩 Code
+        </button>
         <button type="button" onClick={() => setRecordOpen(true)} title="Enregistrer une voix off ou un dialogue depuis le micro">
           🎙 Micro
         </button>
@@ -178,10 +184,16 @@ export function AssetPanel() {
               <button type="button" className="icon-button" onClick={() => rename(asset)} title="Renommer">
                 ✎
               </button>
-              {asset.type !== 'embed' && (
-                <button type="button" className="icon-button" onClick={() => startReplace(asset)} disabled={busy} title="Remplacer le fichier (même id, ancien fichier archivé)">
-                  ⇄
+              {asset.type === 'code' ? (
+                <button type="button" className="icon-button" onClick={() => setEditingCode(asset)} title="Modifier le code HTML">
+                  {'</>'}
                 </button>
+              ) : (
+                asset.type !== 'embed' && (
+                  <button type="button" className="icon-button" onClick={() => startReplace(asset)} disabled={busy} title="Remplacer le fichier (même id, ancien fichier archivé)">
+                    ⇄
+                  </button>
+                )
               )}
               <button type="button" className="icon-button" onClick={() => remove(asset)} title="Retirer du projet">
                 ✕
@@ -193,6 +205,18 @@ export function AssetPanel() {
 
       {embedOpen && <EmbedDialog onClose={() => setEmbedOpen(false)} onCreate={(asset) => void register([asset]).then(() => setEmbedOpen(false))} />}
       {recordOpen && <RecordDialog onClose={() => setRecordOpen(false)} onCreate={onRecorded} />}
+      {addingCode && <CodeAssetDialog onClose={() => setAddingCode(false)} onSubmit={(asset) => void register([asset]).then(() => setAddingCode(false))} />}
+      {editingCode && (
+        <CodeAssetDialog
+          asset={editingCode}
+          onClose={() => setEditingCode(null)}
+          onSubmit={(updated) => {
+            store.updateProject((p) => ({ ...p, assets: p.assets.map((a) => (a.id === updated.id ? updated : a)) }));
+            setEditingCode(null);
+            notify(`« ${updated.name} » mis à jour`, 'success');
+          }}
+        />
+      )}
     </aside>
   );
 }
@@ -229,6 +253,54 @@ function EmbedDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (as
         <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
       <p className="hint">Utilisez l’URL « embed » du service (ex. youtube.com/embed/ID) : beaucoup de sites interdisent l’affichage en iframe de leurs pages normales.</p>
+    </Dialog>
+  );
+}
+
+/** Création ou édition (si `asset` est fourni) d'un composant défini par un extrait HTML collé. */
+function CodeAssetDialog({ asset, onClose, onSubmit }: { asset?: Asset; onClose: () => void; onSubmit: (asset: Asset) => void }) {
+  const [name, setName] = useState(asset?.name ?? '');
+  const [html, setHtml] = useState(() => (asset ? htmlFromCodeAsset(asset) : ''));
+  const submit = () => {
+    try {
+      onSubmit(asset ? updateCodeAsset(asset, html, name) : createCodeAsset(html, name));
+    } catch (error) {
+      notifyError(error, 'Code HTML invalide');
+    }
+  };
+  return (
+    <Dialog
+      title={asset ? 'Modifier le code HTML' : 'Composant via code HTML'}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button type="button" onClick={onClose}>
+            Annuler
+          </button>
+          <button type="button" className="primary" disabled={!html.trim()} onClick={submit}>
+            {asset ? 'Enregistrer' : 'Ajouter'}
+          </button>
+        </>
+      }
+    >
+      <Field label="Nom">
+        <input type="text" value={name} placeholder="Vidéo YouTube" onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field label="Code HTML">
+        <textarea
+          autoFocus
+          rows={8}
+          className="code-textarea"
+          value={html}
+          placeholder='<iframe src="https://www.youtube.com/embed/XXXXXXXXXXX" allowfullscreen></iframe>'
+          onChange={(e) => setHtml(e.target.value)}
+        />
+      </Field>
+      <p className="hint">
+        Collez le code « Intégrer » / « Embed » d’un lecteur (YouTube, Vimeo…), d’une carte, ou le HTML d’un widget tiers. Il s’exécute dans un cadre isolé
+        (iframe), comme la ressource « URL ».
+      </p>
     </Dialog>
   );
 }

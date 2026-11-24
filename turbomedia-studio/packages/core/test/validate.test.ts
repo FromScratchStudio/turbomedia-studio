@@ -62,6 +62,18 @@ describe('parseProject', () => {
     });
   });
 
+  it('accepte un asset « code » (extrait HTML collé, sans fichier)', () => {
+    const project = createProject({ title: 'Épisode 1' });
+    const asset = { id: 'a1', type: 'code' as const, name: 'Vidéo YouTube', src: 'data:text/html;charset=utf-8,%3Ciframe%3E%3C%2Fiframe%3E', width: 1280, height: 720 };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    expect(layer.interactive).toBe(true);
+    project.sequences[0]!.layers.push(layer);
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.assets[0]).toEqual(asset);
+    expect(parsed.sequences[0]!.layers[0]!.kind).toBe('code');
+  });
+
   it('situe précisément l\'erreur', () => {
     const bad = {
       format: 'turbomedia',

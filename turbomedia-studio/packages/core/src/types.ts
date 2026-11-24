@@ -14,7 +14,8 @@ export const EXPORT_DIR = 'export';
 /** Fichiers archivés lors d'un remplacement d'asset, classés par date (`<BACKUP_DIR>/2026-11-23/…`). */
 export const BACKUP_DIR = `${ASSETS_DIR}/.backup`;
 
-export const ASSET_TYPES = ['image', 'video', 'audio', 'html', 'embed'] as const;
+/** `code` : composant embarqué défini par un extrait HTML collé (YouTube, widget tiers…), sans fichier ni URL. */
+export const ASSET_TYPES = ['image', 'video', 'audio', 'html', 'embed', 'code'] as const;
 export type AssetType = (typeof ASSET_TYPES)[number];
 
 export interface Asset {
