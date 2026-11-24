@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ANIMATABLE_PROPS,
   isAnimated,
@@ -27,6 +27,12 @@ const MIN_PPS = 10;
 const MAX_PPS = 800;
 const SNAP_PX = 8;
 const TICK_STEPS = [50, 100, 250, 500, 1000, 2000, 5000, 10_000, 30_000, 60_000];
+const MIN_ROW_HEIGHT = 20;
+const MAX_ROW_HEIGHT = 72;
+const DEFAULT_ROW_HEIGHT = 28;
+
+/** Style avec la variable CSS `--tl-row-h` : plus simple qu'un cast à chaque usage. */
+type GridStyle = CSSProperties & { '--tl-row-h'?: string };
 
 const PROP_LABELS: Record<AnimatableProp, string> = {
   x: 'Position X',
@@ -92,6 +98,7 @@ export function Timeline() {
   const assets = useEditor((s) => s.project.assets);
   const assetById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [pps, setPps] = useState(100);
+  const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
   const scale = createScale(pps, sequence, () => clock.time);
@@ -144,10 +151,14 @@ export function Timeline() {
         <button type="button" onClick={fit}>
           Ajuster
         </button>
+        <label className="inline-field" title="Hauteur des pistes : agrandit le contenu (miniatures, formes d'onde) sans changer le zoom temporel">
+          Hauteur
+          <input type="range" min={MIN_ROW_HEIGHT} max={MAX_ROW_HEIGHT} value={rowHeight} onChange={(e) => setRowHeight(Number(e.target.value))} />
+        </label>
       </div>
 
       <div ref={scrollRef} className="timeline__scroll">
-        <div className="timeline__grid" style={{ width: LABEL_WIDTH + trackWidth + 24 }}>
+        <div className="timeline__grid" style={{ width: LABEL_WIDTH + trackWidth + 24, '--tl-row-h': `${rowHeight}px` } as GridStyle}>
           <Ruler sequence={sequence} scale={scale} />
           {layersFrontFirst.map((layer, i) => (
             <LayerRows

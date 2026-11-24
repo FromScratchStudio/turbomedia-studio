@@ -115,7 +115,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .folder-browser .hint { padding: 0 8px; color: var(--key); }
 
 /* ─── Éditeur : structure ────────────────────────────────────────────────── */
-.editor { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) 280px; }
+.editor { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) 6px 280px; }
+.editor__resize { cursor: row-resize; background: var(--border); touch-action: none; }
+.editor__resize:hover, .editor__resize:active { background: var(--accent); }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border); }
 .topbar__title { width: 220px; }
 .topbar__title input { background: transparent; border-color: transparent; font-weight: 600; font-size: 14px; }
@@ -157,9 +159,19 @@ input[type='checkbox'] { accent-color: var(--accent); }
     linear-gradient(45deg, transparent 75%, #121318 75%), linear-gradient(-45deg, transparent 75%, #121318 75%);
   background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0; }
 .canvas__frame { position: relative; margin: auto; flex: none; box-shadow: 0 0 0 1px var(--border), 0 10px 40px rgba(0, 0, 0, 0.6); cursor: default; }
+.canvas__frame--loupe { cursor: crosshair; }
 .canvas__host { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 .canvas__toolbar { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
 .canvas__toolbar select { width: auto; }
+.canvas__toolbar button.active { background: var(--accent-soft); color: var(--accent); }
+
+/* ─── Loupe ───────────────────────────────────────────────────────────────── */
+.loupe { position: fixed; width: 220px; height: 220px; border-radius: 50%; overflow: hidden; pointer-events: none; z-index: 50; border: 3px solid var(--accent); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); background: #000; }
+.loupe__mirror { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.loupe__crosshair { position: absolute; top: 50%; left: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; }
+.loupe__crosshair::before, .loupe__crosshair::after { content: ''; position: absolute; background: var(--accent); }
+.loupe__crosshair::before { left: 7px; top: 0; width: 2px; height: 16px; }
+.loupe__crosshair::after { top: 7px; left: 0; width: 16px; height: 2px; }
 .selection { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; outline: 1.5px solid var(--accent); pointer-events: none; }
 .selection--locked { outline-style: dashed; outline-color: var(--text-muted); }
 .selection__handle { position: absolute; width: 10px; height: 10px; background: #fff; border: 1.5px solid var(--accent); border-radius: 2px; pointer-events: auto; }
@@ -193,7 +205,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .timeline__scroll { flex: 1; overflow: auto; min-height: 0; position: relative; }
 .timeline__grid { position: relative; min-height: 100%; }
 .timeline__empty { padding: 16px 16px 16px 246px; color: var(--text-muted); }
-.tl-row { display: flex; height: 28px; border-bottom: 1px solid #2a2c33; }
+.tl-row { display: flex; height: var(--tl-row-h, 28px); border-bottom: 1px solid #2a2c33; }
 .tl-label { position: sticky; left: 0; z-index: 3; width: 230px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px; background: var(--bg-panel); border-right: 1px solid var(--border); overflow: hidden; cursor: pointer; }
 .tl-track { position: relative; flex: 1; }
 .tl-ruler { position: sticky; top: 0; z-index: 5; height: 26px; background: var(--bg-elevated); }
@@ -229,7 +241,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-key { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--key); border: 1px solid #000; transform: rotate(45deg); cursor: ew-resize; z-index: 3; }
 .tl-key--small { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
 .tl-key--selected { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
-.tl-subrow { height: 22px; background: rgba(0, 0, 0, 0.15); }
+.tl-subrow { height: calc(var(--tl-row-h, 28px) * 0.785); background: rgba(0, 0, 0, 0.15); }
 .tl-label--sub { padding-left: 46px; color: var(--text-muted); font-size: 11px; }
 
 .tl-hover-preview {

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { startDrag } from '../components/drag';
 import { notify, notifyError } from '../components/notify';
 import { createActions } from '../state/actions';
 import { AssetUrlCache } from '../state/assetUrls';
@@ -42,9 +43,13 @@ function createSession(opened: OpenedProject, mode: StorageMode): { session: Edi
   return { session, autosaver };
 }
 
+const MIN_TIMELINE_HEIGHT = 160;
+const DEFAULT_TIMELINE_HEIGHT = 280;
+
 export function EditorScreen({ opened, mode, onClose }: Props) {
   const { session, autosaver } = useMemo(() => createSession(opened, mode), [opened, mode]);
   const [overlay, setOverlay] = useState<'preview' | 'export' | 'mixer' | null>(null);
+  const [timelineHeight, setTimelineHeight] = useState(DEFAULT_TIMELINE_HEIGHT);
 
   useEffect(() => {
     void session.assetUrls.load(session.store.getState().project.assets).then((failed) => {
@@ -85,15 +90,24 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
     onClose();
   };
 
+  /** Glisser pour agrandir/réduire la timeline sans toucher au zoom temporel ni aux autres panneaux. */
+  const onResizeTimeline = (e: ReactPointerEvent) => {
+    if (e.button !== 0) return;
+    const start = timelineHeight;
+    const max = window.innerHeight * 0.75;
+    startDrag(e, (_dx, dy) => setTimelineHeight(Math.min(max, Math.max(MIN_TIMELINE_HEIGHT, start - dy))));
+  };
+
   return (
     <SessionProvider session={session}>
-      <div className="editor">
+      <div className="editor" style={{ gridTemplateRows: `auto minmax(0, 1fr) 6px ${timelineHeight}px` }}>
         <TopBar onClose={close} onPreview={() => setOverlay('preview')} onExport={() => setOverlay('export')} onMixer={() => setOverlay('mixer')} />
         <div className="editor__main">
           <AssetPanel />
           <StageCanvas />
           <Inspector />
         </div>
+        <div className="editor__resize" onPointerDown={onResizeTimeline} title="Glisser pour redimensionner la timeline" />
         <Timeline />
         {overlay === 'preview' && <PreviewModal onClose={() => setOverlay(null)} />}
         {overlay === 'export' && <ExportDialog onClose={() => setOverlay(null)} />}

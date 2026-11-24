@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { computeLayerState, findAsset, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
 import { SceneRenderer } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
@@ -11,6 +11,9 @@ type Handle = 'nw' | 'ne' | 'sw' | 'se';
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 const FIT_MARGIN = 48;
 const MIN_SIZE = 4;
+const LOUPE_SIZE = 220;
+const LOUPE_OFFSET = 18;
+const LOUPE_REFRESH_MS = 150;
 
 const toRadians = (deg: number) => (deg * Math.PI) / 180;
 
@@ -47,6 +50,7 @@ export function StageCanvas() {
   const rendererRef = useRef<SceneRenderer | null>(null);
   const [fitZoom, setFitZoom] = useState(0.5);
   const [zoomChoice, setZoomChoice] = useState<'fit' | number>('fit');
+  const [loupeActive, setLoupeActive] = useState(false);
   const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
   const { width: stageWidth, height: stageHeight } = project.stage;
 
@@ -99,7 +103,7 @@ export function StageCanvas() {
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || loupeActive) return;
     clock.pause();
     const t = clock.time;
     const handle = (e.target as HTMLElement).dataset['handle'] as Handle | undefined;
@@ -151,7 +155,7 @@ export function StageCanvas() {
       <div ref={viewportRef} className="canvas__viewport" onPointerDown={(e) => e.target === e.currentTarget && store.selectLayer(null)}>
         <div
           ref={frameRef}
-          className="canvas__frame"
+          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}`}
           style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
           onPointerDown={onPointerDown}
           onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
@@ -161,6 +165,7 @@ export function StageCanvas() {
           <SelectionOverlay zoom={zoom} />
         </div>
       </div>
+      <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
       <div className="canvas__toolbar">
         <select value={String(zoomChoice)} onChange={(e) => setZoomChoice(e.target.value === 'fit' ? 'fit' : Number(e.target.value))} aria-label="Zoom">
           <option value="fit">Ajuster ({Math.round(fitZoom * 100)} %)</option>
@@ -170,6 +175,14 @@ export function StageCanvas() {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className={loupeActive ? 'active' : ''}
+          onClick={() => setLoupeActive((v) => !v)}
+          title="Loupe : survolez la scène pour vérifier l’alignement précis des éléments"
+        >
+          🔍 Loupe
+        </button>
         <span className="muted">
           {stageWidth} × {stageHeight}
         </span>
@@ -195,6 +208,83 @@ function SelectionOverlay({ zoom }: { zoom: number }) {
       }}
     >
       {!layer.locked && (['nw', 'ne', 'sw', 'se'] as const).map((h) => <span key={h} className={`selection__handle selection__handle--${h}`} data-handle={h} />)}
+    </div>
+  );
+}
+
+/**
+ * Loupe : au survol du cadre, affiche un miroir agrandi (clone DOM repositionné) de la scène
+ * sous le curseur, pour vérifier un alignement précis sans changer le zoom général du canvas.
+ * Le clone est nécessaire pour ne pas perturber le rendu principal (iframes, vidéos) ; les vidéos
+ * clonées sont resynchronisées sur l'image courante et coupées (pas de double lecture audio).
+ */
+function Loupe({ active, zoom, frameRef }: { active: boolean; zoom: number; frameRef: RefObject<HTMLDivElement | null> }) {
+  const lensRef = useRef<HTMLDivElement>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  const refreshMirror = () => {
+    const source = frameRef.current?.querySelector<HTMLElement>('.canvas__host');
+    const mirror = mirrorRef.current;
+    if (!source || !mirror) return;
+    const clone = source.cloneNode(true) as HTMLElement;
+    clone.style.transform = ''; // on repart des coordonnées natives de la scène ; le grossissement est géré ci-dessous
+    const originals = source.querySelectorAll('video');
+    clone.querySelectorAll('video').forEach((c, i) => {
+      const original = originals[i];
+      if (!original) return;
+      c.muted = true;
+      c.currentTime = original.currentTime;
+    });
+    mirror.replaceChildren(clone);
+  };
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!active || !frame) {
+      setVisible(false);
+      return;
+    }
+    const onMove = (e: PointerEvent) => {
+      const lens = lensRef.current;
+      const mirror = mirrorRef.current;
+      if (!lens || !mirror) return;
+      const rect = frame.getBoundingClientRect();
+      const stageX = (e.clientX - rect.left) / zoom;
+      const stageY = (e.clientY - rect.top) / zoom;
+      const magnification = Math.max(2, zoom * 4);
+      mirror.style.transform = `translate(${LOUPE_SIZE / 2 - stageX * magnification}px, ${LOUPE_SIZE / 2 - stageY * magnification}px) scale(${magnification})`;
+      lens.style.left = `${e.clientX + LOUPE_OFFSET}px`;
+      lens.style.top = `${Math.max(0, e.clientY - LOUPE_SIZE - LOUPE_OFFSET)}px`;
+    };
+    const onEnter = (e: PointerEvent) => {
+      setVisible(true);
+      onMove(e);
+    };
+    const onLeave = () => setVisible(false);
+
+    frame.addEventListener('pointermove', onMove);
+    frame.addEventListener('pointerenter', onEnter);
+    frame.addEventListener('pointerleave', onLeave);
+    return () => {
+      frame.removeEventListener('pointermove', onMove);
+      frame.removeEventListener('pointerenter', onEnter);
+      frame.removeEventListener('pointerleave', onLeave);
+    };
+  }, [active, zoom, frameRef]);
+
+  useEffect(() => {
+    if (!visible) return;
+    refreshMirror();
+    const id = window.setInterval(refreshMirror, LOUPE_REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [visible]);
+
+  if (!active || !visible) return null;
+  return (
+    <div ref={lensRef} className="loupe">
+      <div ref={mirrorRef} className="loupe__mirror" />
+      <span className="loupe__crosshair" />
     </div>
   );
 }
