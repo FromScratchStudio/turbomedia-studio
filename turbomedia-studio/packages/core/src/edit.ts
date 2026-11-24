@@ -292,18 +292,33 @@ export function moveSequence(project: Project, sequenceId: string, direction: -1
 export const TRANSITION_PRESETS = {
   'fade-in': 'Fondu entrant',
   'fade-out': 'Fondu sortant',
-  'slide-in-left': 'Glissement depuis la gauche',
-  'slide-in-bottom': 'Glissement depuis le bas',
-  'zoom-in': 'Zoom lent (Ken Burns)',
+  'cross-fade': 'Fondu enchaîné (entrée + sortie)',
+  'slide-in-left': 'Glissement entrant — gauche',
+  'slide-in-right': 'Glissement entrant — droite',
+  'slide-in-top': 'Glissement entrant — haut',
+  'slide-in-bottom': 'Glissement entrant — bas',
+  'slide-out-left': 'Glissement sortant — gauche',
+  'slide-out-right': 'Glissement sortant — droite',
+  'slide-out-top': 'Glissement sortant — haut',
+  'slide-out-bottom': 'Glissement sortant — bas',
+  'zoom-in': 'Zoom avant lent (Ken Burns)',
+  'zoom-out': 'Zoom arrière lent (Ken Burns)',
+  'zoom-in-pop': 'Zoom entrant (pop)',
+  'zoom-out-pop': 'Zoom sortant (pop)',
+  'rotate-in': 'Rotation entrante',
+  'rotate-out': 'Rotation sortante',
 } as const;
 export type TransitionPreset = keyof typeof TRANSITION_PRESETS;
 
 const PRESET_DURATION = 600;
+const POP_SCALE = 0.5;
+const ROTATE_ANGLE = 20;
 
 /** Génère les images clés d'une transition, calées sur le début ou la fin du calque. */
 export function applyTransitionPreset(layer: Layer, preset: TransitionPreset, stage: Stage): Layer {
   const { start, end } = layer;
   const span = Math.min(PRESET_DURATION, end - start);
+  const edgeSpan = Math.min(span, (end - start) / 2);
   const set = (l: Layer, prop: AnimatableProp, pairs: [number, number][], ease: Easing = 'ease-out') =>
     pairs.reduce((acc, [t, v]) => ({ ...acc, tracks: { ...acc.tracks, [prop]: upsertKeyframe(acc.tracks[prop], t, v, ease) } }), l);
   const at = (prop: AnimatableProp, t: number) => samplePropertyAt(layer, prop, t);
@@ -313,17 +328,65 @@ export function applyTransitionPreset(layer: Layer, preset: TransitionPreset, st
       return set(layer, 'opacity', [[start, 0], [start + span, at('opacity', start + span) || 1]]);
     case 'fade-out':
       return set(layer, 'opacity', [[end - span, at('opacity', end - span) || 1], [end - 1, 0]]);
+    case 'cross-fade': {
+      const o = at('opacity', start + edgeSpan) || 1;
+      return set(layer, 'opacity', [[start, 0], [start + edgeSpan, o], [end - edgeSpan, o], [end - 1, 0]]);
+    }
     case 'slide-in-left': {
       const x = at('x', start + span);
       return set(layer, 'x', [[start, -at('width', start) * at('scale', start)], [start + span, x]]);
+    }
+    case 'slide-in-right': {
+      const x = at('x', start + span);
+      return set(layer, 'x', [[start, stage.width], [start + span, x]]);
+    }
+    case 'slide-in-top': {
+      const y = at('y', start + span);
+      return set(layer, 'y', [[start, -stage.height], [start + span, y]]);
     }
     case 'slide-in-bottom': {
       const y = at('y', start + span);
       return set(layer, 'y', [[start, stage.height], [start + span, y]]);
     }
+    case 'slide-out-left': {
+      const x = at('x', end - span);
+      return set(layer, 'x', [[end - span, x], [end - 1, -at('width', end - span) * at('scale', end - span)]]);
+    }
+    case 'slide-out-right': {
+      const x = at('x', end - span);
+      return set(layer, 'x', [[end - span, x], [end - 1, stage.width]]);
+    }
+    case 'slide-out-top': {
+      const y = at('y', end - span);
+      return set(layer, 'y', [[end - span, y], [end - 1, -stage.height]]);
+    }
+    case 'slide-out-bottom': {
+      const y = at('y', end - span);
+      return set(layer, 'y', [[end - span, y], [end - 1, stage.height]]);
+    }
     case 'zoom-in': {
       const s = at('scale', start);
       return set(layer, 'scale', [[start, s], [end - 1, s * 1.15]], 'linear');
+    }
+    case 'zoom-out': {
+      const s = at('scale', end - 1);
+      return set(layer, 'scale', [[start, s * 1.15], [end - 1, s]], 'linear');
+    }
+    case 'zoom-in-pop': {
+      const s = at('scale', start + span);
+      return set(layer, 'scale', [[start, s * POP_SCALE], [start + span, s]]);
+    }
+    case 'zoom-out-pop': {
+      const s = at('scale', end - span);
+      return set(layer, 'scale', [[end - span, s], [end - 1, s * POP_SCALE]]);
+    }
+    case 'rotate-in': {
+      const r = at('rotation', start + span);
+      return set(layer, 'rotation', [[start, r - ROTATE_ANGLE], [start + span, r]]);
+    }
+    case 'rotate-out': {
+      const r = at('rotation', end - span);
+      return set(layer, 'rotation', [[end - span, r], [end - 1, r + ROTATE_ANGLE]]);
     }
   }
 }

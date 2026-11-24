@@ -126,4 +126,46 @@ describe('transitions prédéfinies', () => {
       [600, 1],
     ]);
   });
+
+  it('fondu enchaîné : entrée et sortie dans la même piste opacity', () => {
+    const layer = applyTransitionPreset(baseLayer, 'cross-fade', project.stage);
+    expect(layer.tracks.opacity?.map((k) => [k.t, k.v])).toEqual([
+      [0, 0],
+      [600, 1],
+      [3400, 1],
+      [3999, 0],
+    ]);
+  });
+
+  it('glissement entrant depuis la droite : hors-champ au bord droit de la scène', () => {
+    const layer = applyTransitionPreset(baseLayer, 'slide-in-right', project.stage);
+    expect(layer.tracks.x?.map((k) => [k.t, k.v])).toEqual([
+      [0, 1000],
+      [600, 200],
+    ]);
+  });
+
+  it('glissement sortant vers le bas : hors-champ au bord bas de la scène', () => {
+    const layer = applyTransitionPreset(baseLayer, 'slide-out-bottom', project.stage);
+    expect(layer.tracks.y?.map((k) => [k.t, k.v])).toEqual([
+      [3400, 200],
+      [3999, 500],
+    ]);
+  });
+
+  it('zoom arrière (Ken Burns) : part agrandi puis revient à l\'échelle finale', () => {
+    const layer = applyTransitionPreset(baseLayer, 'zoom-out', project.stage);
+    expect(layer.tracks.scale?.map((k) => [k.t, k.v])).toEqual([
+      [0, 1.15],
+      [3999, 1],
+    ]);
+  });
+
+  it('rotation entrante', () => {
+    const layer = applyTransitionPreset(baseLayer, 'rotate-in', project.stage);
+    expect(layer.tracks.rotation?.map((k) => [k.t, k.v])).toEqual([
+      [0, -20],
+      [600, 0],
+    ]);
+  });
 });

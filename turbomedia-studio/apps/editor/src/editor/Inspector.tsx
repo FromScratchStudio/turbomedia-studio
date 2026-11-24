@@ -52,6 +52,13 @@ const TRANSFORM_PROPS: PropSpec[] = [
 const VOLUME_PROP: PropSpec = { prop: 'volume', label: 'Volume', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
 const PAN_PROP: PropSpec = { prop: 'pan', label: 'Pan (balance)', step: 5, precision: 0, suffix: '%', min: -1, max: 1, scale: 100 };
 
+const TRANSITION_GROUPS: [string, TransitionPreset[]][] = [
+  ['Fondus', ['fade-in', 'fade-out', 'cross-fade']],
+  ['Glissements', ['slide-in-left', 'slide-in-right', 'slide-in-top', 'slide-in-bottom', 'slide-out-left', 'slide-out-right', 'slide-out-top', 'slide-out-bottom']],
+  ['Zoom', ['zoom-in', 'zoom-out', 'zoom-in-pop', 'zoom-out-pop']],
+  ['Rotation', ['rotate-in', 'rotate-out']],
+];
+
 const EASING_LABELS: Record<Easing, string> = {
   linear: 'Linéaire',
   'ease-in': 'Accélération',
@@ -265,13 +272,18 @@ function LayerInspector({ layer }: { layer: Layer }) {
       {selectedKeyframe && selectedKeyframe.layerId === layer.id && <KeyframeSection layer={layer} />}
 
       <Section title="Transitions rapides">
-        <div className="button-grid">
-          {(Object.entries(TRANSITION_PRESETS) as [TransitionPreset, string][]).map(([preset, label]) => (
-            <button key={preset} type="button" onClick={() => update((l) => applyTransitionPreset(l, preset, project.stage))}>
-              {label}
-            </button>
-          ))}
-        </div>
+        {TRANSITION_GROUPS.map(([groupLabel, presets]) => (
+          <div key={groupLabel} className="button-grid-group">
+            <p className="button-grid-group__label">{groupLabel}</p>
+            <div className="button-grid">
+              {presets.map((preset) => (
+                <button key={preset} type="button" onClick={() => update((l) => applyTransitionPreset(l, preset, project.stage))}>
+                  {TRANSITION_PRESETS[preset]}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
       </Section>
 
       {layer.kind === 'text' && layer.text && <TextSection text={layer.text} onChange={(patch) => update((l) => ({ ...l, text: { ...l.text!, ...patch } }))} />}
