@@ -212,9 +212,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-track { position: relative; flex: 1; }
 .tl-ruler { position: sticky; top: 0; z-index: 5; height: 26px; background: var(--bg-elevated); }
 .tl-label--ruler { background: var(--bg-elevated); color: var(--text-muted); cursor: default; z-index: 6; }
-.tl-ruler__track { cursor: ew-resize; }
+.tl-ruler__track { cursor: ew-resize; touch-action: none; }
 .tl-tick { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border); padding: 5px 0 0 4px; font-size: 10px; color: var(--text-muted); pointer-events: none; }
-.tl-marker { position: absolute; bottom: 1px; transform: translateX(-50%); min-width: 16px; height: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; text-align: center; background: var(--key); color: #000; border-radius: 3px 3px 3px 0; cursor: ew-resize; font-weight: 700; }
+.tl-marker { position: absolute; bottom: 1px; transform: translateX(-50%); min-width: 16px; height: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; text-align: center; background: var(--key); color: #000; border-radius: 3px 3px 3px 0; cursor: ew-resize; font-weight: 700; touch-action: none; }
 .tl-marker--selected { outline: 2px solid #fff; }
 .timeline__marker-line { position: absolute; top: 26px; bottom: 0; border-left: 1px dashed rgba(255, 193, 77, 0.45); pointer-events: none; z-index: 1; }
 .timeline__end-line { position: absolute; top: 0; bottom: 0; width: 2000px; background: rgba(0, 0, 0, 0.25); pointer-events: none; z-index: 1; }
@@ -227,7 +227,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-buttons { display: flex; }
 .tl-buttons button { border: 0; background: transparent; padding: 0 3px; font-size: 11px; }
-.tl-bar { position: absolute; top: 4px; bottom: 4px; border-radius: 4px; background: #3a4a6b; border: 1px solid #4f6290; display: flex; align-items: center; overflow: hidden; cursor: grab; z-index: 2; }
+.tl-bar { position: absolute; top: 4px; bottom: 4px; border-radius: 4px; background: #3a4a6b; border: 1px solid #4f6290; display: flex; align-items: center; overflow: hidden; cursor: grab; z-index: 2; touch-action: none; }
 .tl-bar--image { background: #2f5d50; border-color: #3f8a73; }
 .tl-bar--video { background: #5a3d6b; border-color: #8459a0; }
 .tl-bar--audio { background: #6b5a2f; border-color: #a0853f; }
@@ -238,11 +238,18 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-bar__thumb { background-repeat: repeat-x; background-position: left center; background-size: auto 100%; opacity: 0.55; }
 .tl-bar__waveform { opacity: 0.7; fill: #fff; }
 .tl-bar__label { position: relative; z-index: 1; flex: 1; padding: 0 8px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
-.tl-bar__edge { position: relative; z-index: 1; width: 7px; align-self: stretch; cursor: ew-resize; flex: none; }
+.tl-bar__edge { position: relative; z-index: 1; width: 7px; align-self: stretch; cursor: ew-resize; flex: none; touch-action: none; }
 .tl-bar__edge:hover { background: rgba(255, 255, 255, 0.25); }
-.tl-key { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--key); border: 1px solid #000; transform: rotate(45deg); cursor: ew-resize; z-index: 3; }
+.tl-key { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--key); border: 1px solid #000; transform: rotate(45deg); cursor: ew-resize; z-index: 3; touch-action: none; }
 .tl-key--small { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
 .tl-key--selected { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+
+/* Cibles tactiles élargies (doigt moins précis qu'un pointeur souris), sans changer le rendu à la souris/stylet fin. */
+@media (pointer: coarse) {
+  .tl-bar__edge { width: 16px; }
+  .tl-key { width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; }
+  .tl-marker { min-width: 24px; height: 22px; line-height: 22px; font-size: 12px; }
+}
 .tl-subrow { height: calc(var(--tl-row-h, 28px) * 0.785); background: rgba(0, 0, 0, 0.15); }
 .tl-label--sub { padding-left: 46px; color: var(--text-muted); font-size: 11px; }
 
