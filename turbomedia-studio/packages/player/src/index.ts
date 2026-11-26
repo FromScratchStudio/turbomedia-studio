@@ -1,4 +1,5 @@
 export { SceneRenderer, type AssetUrlResolver, type RendererOptions } from './renderer';
 export { TurboMediaPlayer, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
-export { injectPlayerStyles, PLAYER_CSS } from './styles';
-export { mount, autoInit, getPlayer, readDatasetOptions } from './embed';
+export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
+export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';
+export { catalog, TurboMediaCatalog, type CatalogEvent, type CatalogManifest, type CatalogOptions, type CatalogProject } from './catalog';

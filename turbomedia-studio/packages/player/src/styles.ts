@@ -27,3 +27,33 @@ export function injectPlayerStyles(doc: Document = document): void {
   style.textContent = PLAYER_CSS;
   doc.head.appendChild(style);
 }
+
+const CATALOG_STYLE_ID = 'turbomedia-catalog-styles';
+
+/** Styles neutres (fonctionnent sur fond clair ou sombre) du widget catalogue multi-projets. */
+export const CATALOG_CSS = `
+.tm-catalog{display:flex;height:100%;min-height:200px;font-family:system-ui,sans-serif;box-sizing:border-box}
+.tm-catalog *{box-sizing:border-box}
+.tm-catalog__sidebar{width:260px;flex:none;overflow:auto;border-right:1px solid rgba(128,128,128,.3);padding:10px}
+.tm-catalog__item{display:flex;flex-direction:column;gap:4px;width:100%;text-align:left;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.3);border-radius:8px;padding:8px 10px;margin-bottom:8px;cursor:pointer;font:inherit;color:inherit}
+.tm-catalog__item:hover{border-color:#6ea8fe}
+.tm-catalog__item--active{border-color:#6ea8fe;background:rgba(110,168,254,.15)}
+.tm-catalog__item small{opacity:.7;font-size:.85em}
+.tm-catalog__main{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.tm-catalog__tabs{display:flex;gap:6px;flex-wrap:wrap;padding:8px}
+.tm-catalog__tabs:empty{display:none}
+.tm-catalog__tabs button{background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.3);border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;color:inherit}
+.tm-catalog__tabs button:hover{border-color:#6ea8fe}
+.tm-catalog__tab--active{border-color:#6ea8fe;background:rgba(110,168,254,.15)}
+.tm-catalog__host{flex:1;min-height:0}
+.tm-catalog__status{margin:0;padding:6px 10px;font-size:.85em;opacity:.7}
+`;
+
+/** Injecte la feuille de style du catalogue une seule fois par document. */
+export function injectCatalogStyles(doc: Document = document): void {
+  if (doc.getElementById(CATALOG_STYLE_ID)) return;
+  const style = doc.createElement('style');
+  style.id = CATALOG_STYLE_ID;
+  style.textContent = CATALOG_CSS;
+  doc.head.appendChild(style);
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TurboMédia — Démos</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <h1>TurboMédia <span>Démos</span></h1>
+  <p class="hint">
+    Catalogue d’exemples de séquences/projets exportés, intégrés avec le même moteur de rendu que l’éditeur
+    — via le widget <code>TurboMedia.catalog()</code> fourni par le player (voir <a href="app.js">app.js</a>).
+    Ouvrir ce dossier via un serveur statique (pas <code>file://</code>) : p. ex. <code>npx serve demo</code> ou
+    <code>python3 -m http.server --directory demo 8080</code>.
+    Pour intégrer un projet dans votre propre site, voir le <a href="GUIDE.md">guide d’intégration</a>.
+  </p>
+</header>
+
+<main id="catalog-host" class="catalog-host"></main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
