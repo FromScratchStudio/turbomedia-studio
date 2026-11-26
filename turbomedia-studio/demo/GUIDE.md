@@ -226,3 +226,65 @@ guide. À garder pour une évolution future du lecteur, pas pour cette intégrat
    (`TurboMediaPlayer` + sa propre liste de projets, comme l'ancienne version de ce site de démo).
    Évolution possible : exposer les événements/données sans le DOM imposé (mode « headless »), ou
    un point d'extension pour personnaliser le rendu de chaque élément de liste.
+
+## Intégration dans une page quelconque d'un site statique
+
+Tout ce qui précède fonctionne nativement sur un site **statique** (pages HTML/CSS/JS pures, sans
+serveur applicatif) — c'est même le cas d'usage le plus direct : le lecteur ne demande qu'un
+fichier JSON et des fichiers médias, exactement ce que servent par défaut GitHub Pages, Netlify,
+Vercel (mode statique), Cloudflare Pages, un bucket S3, ou un simple dossier servi par Nginx/Apache.
+Aucune configuration serveur n'est nécessaire au-delà de ce que le site fait déjà.
+
+**Exemple concret.** Un site avec cette arborescence :
+
+```
+mon-site/
+├── index.html
+├── about/
+│   └── equipe.html            ← page arbitraire, peu importe sa profondeur
+├── turbomedia-player.js       ← copié depuis un export de l'éditeur
+└── media/
+    └── lancement/
+        ├── sequence.json
+        └── assets/…
+```
+
+Dans **n'importe quelle page**, y compris `about/equipe.html` malgré sa profondeur, le même
+snippet fonctionne sans aucun ajustement si les chemins commencent par `/` (relatifs à la racine
+du site plutôt qu'à la page) :
+
+```html
+<div data-turbomedia="/media/lancement/sequence.json" data-mode="step"></div>
+<script src="/turbomedia-player.js" defer></script>
+```
+
+C'est l'astuce pratique à retenir pour un site statique à plusieurs pages : préférer des chemins
+**relatifs à la racine du site** (`/media/…`) plutôt que relatifs à la page (`../../media/…`), pour
+pouvoir copier-coller le même extrait n'importe où sans le recalculer selon la profondeur de la page.
+
+**Piège GitHub Pages (sites de projet).** Un site de *projet* GitHub Pages (par opposition à un
+site *utilisateur*) est servi sous un sous-chemin, `https://utilisateur.github.io/mon-repo/`, pas à
+la racine du domaine. Un chemin `/media/…` pointerait alors à tort vers
+`https://utilisateur.github.io/media/…` (hors du site). Deux solutions :
+- ajouter `<base href="/mon-repo/">` dans le `<head>` de chaque page : les chemins `/media/…`
+  redeviennent corrects sans rien changer au snippet ;
+- ou utiliser des chemins relatifs à la page (`../media/…`, `../../media/…`…), à recalculer selon
+  la profondeur de chaque page.
+
+**CORS et hébergement statique.** Tant que le script, `sequence.json`/`catalog.json` et les assets
+restent tous sur le **même** site statique (mode A), aucune configuration CORS n'est nécessaire,
+quel que soit l'hébergeur. Si vous les répartissez sur plusieurs hôtes (mode B), la configuration
+dépend de l'hébergeur de `sequence.json`/`catalog.json` (celui des simples assets n'en a pas besoin,
+voir plus haut) :
+- **Netlify** : fichier `_headers` à la racine du site publié, pour ajouter `Access-Control-Allow-Origin`.
+- **Vercel** : en-têtes déclarés dans `vercel.json`.
+- **S3 / Cloudflare R2** : configuration CORS du bucket.
+- **GitHub Pages ne permet pas de configurer d'en-têtes de réponse personnalisés** — impossible
+  d'y activer le CORS. Un `sequence.json`/`catalog.json` hébergé sur GitHub Pages ne peut donc être
+  chargé que par des pages de ce même site GitHub Pages (mode A), pas depuis un autre domaine.
+
+**Export direct vers le site.** Le dossier produit par le bouton **Exporter** de l'éditeur
+(`sequence.json`, assets, `turbomedia-player.js`, page de démo) peut être déposé tel quel dans le
+dossier source de votre générateur de site statique (ex. `public/`, `static/`, `_site/`, `dist/`
+selon l'outil) : il est alors publié avec le reste du site au déploiement suivant, sans étape de
+build supplémentaire côté TurboMédia.
