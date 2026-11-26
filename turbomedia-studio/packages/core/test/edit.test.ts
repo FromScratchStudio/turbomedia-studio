@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addMarker,
   applyTransitionPreset,
+  createLayerForAsset,
   createProject,
   createTextLayer,
   DEFAULT_AUDIO_EFFECTS,
@@ -9,6 +10,7 @@ import {
   reorderLayer,
   replaceAssetRecord,
   setLayerValue,
+  splitLayer,
   stepStops,
   toggleKeyframe,
   addLayer,
@@ -73,6 +75,42 @@ describe('séquence', () => {
     const s = addLayer(addLayer(sequence, a), b);
     expect(reorderLayer(s, a.id, 'forward').layers.map((l) => l.id)).toEqual([b.id, a.id]);
     expect(reorderLayer(s, a.id, 'backward')).toBe(s);
+  });
+});
+
+describe('splitLayer', () => {
+  const sequence: Sequence = { ...project.sequences[0]!, duration: 5000 };
+
+  it('coupe un calque image/texte en deux calques indépendants, bord à bord', () => {
+    const layer = createTextLayer(project.stage, { start: 0, end: 4000 });
+    const s = addLayer(sequence, layer);
+    const { sequence: next, layer: second } = splitLayer(s, layer.id, 1500);
+    expect(next.layers).toHaveLength(2);
+    const [first, resultSecond] = next.layers;
+    expect(first!.id).toBe(layer.id);
+    expect(first!.end).toBe(1500);
+    expect(resultSecond!.id).toBe(second!.id);
+    expect(resultSecond!.id).not.toBe(layer.id);
+    expect(resultSecond!.start).toBe(1500);
+    expect(resultSecond!.end).toBe(4000);
+  });
+
+  it('coupe un calque vidéo/audio en reprenant le média exactement où le premier morceau s\'arrête', () => {
+    const asset: Asset = { id: 'v1', type: 'video', name: 'clip', src: 'clip.mp4' };
+    const layer = { ...createLayerForAsset(asset, project.stage, { start: 0, end: 4000 }), mediaOffset: 500 };
+    const s = addLayer(sequence, layer);
+    const { sequence: next } = splitLayer(s, layer.id, 1500);
+    const [first, second] = next.layers;
+    expect(first!.mediaOffset).toBe(500);
+    expect(second!.mediaOffset).toBe(2000); // 500 (décalage déjà en place) + 1500 (durée écoulée depuis le début du calque)
+  });
+
+  it('ne coupe pas hors de la plage du calque', () => {
+    const layer = createTextLayer(project.stage, { start: 1000, end: 4000 });
+    const s = addLayer(sequence, layer);
+    expect(splitLayer(s, layer.id, 1000).sequence).toBe(s);
+    expect(splitLayer(s, layer.id, 4000).sequence).toBe(s);
+    expect(splitLayer(s, layer.id, 500).sequence).toBe(s);
   });
 });
 
