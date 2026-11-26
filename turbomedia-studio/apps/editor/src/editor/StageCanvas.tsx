@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { computeLayerState, findAsset, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
+import { computeLayerState, findAsset, setMotionPath, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
 import { SceneRenderer } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
+import { pointsToSmoothPath, type StagePoint } from '../components/motionPath';
+import { notify } from '../components/notify';
 import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
 
@@ -51,8 +53,11 @@ export function StageCanvas() {
   const [fitZoom, setFitZoom] = useState(0.5);
   const [zoomChoice, setZoomChoice] = useState<'fit' | number>('fit');
   const [loupeActive, setLoupeActive] = useState(false);
+  const [pathToolActive, setPathToolActive] = useState(false);
+  const draftPathRef = useRef<SVGPathElement>(null);
   const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
   const { width: stageWidth, height: stageHeight } = project.stage;
+  const selectedLayer = useEditor(selectLayer);
 
   useEffect(() => {
     const renderer = new SceneRenderer(hostRef.current!, { mode: 'editor', resolveUrl: assetUrls.resolve });
@@ -102,8 +107,38 @@ export function StageCanvas() {
     });
   };
 
+  /** Dessine le `d` courant (ou l'efface si `points` est vide) sur le tracé en cours, sans re-rendu React. */
+  const updateDraftPath = (points: StagePoint[]) => {
+    draftPathRef.current?.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
+  };
+
+  /** Outil trajectoire : capture le tracé à main levée (souris ou doigt) puis le lisse en courbe à la fin du geste. */
+  const startPathDraw = (e: ReactPointerEvent<HTMLDivElement>, layerId: string) => {
+    const points: StagePoint[] = [toStage(e)];
+    updateDraftPath(points);
+    startDrag(
+      e,
+      (_dx, _dy, ev) => {
+        points.push(toStage(ev));
+        updateDraftPath(points);
+      },
+      (moved) => {
+        updateDraftPath([]);
+        if (moved && points.length >= 2) actions.updateLayer(layerId, (l) => setMotionPath(l, pointsToSmoothPath(points)));
+      },
+    );
+  };
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || loupeActive) return;
+    if (pathToolActive) {
+      if (!selectedLayer || selectedLayer.locked) {
+        notify('Sélectionnez un calque (non verrouillé) avant de dessiner sa trajectoire', 'error');
+        return;
+      }
+      startPathDraw(e, selectedLayer.id);
+      return;
+    }
     clock.pause();
     const t = clock.time;
     const handle = (e.target as HTMLElement).dataset['handle'] as Handle | undefined;
@@ -152,10 +187,18 @@ export function StageCanvas() {
 
   return (
     <section className="canvas">
-      <div ref={viewportRef} className="canvas__viewport" onPointerDown={(e) => e.target === e.currentTarget && store.selectLayer(null)}>
+      <div
+        ref={viewportRef}
+        className="canvas__viewport"
+        onPointerDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          store.selectLayer(null);
+          setPathToolActive(false);
+        }}
+      >
         <div
           ref={frameRef}
-          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}`}
+          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}${pathToolActive ? ' canvas__frame--path' : ''}`}
           style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
           onPointerDown={onPointerDown}
           onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
@@ -163,6 +206,12 @@ export function StageCanvas() {
         >
           <div ref={hostRef} className="canvas__host" style={{ transform: `scale(${zoom})` }} />
           <SelectionOverlay zoom={zoom} />
+          {selectedLayer?.motionPath && <MotionPathOverlay d={selectedLayer.motionPath.d} zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />}
+          {pathToolActive && (
+            <svg className="canvas__path-draft" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
+              <path ref={draftPathRef} />
+            </svg>
+          )}
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
@@ -178,16 +227,49 @@ export function StageCanvas() {
         <button
           type="button"
           className={loupeActive ? 'active' : ''}
-          onClick={() => setLoupeActive((v) => !v)}
+          onClick={() => {
+            setLoupeActive((v) => !v);
+            setPathToolActive(false);
+          }}
           title="Loupe : survolez la scène pour vérifier l’alignement précis des éléments"
         >
           🔍 Loupe
         </button>
+        <button
+          type="button"
+          className={pathToolActive ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked}
+          onClick={() => {
+            setPathToolActive((v) => !v);
+            setLoupeActive(false);
+          }}
+          title="Trajectoire : dessinez à la souris ou au doigt le chemin suivi par le calque sélectionné"
+        >
+          🛤 Trajectoire
+        </button>
+        {selectedLayer?.motionPath && (
+          <button type="button" onClick={() => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, null))} title="Supprimer la trajectoire de ce calque">
+            ✕ Trajectoire
+          </button>
+        )}
         <span className="muted">
           {stageWidth} × {stageHeight}
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * Trajectoire du calque sélectionné : simple guide visuel (le calque lui-même, déjà positionné par
+ * le moteur de rendu le long de la courbe, montre la position courante — pas besoin de point séparé).
+ * `viewBox` cale le chemin (coordonnées de scène) sur la taille zoomée sans recalculer ses points.
+ */
+function MotionPathOverlay({ d, zoom, stageWidth, stageHeight }: { d: string; zoom: number; stageWidth: number; stageHeight: number }) {
+  return (
+    <svg className="canvas__path-overlay" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
+      <path d={d} />
+    </svg>
   );
 }
 

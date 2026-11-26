@@ -62,6 +62,34 @@ describe('parseProject', () => {
     });
   });
 
+  it('accepte une trajectoire de mouvement et la progression le long de la courbe (aller-retour)', () => {
+    const project = createProject({ title: 'Trajectoire' });
+    const asset = { id: 'a1', type: 'image' as const, name: 'logo', src: 'assets/a1.png' };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    layer.motionPath = { d: 'M0,0 C10,0 20,10 30,10' };
+    layer.props.progress = 0.4;
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.motionPath).toEqual({ d: 'M0,0 C10,0 20,10 30,10' });
+    expect(parsedLayer.props.progress).toBe(0.4);
+  });
+
+  it('ignore une trajectoire vide et complète `progress` à 0 par défaut', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, motionPath: { d: '' } }] }],
+    });
+    const layer = parsed.sequences[0]!.layers[0]!;
+    expect(layer.motionPath).toBeUndefined();
+    expect(layer.props.progress).toBe(0);
+  });
+
   it('accepte un asset « code » (extrait HTML collé, sans fichier)', () => {
     const project = createProject({ title: 'Épisode 1' });
     const asset = { id: 'a1', type: 'code' as const, name: 'Vidéo YouTube', src: 'data:text/html;charset=utf-8,%3Ciframe%3E%3C%2Fiframe%3E', width: 1280, height: 720 };

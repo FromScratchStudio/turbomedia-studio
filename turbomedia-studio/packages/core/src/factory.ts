@@ -48,7 +48,7 @@ export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATIO
 }
 
 export function defaultLayerProps(stage: Stage): LayerProps {
-  return { x: 0, y: 0, width: stage.width, height: stage.height, rotation: 0, scale: 1, opacity: 1, volume: 1, pan: 0 };
+  return { x: 0, y: 0, width: stage.width, height: stage.height, rotation: 0, scale: 1, opacity: 1, volume: 1, pan: 0, progress: 0 };
 }
 
 /** Effets neutres : chaîne audio inchangée. Point de départ des réglages par piste. */

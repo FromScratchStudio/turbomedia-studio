@@ -44,6 +44,7 @@ const PROP_LABELS: Record<AnimatableProp, string> = {
   opacity: 'Opacité',
   volume: 'Volume',
   pan: 'Pan (balance)',
+  progress: 'Progression (trajectoire)',
 };
 
 /** Conversion temps ↔ pixels et magnétisme (tête de lecture, points d'arrêt, bornes). Alt désactive le magnétisme. */

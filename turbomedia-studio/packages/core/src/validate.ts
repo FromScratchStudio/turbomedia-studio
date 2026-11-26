@@ -15,6 +15,7 @@ import {
   type Keyframe,
   type Layer,
   type Marker,
+  type MotionPath,
   type Project,
   type Sequence,
   type Stage,
@@ -197,6 +198,12 @@ function parseAudioEffects(r: Reader | undefined): AudioEffects | undefined {
   };
 }
 
+function parseMotionPath(r: Reader | undefined): MotionPath | undefined {
+  if (!r) return undefined;
+  const d = r.string('d', '');
+  return d ? { d } : undefined;
+}
+
 function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
   const r = Reader.of(value, path);
   const kind = r.oneOf('kind', LAYER_KINDS);
@@ -225,6 +232,9 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
 
   const audioEffects = parseAudioEffects(r.child('audioEffects'));
   if (audioEffects) layer.audioEffects = audioEffects;
+
+  const motionPath = parseMotionPath(r.child('motionPath'));
+  if (motionPath) layer.motionPath = motionPath;
 
   if (kind === 'text') {
     layer.text = parseText(r.child('text'));

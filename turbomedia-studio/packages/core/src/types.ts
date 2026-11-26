@@ -46,7 +46,7 @@ export interface AssetReplacement {
 export const LAYER_KINDS = [...ASSET_TYPES, 'text'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
-export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume', 'pan'] as const;
+export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume', 'pan', 'progress'] as const;
 export type AnimatableProp = (typeof ANIMATABLE_PROPS)[number];
 export type LayerProps = Record<AnimatableProp, number>;
 
@@ -146,6 +146,19 @@ export interface Layer {
   tracks: Tracks;
   /** Effets audio (calques audio/vidéo) ; absent = valeurs neutres (`DEFAULT_AUDIO_EFFECTS`). */
   audioEffects?: AudioEffects;
+  /** Trajectoire de mouvement dessinée à la main ; remplace x/y (mais pas rotation/échelle/opacité) tant qu'elle est définie. */
+  motionPath?: MotionPath;
+}
+
+/**
+ * Trajectoire de mouvement : courbe lissée (segments de Bézier cubiques) en coordonnées de scène,
+ * dessinée à la souris ou au doigt. `progress` (0–1, animable comme les autres propriétés, avec
+ * images clés et accélérations) détermine la position du calque le long de la courbe ; rotation,
+ * échelle et opacité restent animées indépendamment, donc compatibles avec la trajectoire.
+ */
+export interface MotionPath {
+  /** Chemin SVG (`d`), mêmes unités (pixels de scène) que les props `x`/`y`. */
+  d: string;
 }
 
 /** Point d'arrêt turbomédia : la lecture s'y suspend jusqu'à l'action du lecteur. */

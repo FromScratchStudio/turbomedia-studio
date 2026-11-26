@@ -12,6 +12,7 @@ import {
   samplePropertyAt,
   setKeyframeEase,
   setLayerRange,
+  setMotionPath,
   TEXT_ALIGNS,
   toggleKeyframe,
   TRANSITION_PRESETS,
@@ -51,6 +52,7 @@ const TRANSFORM_PROPS: PropSpec[] = [
 ];
 const VOLUME_PROP: PropSpec = { prop: 'volume', label: 'Volume', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
 const PAN_PROP: PropSpec = { prop: 'pan', label: 'Pan (balance)', step: 5, precision: 0, suffix: '%', min: -1, max: 1, scale: 100 };
+const PROGRESS_PROP: PropSpec = { prop: 'progress', label: 'Progression sur la trajectoire', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
 
 const TRANSITION_GROUPS: [string, TransitionPreset[]][] = [
   ['Fondus', ['fade-in', 'fade-out', 'cross-fade']],
@@ -167,7 +169,10 @@ function LayerInspector({ layer }: { layer: Layer }) {
   const asset = findAsset(project, layer.assetId);
   const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
   const isMedia = layer.kind === 'video' || layer.kind === 'audio';
-  const props = layer.kind === 'audio' ? [VOLUME_PROP, PAN_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP, PAN_PROP] : TRANSFORM_PROPS;
+  const props = [
+    ...(layer.kind === 'audio' ? [VOLUME_PROP, PAN_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP, PAN_PROP] : TRANSFORM_PROPS),
+    ...(layer.motionPath ? [PROGRESS_PROP] : []),
+  ];
   const times = keyframeTimes(layer);
   const prevKey = [...times].reverse().find((t) => t < time - 0.5);
   const nextKey = times.find((t) => t > time + 0.5);
@@ -270,6 +275,24 @@ function LayerInspector({ layer }: { layer: Layer }) {
       </Section>
 
       {selectedKeyframe && selectedKeyframe.layerId === layer.id && <KeyframeSection layer={layer} />}
+
+      {layer.kind !== 'audio' && (
+        <Section title="Trajectoire">
+          {layer.motionPath ? (
+            <>
+              <p className="hint">
+                Trajectoire personnalisée définie. Réglez « Progression sur la trajectoire » ci-dessus (section Animation, avec images clés) pour l’animer dans le temps —
+                rotation, échelle et opacité restent animées séparément.
+              </p>
+              <button type="button" onClick={() => update((l) => setMotionPath(l, null))}>
+                Effacer la trajectoire
+              </button>
+            </>
+          ) : (
+            <p className="hint">Activez l’outil « 🛤 Trajectoire » dans la barre d’outils de la scène, puis dessinez à la souris ou au doigt avec ce calque sélectionné.</p>
+          )}
+        </Section>
+      )}
 
       <Section title="Transitions rapides">
         {TRANSITION_GROUPS.map(([groupLabel, presets]) => (
