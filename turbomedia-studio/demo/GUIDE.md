@@ -115,30 +115,54 @@ indépendamment selon qu'il s'agit d'un chemin relatif ou d'une URL absolue), et
 a rien de spécial à faire : mélangez les chemins relatifs et les URL absolues librement à
 l'intérieur d'un même `sequence.json`.
 
-## Pour aller plus loin : contrôle par JavaScript, plusieurs projets
+## Plusieurs projets : `TurboMedia.catalog()`
 
-Le snippet déclaratif ci-dessus suffit pour afficher **un seul** projet. Pour construire quelque
-chose comme ce site de démo (sélecteur de projets, onglets de séquences, barre d'état), il faut
-piloter le lecteur par code — voir [`app.js`](./app.js) de ce dossier comme exemple de référence,
-en particulier :
+Le snippet déclaratif `data-turbomedia` ci-dessus suffit pour afficher **un seul** projet. Pour un
+sélecteur de plusieurs projets avec onglets de séquences — exactement ce que fait ce site de
+démo — le script importé prend lui-même tout en charge, sans code à écrire :
 
-```js
-import { TurboMediaPlayer } from './vendor/turbomedia-player.esm.js'; // ou window.TurboMedia avec le build classique
-
-const player = await TurboMediaPlayer.load(hostElement, 'URL_ou_objet_sequence.json', {
-  baseUrl: urlDuJson, // important si vous passez un objet déjà récupéré vous-même (voir app.js)
-  mode: 'step',
-  controls: true,
-});
-
-player.goToSequence(1);       // sauter à une séquence précise du même projet
-player.on('step', (state) => /* … */ null);
-player.destroy();             // à appeler avant de charger un autre projet dans le même conteneur
+```html
+<div data-turbomedia-catalog="CHEMIN_OU_URL_DE/catalog.json" data-mode="step"></div>
+<script src="CHEMIN_OU_URL_DE/turbomedia-player.js" defer></script>
 ```
 
-Le « catalogue » (`catalog.json` + liste de projets cliquables) de ce site de démo n'est **pas**
-une fonctionnalité intégrée au lecteur : c'est un exemple de code applicatif, à adapter ou à
-réécrire selon vos besoins (voir l'annexe, point 4).
+`catalog.json` liste uniquement des métadonnées légères (son contenu, pas celui des projets) :
+
+```json
+{
+  "title": "Mes démos",
+  "projects": [
+    { "id": "intro", "title": "Introduction", "description": "Texte facultatif", "path": "intro/sequence.json" },
+    { "id": "produit", "title": "Vidéo produit", "path": "https://cdn.exemple.com/produit/sequence.json" }
+  ]
+}
+```
+
+`path` suit la même règle que les deux modes ci-dessus : chemin relatif (résolu par rapport à
+l'URL de `catalog.json` lui-même, pas à celle de la page) ou URL absolue, librement mélangeables
+dans la même liste. Le widget ne récupère le contenu d'un projet qu'au moment où il est
+sélectionné (chargement à la demande), construit lui-même la liste de projets, les onglets de
+séquence et une barre d'état, et détruit proprement l'ancien lecteur à chaque changement de
+projet.
+
+Pour piloter le catalogue par code plutôt que par attributs (ou pour n'afficher **qu'un seul**
+projet avec un contrôle fin, sans sélecteur), utilisez l'API JavaScript — voir [`app.js`](./app.js)
+de ce dossier comme exemple de référence :
+
+```js
+import { catalog } from './vendor/turbomedia-player.esm.js'; // ou window.TurboMedia avec le build classique
+
+const instance = await catalog(hostElement, 'URL_de/catalog.json', { mode: 'step', controls: true });
+
+instance.on('projectchange', ({ project, player }) => /* … */ null);
+instance.select('produit');   // changer de projet par id (ou par index)
+instance.currentPlayer?.goToSequence(1); // piloter le lecteur du projet courant comme d'habitude
+instance.destroy();           // libère le lecteur courant et retire le widget du DOM
+```
+
+Pour un seul projet sans sélecteur, l'API bas niveau `TurboMediaPlayer.load(hostElement, source, options)`
+(utilisée en interne par `catalog()`) reste disponible directement, avec les mêmes options que la
+version déclarative (`mode`, `baseUrl`, `controls`…).
 
 ## Paramètres disponibles (`data-*`)
 
@@ -154,6 +178,8 @@ réécrire selon vos besoins (voir l'annexe, point 4).
 | `data-keyboard` | `false` | désactive les raccourcis clavier (flèches, Espace, F) |
 | `data-loop` | `true` | reboucle sur la première séquence après la dernière |
 | `data-click-to-advance` | `false` | désactive l'avancée au clic sur la zone du lecteur |
+| `data-turbomedia-catalog` | URL ou chemin du `catalog.json` | monte un sélecteur multi-projets (voir ci-dessus) à la place d'un lecteur unique ; accepte aussi `data-mode`, `data-controls`, `data-start-overlay`, `data-keyboard`, `data-loop`, `data-click-to-advance` |
+| `data-select` | id ou index | projet sélectionné au chargement (avec `data-turbomedia-catalog`, défaut : le premier) |
 
 ## Annexe — capacités manquantes et pistes d'évolution
 
@@ -184,13 +210,19 @@ guide. À garder pour une évolution future du lecteur, pas pour cette intégrat
    explicite (distinguant un 404 d'un blocage CORS) serait une amélioration possible de
    `TurboMediaPlayer.load()`.
 
-4. **Le catalogue multi-projets est un exemple, pas un composant.** `demo/app.js` et
-   `demo/catalog.json` montrent un pattern de sélecteur de projets, mais ce n'est pas une API du
-   paquet `@turbomedia/player`. Une évolution possible serait un helper du type
-   `TurboMedia.catalog(container, catalogUrl, options)` qui factoriserait ce besoin récurrent
-   (liste de projets, onglets de séquences, chargement à la demande) pour éviter à chaque
-   intégrateur de le réécrire.
+4. ~~Le catalogue multi-projets est un exemple, pas un composant.~~ **Résolu** : `TurboMedia.catalog()`
+   (et l'attribut déclaratif `data-turbomedia-catalog`) fait maintenant partie du paquet
+   `@turbomedia/player` (`packages/player/src/catalog.ts`) — ce site de démo (`demo/app.js`) l'utilise
+   lui-même plutôt que de réimplémenter le pattern.
 
 5. **Pas de Subresource Integrity (SRI) documentée pour le script distant.** Lié au point 1 :
    sans build versionné et publié, il n'y a pas de hash stable à fournir dans
    `<script integrity="sha384-…">`. À revisiter une fois la publication (point 1) en place.
+
+6. **Le widget catalogue impose sa propre mise en page.** `TurboMedia.catalog()` construit un
+   agencement fixe (barre latérale de projets + onglets + lecteur + statut, classes `tm-catalog__*`
+   surchargeables en CSS mais pas restructurables). Un intégrateur voulant une disposition
+   radicalement différente (ex. carrousel plutôt que liste) doit revenir à l'API bas niveau
+   (`TurboMediaPlayer` + sa propre liste de projets, comme l'ancienne version de ce site de démo).
+   Évolution possible : exposer les événements/données sans le DOM imposé (mode « headless »), ou
+   un point d'extension pour personnaliser le rendu de chaque élément de liste.
