@@ -1,0 +1,17 @@
+{
+  "title": "Démos TurboMédia",
+  "projects": [
+    {
+      "id": "local-demo",
+      "title": "Démo locale",
+      "description": "Texte animé + image. Tous les fichiers (séquence et asset) sont dans le dossier du projet, aucune requête réseau externe.",
+      "path": "projects/local-demo/sequence.json"
+    },
+    {
+      "id": "remote-demo",
+      "title": "Démo distante",
+      "description": "Image et vidéo chargées depuis des URL publiques, hors du site de démo — montre la prise en charge d’assets non locaux.",
+      "path": "projects/remote-demo/sequence.json"
+    }
+  ]
+}

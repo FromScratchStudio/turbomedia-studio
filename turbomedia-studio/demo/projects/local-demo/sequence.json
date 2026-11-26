@@ -1,0 +1,103 @@
+{
+  "format": "turbomedia",
+  "version": 1,
+  "id": "demo-local",
+  "title": "Démo locale",
+  "createdAt": "2026-11-26T00:00:00.000Z",
+  "updatedAt": "2026-11-26T00:00:00.000Z",
+  "stage": { "width": 1280, "height": 720, "background": "#0b0d12" },
+  "assets": [
+    { "id": "logo", "type": "image", "name": "Logo TurboMédia", "src": "assets/logo.svg", "originalName": "logo.svg", "width": 400, "height": 400 }
+  ],
+  "sequences": [
+    {
+      "id": "seq-title",
+      "name": "Titre",
+      "duration": 4000,
+      "background": "transparent",
+      "layers": [
+        {
+          "id": "layer-title",
+          "name": "Titre",
+          "kind": "text",
+          "start": 0,
+          "end": 4000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "fill",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 140, "y": 260, "width": 1000, "height": 140, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": { "opacity": [{ "t": 0, "v": 0, "ease": "ease-out" }, { "t": 600, "v": 1, "ease": "ease-out" }] },
+          "text": { "text": "TurboMédia Studio", "fontFamily": "system-ui, sans-serif", "fontSize": 72, "color": "#ffffff", "background": "transparent", "align": "center" }
+        },
+        {
+          "id": "layer-subtitle",
+          "name": "Sous-titre",
+          "kind": "text",
+          "start": 500,
+          "end": 4000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "fill",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 140, "y": 420, "width": 1000, "height": 60, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": {
+            "opacity": [{ "t": 500, "v": 0, "ease": "ease-out" }, { "t": 1100, "v": 1, "ease": "ease-out" }],
+            "y": [{ "t": 500, "v": 460, "ease": "ease-out" }, { "t": 1100, "v": 420, "ease": "ease-out" }]
+          },
+          "text": { "text": "Exemple d’intégration du player — un seul fichier de séquence", "fontFamily": "system-ui, sans-serif", "fontSize": 26, "color": "#a9b4c7", "background": "transparent", "align": "center" }
+        }
+      ],
+      "markers": [{ "id": "marker-pause", "t": 2000, "label": "Pause" }]
+    },
+    {
+      "id": "seq-logo",
+      "name": "Logo",
+      "duration": 5000,
+      "background": "transparent",
+      "layers": [
+        {
+          "id": "layer-logo",
+          "name": "Logo TurboMédia",
+          "kind": "image",
+          "assetId": "logo",
+          "start": 0,
+          "end": 5000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "contain",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 490, "y": 180, "width": 300, "height": 300, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": { "scale": [{ "t": 0, "v": 1, "ease": "linear" }, { "t": 4999, "v": 1.08, "ease": "linear" }] }
+        },
+        {
+          "id": "layer-caption",
+          "name": "Légende",
+          "kind": "text",
+          "start": 500,
+          "end": 5000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "fill",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 140, "y": 600, "width": 1000, "height": 60, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": { "opacity": [{ "t": 500, "v": 0, "ease": "ease-out" }, { "t": 1100, "v": 1, "ease": "ease-out" }] },
+          "text": { "text": "Asset local : projects/local-demo/assets/logo.svg", "fontFamily": "system-ui, sans-serif", "fontSize": 24, "color": "#a9b4c7", "background": "transparent", "align": "center" }
+        }
+      ],
+      "markers": []
+    }
+  ]
+}

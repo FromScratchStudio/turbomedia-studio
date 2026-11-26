@@ -1,0 +1,101 @@
+{
+  "format": "turbomedia",
+  "version": 1,
+  "id": "demo-remote",
+  "title": "Démo distante",
+  "createdAt": "2026-11-26T00:00:00.000Z",
+  "updatedAt": "2026-11-26T00:00:00.000Z",
+  "stage": { "width": 1280, "height": 720, "background": "#000000" },
+  "assets": [
+    { "id": "bg", "type": "image", "name": "Photo distante (picsum.photos)", "src": "https://picsum.photos/seed/turbomedia1/960/540", "width": 960, "height": 540 },
+    { "id": "clip", "type": "video", "name": "Vidéo distante (w3schools.com)", "src": "https://www.w3schools.com/html/mov_bbb.mp4", "width": 1280, "height": 720 }
+  ],
+  "sequences": [
+    {
+      "id": "seq-image",
+      "name": "Image distante",
+      "duration": 4000,
+      "background": "transparent",
+      "layers": [
+        {
+          "id": "layer-bg",
+          "name": "Photo distante",
+          "kind": "image",
+          "assetId": "bg",
+          "start": 0,
+          "end": 4000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "cover",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 0, "y": 0, "width": 1280, "height": 720, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": { "scale": [{ "t": 0, "v": 1, "ease": "linear" }, { "t": 3999, "v": 1.06, "ease": "linear" }] }
+        },
+        {
+          "id": "layer-label-image",
+          "name": "Légende",
+          "kind": "text",
+          "start": 0,
+          "end": 4000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "fill",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 40, "y": 620, "width": 1200, "height": 60, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": { "opacity": [{ "t": 0, "v": 0, "ease": "ease-out" }, { "t": 600, "v": 1, "ease": "ease-out" }] },
+          "text": { "text": "Image chargée depuis picsum.photos — URL externe au site de démo", "fontFamily": "system-ui, sans-serif", "fontSize": 22, "color": "#ffffff", "background": "rgba(0,0,0,0.5)", "align": "left" }
+        }
+      ],
+      "markers": []
+    },
+    {
+      "id": "seq-video",
+      "name": "Vidéo distante",
+      "duration": 8000,
+      "background": "transparent",
+      "layers": [
+        {
+          "id": "layer-clip",
+          "name": "Vidéo distante",
+          "kind": "video",
+          "assetId": "clip",
+          "start": 0,
+          "end": 8000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "contain",
+          "mediaOffset": 0,
+          "loop": true,
+          "props": { "x": 0, "y": 0, "width": 1280, "height": 720, "rotation": 0, "scale": 1, "opacity": 1, "volume": 0.8, "pan": 0 },
+          "tracks": {}
+        },
+        {
+          "id": "layer-label-video",
+          "name": "Légende",
+          "kind": "text",
+          "start": 0,
+          "end": 8000,
+          "visible": true,
+          "locked": false,
+          "interactive": false,
+          "muted": false,
+          "fit": "fill",
+          "mediaOffset": 0,
+          "loop": false,
+          "props": { "x": 40, "y": 620, "width": 1200, "height": 60, "rotation": 0, "scale": 1, "opacity": 1, "volume": 1, "pan": 0 },
+          "tracks": { "opacity": [{ "t": 0, "v": 0, "ease": "ease-out" }, { "t": 600, "v": 1, "ease": "ease-out" }] },
+          "text": { "text": "Vidéo chargée depuis w3schools.com — en boucle, volume 80 %", "fontFamily": "system-ui, sans-serif", "fontSize": 22, "color": "#ffffff", "background": "rgba(0,0,0,0.5)", "align": "left" }
+        }
+      ],
+      "markers": []
+    }
+  ]
+}
