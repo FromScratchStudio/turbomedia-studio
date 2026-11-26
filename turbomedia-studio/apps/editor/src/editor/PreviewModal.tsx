@@ -43,7 +43,7 @@ export function PreviewModal({ onClose }: { onClose: () => void }) {
   }, [mode, fromCurrent, store, assetUrls, clock]);
 
   return (
-    <Dialog title="Aperçu" onClose={onClose} className="dialog--preview">
+    <Dialog title="Aperçu" onClose={onClose} className="dialog--preview" floating>
       <div className="preview__options">
         <label>
           Lecture
