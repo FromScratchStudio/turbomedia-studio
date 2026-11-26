@@ -99,6 +99,7 @@ export function Timeline() {
   const assetById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [pps, setPps] = useState(100);
   const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
+  const [razorActive, setRazorActive] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const scrollRef = useRef<HTMLDivElement>(null);
   const scale = createScale(pps, sequence, () => clock.time);
@@ -143,6 +144,14 @@ export function Timeline() {
         <button type="button" onClick={() => actions.addMarkerAtPlayhead()} title="Point d’arrêt turbomédia à la tête de lecture (M)">
           ⏸ Point d’arrêt
         </button>
+        <button
+          type="button"
+          className={razorActive ? 'active' : ''}
+          onClick={() => setRazorActive((v) => !v)}
+          title="Outil lame : cliquez (ou touchez) un élément pour le couper en deux à cet endroit"
+        >
+          🪒 Lame
+        </button>
         <div className="spacer" />
         <label className="inline-field" title="Ctrl + molette sur la timeline">
           Zoom
@@ -170,6 +179,7 @@ export function Timeline() {
               onToggleExpanded={() => toggleExpanded(layer.id)}
               isFront={i === 0}
               isBack={i === layersFrontFirst.length - 1}
+              razorActive={razorActive}
             />
           ))}
           {sequence.layers.length === 0 && <div className="timeline__empty">Ajoutez une ressource (double-clic) ou un texte pour créer un calque.</div>}
@@ -274,9 +284,10 @@ interface LayerRowsProps {
   onToggleExpanded: () => void;
   isFront: boolean;
   isBack: boolean;
+  razorActive: boolean;
 }
 
-function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack }: LayerRowsProps) {
+function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack, razorActive }: LayerRowsProps) {
   const session = useSession();
   const { store, clock, actions } = session;
   const selectedLayerId = useEditor((s) => s.selectedLayerId);
@@ -287,9 +298,20 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
   const thumb = useAssetThumbnail(asset);
   const previewable = thumb?.kind === 'image' || thumb?.kind === 'video';
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const [razorX, setRazorX] = useState<number | null>(null);
+
+  /** Outil lame : coupe le calque à l'endroit cliqué/touché plutôt que de le déplacer/redimensionner. */
+  const cutAt = (e: ReactPointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    const track = (e.currentTarget as HTMLElement).closest('.tl-track') as HTMLElement;
+    const t = scale.snap(scale.toMs(e.clientX - track.getBoundingClientRect().left), e.altKey);
+    actions.splitLayerAt(layer.id, t);
+  };
 
   type BarMode = 'move' | 'start' | 'end';
   const dragBar = (e: ReactPointerEvent, mode: BarMode) => {
+    if (razorActive) return cutAt(e);
     e.stopPropagation();
     if (e.button !== 0) return;
     store.selectLayer(layer.id);
@@ -367,17 +389,27 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
         </div>
         <div className="tl-track" onPointerDown={onTrackPointerDown}>
           <div
-            className={`tl-bar tl-bar--${layer.kind}`}
+            className={`tl-bar tl-bar--${layer.kind}${razorActive ? ' tl-bar--razor' : ''}`}
             style={{ left: scale.toPx(layer.start), width: Math.max(4, scale.toPx(layer.end - layer.start)) }}
             onPointerDown={(e) => dragBar(e, 'move')}
-            onPointerEnter={(e) => previewable && setHover({ x: e.clientX, y: e.clientY })}
-            onPointerMove={(e) => previewable && setHover({ x: e.clientX, y: e.clientY })}
-            onPointerLeave={() => setHover(null)}
+            onPointerEnter={(e) => {
+              if (previewable) setHover({ x: e.clientX, y: e.clientY });
+              if (razorActive) setRazorX(e.clientX - e.currentTarget.getBoundingClientRect().left);
+            }}
+            onPointerMove={(e) => {
+              if (previewable) setHover({ x: e.clientX, y: e.clientY });
+              if (razorActive) setRazorX(e.clientX - e.currentTarget.getBoundingClientRect().left);
+            }}
+            onPointerLeave={() => {
+              setHover(null);
+              setRazorX(null);
+            }}
           >
             <LayerThumb thumb={thumb} />
             <span className="tl-bar__edge tl-bar__edge--start" onPointerDown={(e) => dragBar(e, 'start')} />
             <span className="tl-bar__label">{layer.name}</span>
             <span className="tl-bar__edge tl-bar__edge--end" onPointerDown={(e) => dragBar(e, 'end')} />
+            {razorActive && razorX !== null && <span className="tl-bar__razor-line" style={{ left: razorX }} />}
           </div>
           {hover && thumb && (thumb.kind === 'image' || thumb.kind === 'video') && <HoverPreview x={hover.x} y={hover.y} url={thumb.url} />}
           {keyframeTimes(layer).map((t) => (

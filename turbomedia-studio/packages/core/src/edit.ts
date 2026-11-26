@@ -156,6 +156,25 @@ export function duplicateLayer(sequence: Sequence, layerId: string): { sequence:
   return { sequence: { ...sequence, layers }, layer: copy };
 }
 
+/**
+ * Coupe (lame/razor) le calque en deux à l'instant `t`. Pour une vidéo/audio, le second
+ * morceau reprend le média exactement où le premier s'est arrêté (`mediaOffset` décalé d'autant) —
+ * comme un vrai outil de montage. Pour les autres types, `mediaOffset` est inutilisé mais le
+ * résultat est le même : deux calques indépendants, bord à bord, partageant le même contenu.
+ */
+export function splitLayer(sequence: Sequence, layerId: string, t: number): { sequence: Sequence; layer?: Layer } {
+  const index = sequence.layers.findIndex((l) => l.id === layerId);
+  const source = sequence.layers[index];
+  const cut = Math.round(t);
+  if (!source || cut <= source.start || cut >= source.end) return { sequence };
+  const first: Layer = { ...source, end: cut };
+  const second: Layer = { ...structuredClone(source), id: createId(), start: cut, mediaOffset: source.mediaOffset + (cut - source.start) };
+  const layers = [...sequence.layers];
+  layers[index] = first;
+  layers.splice(index + 1, 0, second);
+  return { sequence: { ...sequence, layers }, layer: second };
+}
+
 /** `forward` rapproche le calque du premier plan. */
 export function reorderLayer(sequence: Sequence, layerId: string, direction: 'forward' | 'backward'): Sequence {
   const index = sequence.layers.findIndex((l) => l.id === layerId);

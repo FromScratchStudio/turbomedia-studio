@@ -12,6 +12,7 @@ import {
   removeMarker,
   samplePropertyAt,
   setLayerValues,
+  splitLayer,
   type AnimatableProp,
   type Asset,
   type Layer,
@@ -73,6 +74,17 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
 
     addTextLayer() {
       insertLayer(createTextLayer(store.getState().project.stage, insertionRange()));
+    },
+
+    /** Outil lame : coupe le calque en deux à l'instant `t` (vidéo/audio reprennent le média exactement où le premier morceau s'arrête). */
+    splitLayerAt(layerId: string, t: number) {
+      let newLayerId: string | undefined;
+      updateSequence((s) => {
+        const result = splitLayer(s, layerId, t);
+        newLayerId = result.layer?.id;
+        return result.sequence;
+      });
+      if (newLayerId) store.selectLayer(newLayerId);
     },
 
     duplicateSelectedLayer() {
