@@ -14,7 +14,11 @@ interface LayerNode {
   el: HTMLElement;
   media: HTMLMediaElement | null;
   layer: Layer;
+  /** Géométrie mise en cache de `layer.motionPath` (invalidée quand son `d` change). */
+  path?: { d: string; el: SVGPathElement; length: number } | null;
 }
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Tolérances de resynchronisation des médias (secondes). */
 const DRIFT_WHILE_PLAYING = 0.3;
@@ -57,6 +61,7 @@ export class SceneRenderer {
   readonly stage: HTMLDivElement;
   private readonly nodes = new Map<string, LayerNode>();
   private readonly audioChains = new Map<string, LayerAudioChain>();
+  private readonly pathHost: SVGSVGElement;
   private audioContext: AudioContext | null = null;
   private muted = false;
 
@@ -67,6 +72,13 @@ export class SceneRenderer {
     this.stage = host.ownerDocument.createElement('div');
     this.stage.className = 'tm-stage';
     host.appendChild(this.stage);
+
+    // Hôte invisible (géométrie pure, jamais peint) pour les requêtes `getPointAtLength` des
+    // trajectoires de mouvement — technique standard pour échantillonner un point le long d'une
+    // courbe SVG sans dépendre d'une mise en page visible.
+    this.pathHost = host.ownerDocument.createElementNS(SVG_NS, 'svg');
+    Object.assign(this.pathHost.style, { position: 'absolute', width: '0', height: '0', overflow: 'hidden' });
+    this.stage.appendChild(this.pathHost);
   }
 
   /** Synchronise les éléments DOM avec les calques (création, mise à jour, suppression). */
@@ -122,7 +134,10 @@ export class SceneRenderer {
       style.width = `${state.width}px`;
       style.height = `${state.height}px`;
       style.opacity = String(clamp01(state.opacity));
-      style.transform = `translate(${state.x}px, ${state.y}px) rotate(${state.rotation}deg) scale(${state.scale})`;
+      const point = node.layer.motionPath ? this.pointOnPath(node, node.layer.motionPath.d, state.progress) : null;
+      const x = point?.x ?? state.x;
+      const y = point?.y ?? state.y;
+      style.transform = `translate(${x}px, ${y}px) rotate(${state.rotation}deg) scale(${state.scale})`;
       if (node.media) this.syncMedia(node, t, playing, state);
     }
   }
@@ -278,7 +293,29 @@ export class SceneRenderer {
       node.media.removeAttribute('src');
       node.media.load();
     }
+    node.path?.el.remove();
     node.el.remove();
+  }
+
+  /**
+   * Point à `progress` (0–1) le long de `d`, mis en cache par calque. Repli silencieux sur `null`
+   * (position normale x/y) si l'environnement ne supporte pas la géométrie SVG (ex. jsdom en test).
+   */
+  private pointOnPath(node: LayerNode, d: string, progress: number): { x: number; y: number } | null {
+    try {
+      if (!node.path || node.path.d !== d) {
+        node.path?.el.remove();
+        const el = this.pathHost.ownerDocument.createElementNS(SVG_NS, 'path');
+        el.setAttribute('d', d);
+        this.pathHost.appendChild(el);
+        node.path = { d, el, length: el.getTotalLength() };
+      }
+      const point = node.path.el.getPointAtLength(clamp01(progress) * node.path.length);
+      return { x: point.x, y: point.y };
+    } catch {
+      node.path = null;
+      return null;
+    }
   }
 
   /** Relie le média au graphe Web Audio partagé ; repli silencieux sur le volume natif si indisponible. */

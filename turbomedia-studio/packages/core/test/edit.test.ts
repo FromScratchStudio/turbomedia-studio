@@ -10,6 +10,7 @@ import {
   reorderLayer,
   replaceAssetRecord,
   setLayerValue,
+  setMotionPath,
   splitLayer,
   stepStops,
   toggleKeyframe,
@@ -153,6 +154,21 @@ describe('updateAudioEffects', () => {
     const twice = updateAudioEffects(once, (e) => ({ ...e, reverb: { ...e.reverb, mix: 0.4 } }));
     expect(twice.audioEffects?.eq.low).toBe(6);
     expect(twice.audioEffects?.reverb.mix).toBe(0.4);
+  });
+});
+
+describe('setMotionPath', () => {
+  it('définit la trajectoire sans toucher à x/y ni aux autres propriétés', () => {
+    const next = setMotionPath(baseLayer, 'M0,0 L100,0');
+    expect(next.motionPath).toEqual({ d: 'M0,0 L100,0' });
+    expect(next.props.x).toBe(baseLayer.props.x);
+    expect(next.props.y).toBe(baseLayer.props.y);
+  });
+
+  it('retire la trajectoire avec `null` ; x/y redeviennent effectifs', () => {
+    const withPath = setMotionPath(baseLayer, 'M0,0 L100,0');
+    const removed = setMotionPath(withPath, null);
+    expect(removed.motionPath).toBeUndefined();
   });
 });
 

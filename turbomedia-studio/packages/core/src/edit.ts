@@ -120,6 +120,15 @@ export function updateAudioEffects(layer: Layer, fn: (effects: AudioEffects) => 
   return { ...layer, audioEffects: fn(layer.audioEffects ?? DEFAULT_AUDIO_EFFECTS) };
 }
 
+/** Définit (`d`) ou retire (`null`) la trajectoire de mouvement du calque ; x/y restent inchangés et reprennent effet si elle est retirée. */
+export function setMotionPath(layer: Layer, d: string | null): Layer {
+  if (d === null) {
+    const { motionPath, ...rest } = layer;
+    return rest;
+  }
+  return { ...layer, motionPath: { d } };
+}
+
 // ─── Temporalité des calques ──────────────────────────────────────────────────
 
 /** Déplace le calque dans le temps en emportant ses images clés. */
