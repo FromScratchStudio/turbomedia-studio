@@ -1,19 +1,47 @@
 import { describe, expect, it } from 'vitest';
-import { clearPattern, createDefaultPads, PAD_COUNT, STEP_COUNT, stepDuration, toggleStep } from '../src/services/sampler/pads';
+import { addBar, barCount, clearPattern, createDefaultPads, PAD_COUNT, removeBar, STEPS_PER_BAR, stepDuration, toggleStep } from '../src/services/sampler/pads';
 import { audioBufferToWav, type PcmBuffer } from '../src/services/sampler/wav';
 
 describe('createDefaultPads', () => {
-  it('crée 16 pads, les 6 premiers préréglés avec un instrument synthétique, le reste vide', () => {
+  it('crée 16 pads sur une mesure, les 6 premiers préréglés avec un instrument synthétique, le reste vide', () => {
     const pads = createDefaultPads();
     expect(pads).toHaveLength(PAD_COUNT);
     expect(pads.slice(0, 6).every((p) => p.source?.kind === 'synth')).toBe(true);
     expect(pads.slice(6).every((p) => p.source === null)).toBe(true);
-    expect(pads.every((p) => p.steps.length === STEP_COUNT && p.steps.every((s) => s === false))).toBe(true);
+    expect(pads.every((p) => p.steps.length === STEPS_PER_BAR && p.steps.every((s) => s === false))).toBe(true);
+    expect(barCount(pads)).toBe(1);
   });
 
   it('chaque pad a un id unique', () => {
     const pads = createDefaultPads();
     expect(new Set(pads.map((p) => p.id)).size).toBe(PAD_COUNT);
+  });
+});
+
+describe('addBar / removeBar', () => {
+  it('ajoute une mesure vide à tous les pads, sans limite de longueur', () => {
+    let pads = createDefaultPads();
+    for (let i = 0; i < 5; i++) pads = addBar(pads);
+    expect(barCount(pads)).toBe(6);
+    expect(pads.every((p) => p.steps.length === 6 * STEPS_PER_BAR)).toBe(true);
+  });
+
+  it('conserve les pas déjà posés en ajoutant une mesure', () => {
+    const pads = addBar(createDefaultPads().map((p) => toggleStep(p, 2)));
+    expect(pads[0]!.steps[2]).toBe(true);
+    expect(pads[0]!.steps.slice(STEPS_PER_BAR).every((s) => s === false)).toBe(true);
+  });
+
+  it('retire la dernière mesure de tous les pads', () => {
+    const withTwoBars = addBar(createDefaultPads());
+    const back = removeBar(withTwoBars);
+    expect(barCount(back)).toBe(1);
+  });
+
+  it('ne retire jamais la dernière mesure restante (longueur minimale : 1 mesure)', () => {
+    const pads = createDefaultPads();
+    expect(removeBar(pads)).toBe(pads); // inchangé : pas de nouvel objet
+    expect(barCount(removeBar(pads))).toBe(1);
   });
 });
 
@@ -34,6 +62,11 @@ describe('clearPattern', () => {
     const cleared = clearPattern(pads);
     expect(cleared.every((p) => p.steps.every((s) => s === false))).toBe(true);
     expect(cleared.map((p) => p.source)).toEqual(pads.map((p) => p.source));
+  });
+
+  it('préserve le nombre de mesures (ne raccourcit pas un motif à plusieurs mesures)', () => {
+    const pads = addBar(addBar(createDefaultPads()));
+    expect(barCount(clearPattern(pads))).toBe(3);
   });
 });
 

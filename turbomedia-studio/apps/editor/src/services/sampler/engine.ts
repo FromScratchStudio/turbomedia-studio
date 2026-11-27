@@ -1,5 +1,9 @@
-import { PAD_COUNT, stepDuration, STEP_COUNT, type Pad } from './pads';
+import { PAD_COUNT, stepDuration, STEPS_PER_BAR, type Pad } from './pads';
 import { SYNTHS } from './synths';
+
+function getAudioContextClass(): typeof AudioContext | undefined {
+  return window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+}
 
 const LOOKAHEAD_MS = 25;
 /** Horizon de planification (s) : les événements sont posés sur l'horloge Web Audio bien avant
@@ -7,10 +11,12 @@ const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD = 0.1;
 
 /**
- * Séquenceur à 16 pas, planification « lookahead » (la technique de référence pour une rythmique
- * précise en Web Audio : https://web.dev/articles/audio-scheduling — un minuteur approximatif
- * détermine seulement QUAND poser les prochains événements, mais leur horodatage exact est confié
- * à l'horloge audio elle-même via `AudioScheduledSourceNode.start(time)`).
+ * Séquenceur pas-à-pas sans limite de longueur (le nombre de mesures est relu à chaque pas, pas
+ * figé au démarrage — ajouter une mesure pendant la lecture est donc sans risque), planification
+ * « lookahead » (la technique de référence pour une rythmique précise en Web Audio :
+ * https://web.dev/articles/audio-scheduling — un minuteur approximatif détermine seulement QUAND
+ * poser les prochains événements, mais leur horodatage exact est confié à l'horloge audio elle-même
+ * via `AudioScheduledSourceNode.start(time)`).
  */
 export class SamplerEngine {
   private ctx: AudioContext | null = null;
@@ -31,7 +37,11 @@ export class SamplerEngine {
   }
 
   private ensureContext(): AudioContext {
-    if (!this.ctx) this.ctx = new AudioContext();
+    if (!this.ctx) {
+      const Ctx = getAudioContextClass();
+      if (!Ctx) throw new Error('Web Audio indisponible dans ce navigateur');
+      this.ctx = new Ctx();
+    }
     return this.ctx;
   }
 
@@ -72,16 +82,20 @@ export class SamplerEngine {
   private readonly tick = (): void => {
     const ctx = this.ensureContext();
     while (this.nextStepTime < ctx.currentTime + SCHEDULE_AHEAD) {
-      const step = this.currentStep;
-      const time = this.nextStepTime;
       const pads = this.getPads();
+      // Relu à chaque pas plutôt que figé au démarrage : une mesure ajoutée/retirée pendant la
+      // lecture change la longueur de la boucle sans jamais indexer hors limites (modulo toujours
+      // appliqué avec la longueur courante avant toute lecture de `steps`).
+      const totalSteps = pads[0]?.steps.length ?? STEPS_PER_BAR;
+      const step = this.currentStep % totalSteps;
+      const time = this.nextStepTime;
       for (let p = 0; p < Math.min(PAD_COUNT, pads.length); p++) {
         if (pads[p]!.steps[step]) this.triggerPad(pads[p]!, time);
       }
       const delay = Math.max(0, (time - ctx.currentTime) * 1000);
       setTimeout(() => this.onStep?.(step), delay);
       this.nextStepTime += stepDuration(this.getBpm());
-      this.currentStep = (this.currentStep + 1) % STEP_COUNT;
+      this.currentStep = (step + 1) % totalSteps;
     }
   };
 
