@@ -43,7 +43,8 @@ export interface AssetReplacement {
   replacedAt: string;
 }
 
-export const LAYER_KINDS = [...ASSET_TYPES, 'text'] as const;
+/** `rough` : croquis à main levée (positions/composition), sans fichier — comme `text`, le contenu vit sur le calque. */
+export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
 export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume', 'pan', 'progress'] as const;
@@ -75,6 +76,21 @@ export interface TextContent {
   color: string;
   background: string;
   align: TextAlign;
+}
+
+/**
+ * Croquis à main levée : un calque pour poser rapidement positions et composition des éléments
+ * d'une scène (storyboard/wireframe), sans fichier. Chaque trait dessiné devient un chemin SVG
+ * lissé (même technique que `motionPath`) ; `width`/`height` fixent le plan de travail d'origine
+ * du croquis, pour qu'il s'étire proprement si le calque est ensuite redimensionné.
+ */
+export interface RoughContent {
+  strokes: string[];
+  width: number;
+  height: number;
+  color: string;
+  strokeWidth: number;
+  background: string;
 }
 
 /** Égaliseur 3 bandes (gains en dB, 0 = plat). */
@@ -124,9 +140,10 @@ export interface Layer {
   id: string;
   name: string;
   kind: LayerKind;
-  /** Référence vers `Project.assets` (absente pour les calques texte). */
+  /** Référence vers `Project.assets` (absente pour les calques texte/croquis). */
   assetId?: string;
   text?: TextContent;
+  rough?: RoughContent;
   /** Fenêtre de présence du calque dans la séquence. */
   start: number;
   end: number;

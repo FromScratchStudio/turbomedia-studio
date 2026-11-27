@@ -303,6 +303,20 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .mixer__channel .inspector__section { padding: 8px 0; border-bottom: none; }
 .mixer__channel .field-row { gap: 6px; }
 
+/* ─── Sampleur (16 pads) ─────────────────────────────────────────────────── */
+.sampler-dialog { width: min(980px, 100%); }
+.sampler__transport { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.sampler__transport select { width: auto; }
+.sampler__grid { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow: auto; }
+.sampler__row { display: grid; grid-template-columns: 28px 160px 70px 1fr; align-items: center; gap: 8px; padding: 4px 0; }
+.sampler__source { font-size: 12px; }
+.sampler__volume { width: 100%; }
+.sampler__steps { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
+.sampler__step { height: 24px; border-radius: 3px; border: 1px solid var(--border); background: var(--bg-elevated); padding: 0; cursor: pointer; }
+.sampler__step--beat { border-left: 2px solid var(--text-muted); }
+.sampler__step--on { background: var(--accent); border-color: var(--accent); }
+.sampler__step--playing { box-shadow: 0 0 0 2px #fff inset; }
+
 /* ─── Enregistrement micro ───────────────────────────────────────────────── */
 .recorder__transport { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
 .recorder__transport-time { font-variant-numeric: tabular-nums; color: var(--text); }

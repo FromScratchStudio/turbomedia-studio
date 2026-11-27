@@ -16,6 +16,8 @@ interface LayerNode {
   layer: Layer;
   /** Géométrie mise en cache de `layer.motionPath` (invalidée quand son `d` change). */
   path?: { d: string; el: SVGPathElement; length: number } | null;
+  /** Racine SVG interne d'un calque « rough » (croquis), synchronisée dans `configure()`. */
+  rough?: SVGSVGElement;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -173,6 +175,7 @@ export class SceneRenderer {
     const doc = this.stage.ownerDocument;
     let el: HTMLElement;
     let media: HTMLMediaElement | null = null;
+    let rough: SVGSVGElement | undefined;
 
     switch (layer.kind) {
       case 'image': {
@@ -220,11 +223,18 @@ export class SceneRenderer {
       case 'text':
         el = doc.createElement('div');
         break;
+      case 'rough': {
+        el = doc.createElement('div');
+        rough = doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+        rough.setAttribute('preserveAspectRatio', 'none');
+        el.appendChild(rough);
+        break;
+      }
     }
 
     el.classList.add('tm-layer', `tm-layer--${layer.kind}`);
     el.dataset['layerId'] = layer.id;
-    return { signature, el, media, layer };
+    return { signature, el, media, layer, rough };
   }
 
   private configure(node: LayerNode, index: number): void {
@@ -251,6 +261,26 @@ export class SceneRenderer {
         textAlign: align,
         justifyContent: align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center',
       });
+    }
+    if (layer.kind === 'rough' && layer.rough && node.rough) this.configureRough(node.rough, layer.rough);
+  }
+
+  /** Reconstruit le contenu SVG d'un calque « rough » à partir de ses traits (peu coûteux : quelques traits). */
+  private configureRough(svg: SVGSVGElement, rough: NonNullable<Layer['rough']>): void {
+    const doc = svg.ownerDocument;
+    const { width, height, strokes, color, strokeWidth, background } = rough;
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.style.background = background;
+    while (svg.lastChild) svg.lastChild.remove();
+    for (const d of strokes) {
+      const path = doc.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', String(strokeWidth));
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.appendChild(path);
     }
   }
 

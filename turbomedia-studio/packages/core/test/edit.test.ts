@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMarker,
+  addRoughStroke,
   applyTransitionPreset,
+  clearRoughStrokes,
   createLayerForAsset,
   createProject,
+  createRoughLayer,
   createTextLayer,
   DEFAULT_AUDIO_EFFECTS,
   moveLayerInTime,
@@ -14,6 +17,7 @@ import {
   splitLayer,
   stepStops,
   toggleKeyframe,
+  undoRoughStroke,
   addLayer,
   updateAudioEffects,
   type Asset,
@@ -169,6 +173,30 @@ describe('setMotionPath', () => {
     const withPath = setMotionPath(baseLayer, 'M0,0 L100,0');
     const removed = setMotionPath(withPath, null);
     expect(removed.motionPath).toBeUndefined();
+  });
+});
+
+describe('calques « rough » (croquis)', () => {
+  const rough = createRoughLayer(project.stage, { start: 0, end: 4000 });
+
+  it('ajoute des traits, dans l\'ordre, sans toucher au style', () => {
+    const once = addRoughStroke(rough, project.stage, 'M0,0 L1,1');
+    const twice = addRoughStroke(once, project.stage, 'M2,2 L3,3');
+    expect(twice.rough?.strokes).toEqual(['M0,0 L1,1', 'M2,2 L3,3']);
+    expect(twice.rough?.color).toBe(rough.rough?.color);
+  });
+
+  it('undoRoughStroke retire uniquement le dernier trait', () => {
+    const withTwo = addRoughStroke(addRoughStroke(rough, project.stage, 'a'), project.stage, 'b');
+    expect(undoRoughStroke(withTwo).rough?.strokes).toEqual(['a']);
+    expect(undoRoughStroke(rough)).toBe(rough); // rien à annuler : pas de nouvel objet
+  });
+
+  it('clearRoughStrokes vide les traits en gardant le style', () => {
+    const withStrokes = addRoughStroke(rough, project.stage, 'a');
+    const cleared = clearRoughStrokes(withStrokes);
+    expect(cleared.rough?.strokes).toEqual([]);
+    expect(cleared.rough?.color).toBe(rough.rough?.color);
   });
 });
 

@@ -20,4 +20,5 @@ export const ASSET_ICONS = {
   embed: '🔗',
   code: '🧩',
   text: '🅣',
+  rough: '✏️',
 } as const;

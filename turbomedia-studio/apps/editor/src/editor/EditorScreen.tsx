@@ -14,6 +14,7 @@ import { ExportDialog } from './ExportDialog';
 import { Inspector } from './Inspector';
 import { MixerPanel } from './MixerPanel';
 import { PreviewModal } from './PreviewModal';
+import { SamplerDialog } from './SamplerDialog';
 import { bindShortcuts } from './shortcuts';
 import { StageCanvas } from './StageCanvas';
 import { Timeline } from './Timeline';
@@ -48,7 +49,7 @@ const DEFAULT_TIMELINE_HEIGHT = 280;
 
 export function EditorScreen({ opened, mode, onClose }: Props) {
   const { session, autosaver } = useMemo(() => createSession(opened, mode), [opened, mode]);
-  const [overlay, setOverlay] = useState<'preview' | 'export' | 'mixer' | null>(null);
+  const [overlay, setOverlay] = useState<'preview' | 'export' | 'mixer' | 'sampler' | null>(null);
   const [timelineHeight, setTimelineHeight] = useState(DEFAULT_TIMELINE_HEIGHT);
 
   useEffect(() => {
@@ -101,7 +102,13 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
   return (
     <SessionProvider session={session}>
       <div className="editor" style={{ gridTemplateRows: `auto minmax(0, 1fr) 6px ${timelineHeight}px` }}>
-        <TopBar onClose={close} onPreview={() => setOverlay('preview')} onExport={() => setOverlay('export')} onMixer={() => setOverlay('mixer')} />
+        <TopBar
+          onClose={close}
+          onPreview={() => setOverlay('preview')}
+          onExport={() => setOverlay('export')}
+          onMixer={() => setOverlay('mixer')}
+          onSampler={() => setOverlay('sampler')}
+        />
         <div className="editor__main">
           <AssetPanel />
           <StageCanvas />
@@ -112,6 +119,7 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
         {overlay === 'preview' && <PreviewModal onClose={() => setOverlay(null)} />}
         {overlay === 'export' && <ExportDialog onClose={() => setOverlay(null)} />}
         {overlay === 'mixer' && <MixerPanel onClose={() => setOverlay(null)} />}
+        {overlay === 'sampler' && <SamplerDialog onClose={() => setOverlay(null)} />}
       </div>
     </SessionProvider>
   );
