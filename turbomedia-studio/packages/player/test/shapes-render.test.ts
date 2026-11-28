@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLayerForAsset, createProject } from '@turbomedia/core';
 import { injectPlayerStyles, SceneRenderer } from '../src';
 
@@ -163,20 +163,53 @@ describe('SceneRenderer — masque', () => {
     expect(ellipse.getAttribute('fill')).toBe('black');
   });
 
-  it('le filtre de flou est toujours présent, son intensité (stdDeviation) suit `maskFeather` à chaque image', () => {
+  it("un masque net (feather 0, le cas courant) ne référence aucun filtre — la forme n'a pas de `filter`", () => {
+    // Référencer systématiquement un filtre (même à `stdDeviation: 0 0`) a été identifié comme une
+    // régression : combiné à `maskContentUnits="objectBoundingBox"`, certains navigateurs ne révèlent
+    // alors plus rien du calque (masque « vide »). Le filtre ne doit donc être attaché que si demandé.
     const { project, sequence, layer, host, renderer } = setup();
     layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
     renderer.setScene(project, sequence);
-    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
-    expect(mask.querySelector('rect')!.getAttribute('filter')).toBe(`url(#tm-feather-${layer.id})`);
-    renderer.render(0, false); // `maskFeather` par défaut = 0 : contour net
-    expect(mask.querySelector('feGaussianBlur')!.getAttribute('stdDeviation')).toBe('0 0');
-
-    layer.props = { ...layer.props, maskFeather: 20 };
-    sequence.layers[0] = layer;
-    renderer.setScene(project, sequence); // reconstruit le squelette (comme « rough ») : relire l'élément après coup
     renderer.render(0, false);
+    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    expect(mask.querySelector('rect')!.getAttribute('filter')).toBeNull();
+  });
+
+  it('un adoucissement (`maskFeather` > 0) référence le filtre et son intensité le suit à chaque image', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
+    layer.props = { ...layer.props, maskFeather: 20 };
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    const rect = mask.querySelector('rect')!;
+    expect(rect.getAttribute('filter')).toBe(`url(#tm-feather-${layer.id})`);
     expect(mask.querySelector('feGaussianBlur')!.getAttribute('stdDeviation')).not.toBe('0 0');
+  });
+
+  it('retire le filtre dès que `maskFeather` retombe à 0 (ex. transition « contour qui se durcit »)', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
+    layer.tracks = { ...layer.tracks, maskFeather: [{ t: 0, v: 40, ease: 'linear' }, { t: 1000, v: 0, ease: 'linear' }] };
+    renderer.setScene(project, sequence);
+    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    const rect = mask.querySelector('rect')!;
+
+    renderer.render(0, false);
+    expect(rect.getAttribute('filter')).toBe(`url(#tm-feather-${layer.id})`);
+    renderer.render(1000, false);
+    expect(rect.getAttribute('filter')).toBeNull();
+  });
+
+  it("n'écrit pas la géométrie à l'identique à chaque image pour un masque non animé (évite les saccades)", () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
+    renderer.setScene(project, sequence);
+    const rect = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('rect')!;
+    renderer.render(0, false);
+    const setAttributeSpy = vi.spyOn(rect, 'setAttribute');
+    renderer.render(16, false); // image suivante, rien n'a changé dans un masque statique
+    expect(setAttributeSpy).not.toHaveBeenCalled();
   });
 
   it("retire la référence mask-image quand le masque est retiré", () => {

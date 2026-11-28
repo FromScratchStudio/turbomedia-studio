@@ -32,6 +32,10 @@ interface LayerNode {
    *  principe, mais sa géométrie est animable (voir `render()`), contrairement au recadrage statique. */
   maskBorderSvg: SVGSVGElement;
   maskBorderShapeEl?: SVGGraphicsElement;
+  /** Dernière géométrie/flou appliqués au masque (évite de réécrire les attributs SVG à l'identique à
+   *  chaque image — chaque écriture force la recomposition du masque par le navigateur, coûteux et
+   *  source de saccades si elle se répète sans raison sur un masque qui n'est en réalité pas animé). */
+  maskGeometryKey?: string;
 }
 
 /** Tag SVG natif le plus précis pour tracer cette forme (rect/ellipse natifs ; polygone sinon). */
@@ -441,12 +445,20 @@ export class SceneRenderer {
    * chaque image via les références `node.maskShapeEl`/`node.maskBlur` conservées ici.
    * `maskContentUnits="objectBoundingBox"` : la géométrie (fractions 0–1 de la boîte du calque) suit
    * automatiquement sa taille réelle, même si elle change d'une image à l'autre.
+   *
+   * Le filtre de flou n'est référencé (`filter="url(#...)"`) sur la forme QUE si `maskFeather > 0` à
+   * l'instant courant (voir `updateMaskGeometry`) : lui laisser une référence `filter` permanente, même
+   * avec `stdDeviation="0 0"`, s'est avéré produire un masque qui ne révèle rien dans certains
+   * navigateurs — la région de filtre (`objectBoundingBox`) se calcule mal combinée à la géométrie,
+   * elle-même en `objectBoundingBox` (`maskContentUnits`), de la forme masquée. Un contour net (le cas
+   * le plus courant, « masque classique » sans adoucissement) ne passe donc par aucun filtre.
    */
   private configureMask(node: LayerNode): void {
     const { maskEl, el, layer } = node;
     while (maskEl.lastChild) maskEl.lastChild.remove();
     node.maskShapeEl = undefined;
     node.maskBlur = undefined;
+    node.maskGeometryKey = undefined;
     const mask = layer.mask;
     if (!mask) {
       el.style.maskImage = '';
@@ -469,21 +481,19 @@ export class SceneRenderer {
       maskEl.appendChild(bg);
     }
 
-    const filterId = `tm-feather-${layer.id}`;
     const filter = doc.createElementNS(SVG_NS, 'filter');
-    filter.id = filterId;
+    filter.id = `tm-feather-${layer.id}`;
     filter.setAttribute('x', '-0.5');
     filter.setAttribute('y', '-0.5');
     filter.setAttribute('width', '2');
     filter.setAttribute('height', '2');
     const blur = doc.createElementNS(SVG_NS, 'feGaussianBlur');
-    blur.setAttribute('stdDeviation', '0 0'); // mis à jour par image dans render() ; 0 = contour net
+    blur.setAttribute('stdDeviation', '0 0');
     filter.appendChild(blur);
     maskEl.appendChild(filter);
 
     const shapeEl = doc.createElementNS(SVG_NS, svgTagFor(mask.kind));
     shapeEl.setAttribute('fill', mask.mode === 'subtract' ? 'black' : 'white');
-    shapeEl.setAttribute('filter', `url(#${filterId})`);
     maskEl.appendChild(shapeEl);
 
     node.maskShapeEl = shapeEl;
@@ -493,28 +503,34 @@ export class SceneRenderer {
   /**
    * Géométrie/flou du masque à l'instant courant (propriétés animables échantillonnées dans `state`) —
    * met aussi à jour sa bordure (`maskBorderShapeEl`), qui partage exactement la même forme/boîte.
+   * N'écrit rien dans le DOM si rien n'a changé depuis la dernière image (`maskGeometryKey`) : un
+   * masque statique (l'immense majorité des cas) ne doit coûter qu'une seule recomposition, pas une
+   * par image — la réécrire inutilement à l'identique provoque des saccades visibles à la lecture.
    */
   private updateMaskGeometry(node: LayerNode, state: LayerState): void {
     const { layer, maskShapeEl, maskBlur, maskBorderShapeEl } = node;
     if (!layer.mask) return;
-    const shape: Shape = {
-      kind: layer.mask.kind,
-      x0: state.maskX0,
-      y0: state.maskY0,
-      x1: state.maskX1,
-      y1: state.maskY1,
-      corner: layer.mask.corner,
-      sides: layer.mask.sides,
-      rotation: layer.mask.rotation,
-      points: layer.mask.points,
-    };
+    const { kind, corner, sides, rotation } = layer.mask;
+    const key = `${kind}|${state.maskX0}|${state.maskY0}|${state.maskX1}|${state.maskY1}|${corner}|${sides}|${rotation}|${state.maskFeather}|${state.width}|${state.height}`;
+    if (node.maskGeometryKey === key) return;
+    node.maskGeometryKey = key;
+
+    const shape: Shape = { kind, x0: state.maskX0, y0: state.maskY0, x1: state.maskX1, y1: state.maskY1, corner, sides, rotation, points: layer.mask.points };
     if (maskBorderShapeEl) setShapeGeometry(maskBorderShapeEl, shape, 1);
     if (!maskShapeEl) return;
     setShapeGeometry(maskShapeEl, shape, 0.01);
     if (maskBlur) {
-      const width = Math.max(1, state.width);
-      const height = Math.max(1, state.height);
-      maskBlur.setAttribute('stdDeviation', `${state.maskFeather / width} ${state.maskFeather / height}`);
+      // Référence le filtre seulement si un adoucissement est réellement demandé (voir `configureMask`) :
+      // un masque net (le cas courant) ne passe par aucun filtre.
+      const filterId = maskBlur.parentElement?.id;
+      if (state.maskFeather > 0 && filterId) {
+        const width = Math.max(1, state.width);
+        const height = Math.max(1, state.height);
+        maskBlur.setAttribute('stdDeviation', `${state.maskFeather / width} ${state.maskFeather / height}`);
+        maskShapeEl.setAttribute('filter', `url(#${filterId})`);
+      } else {
+        maskShapeEl.removeAttribute('filter');
+      }
     }
   }
 
