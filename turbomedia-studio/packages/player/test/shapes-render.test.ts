@@ -7,6 +7,17 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+/**
+ * Sélecteur du `<mask>` d'un calque. L'`id` réel est `tm-mask-<instance>-<layerId>` (préfixe d'instance
+ * ajouté pour éviter toute collision entre deux `SceneRenderer` affichant les mêmes calques dans le même
+ * document, ex. le canevas d'édition et l'aperçu ouvert par-dessus) — on ne teste donc que le suffixe.
+ */
+const maskSelector = (layerId: string) => `[id$="-${layerId}"]`;
+/** Motif de la référence `url(#tm-mask-<instance>-<layerId>)`, même raison que `maskSelector`. */
+const maskUrlPattern = (layerId: string) => new RegExp(`^url\\(#tm-mask-.*-${layerId}\\)$`);
+/** Motif de la référence `url(#tm-feather-<instance>-<layerId>)`, même raison que `maskSelector`. */
+const featherUrlPattern = (layerId: string) => new RegExp(`^url\\(#tm-feather-.*-${layerId}\\)$`);
+
 function setup() {
   // Injecte la vraie feuille de style (comme `main.tsx` le fait une fois au démarrage) : indispensable
   // pour que `getComputedStyle` révèle un bug où l'affichage retombe sur une règle CSS `display:none`
@@ -140,8 +151,8 @@ describe('SceneRenderer — masque', () => {
     layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
     renderer.setScene(project, sequence);
     const el = host.querySelector<HTMLElement>('.tm-layer--image')!;
-    expect(el.style.maskImage).toBe(`url(#tm-mask-${layer.id})`);
-    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    expect(el.style.maskImage).toMatch(maskUrlPattern(layer.id));
+    const mask = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!;
     expect(mask).not.toBeNull();
     const rect = mask.querySelector('rect')!;
     expect(rect.getAttribute('fill')).toBe('white');
@@ -155,7 +166,7 @@ describe('SceneRenderer — masque', () => {
     layer.mask = { kind: 'circle', corner: 0, sides: 6, rotation: 0, mode: 'subtract' };
     renderer.setScene(project, sequence);
     renderer.render(0, false);
-    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    const mask = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!;
     const rects = mask.querySelectorAll('rect');
     expect(rects).toHaveLength(1); // fond
     expect(rects[0]!.getAttribute('fill')).toBe('white');
@@ -171,7 +182,7 @@ describe('SceneRenderer — masque', () => {
     layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
     renderer.setScene(project, sequence);
     renderer.render(0, false);
-    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    const mask = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!;
     expect(mask.querySelector('rect')!.getAttribute('filter')).toBeNull();
   });
 
@@ -181,9 +192,9 @@ describe('SceneRenderer — masque', () => {
     layer.props = { ...layer.props, maskFeather: 20 };
     renderer.setScene(project, sequence);
     renderer.render(0, false);
-    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    const mask = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!;
     const rect = mask.querySelector('rect')!;
-    expect(rect.getAttribute('filter')).toBe(`url(#tm-feather-${layer.id})`);
+    expect(rect.getAttribute('filter')).toMatch(featherUrlPattern(layer.id));
     expect(mask.querySelector('feGaussianBlur')!.getAttribute('stdDeviation')).not.toBe('0 0');
   });
 
@@ -192,11 +203,11 @@ describe('SceneRenderer — masque', () => {
     layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
     layer.tracks = { ...layer.tracks, maskFeather: [{ t: 0, v: 40, ease: 'linear' }, { t: 1000, v: 0, ease: 'linear' }] };
     renderer.setScene(project, sequence);
-    const mask = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!;
+    const mask = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!;
     const rect = mask.querySelector('rect')!;
 
     renderer.render(0, false);
-    expect(rect.getAttribute('filter')).toBe(`url(#tm-feather-${layer.id})`);
+    expect(rect.getAttribute('filter')).toMatch(featherUrlPattern(layer.id));
     renderer.render(1000, false);
     expect(rect.getAttribute('filter')).toBeNull();
   });
@@ -205,7 +216,7 @@ describe('SceneRenderer — masque', () => {
     const { project, sequence, layer, host, renderer } = setup();
     layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
     renderer.setScene(project, sequence);
-    const rect = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('rect')!;
+    const rect = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!.querySelector('rect')!;
     renderer.render(0, false);
     const setAttributeSpy = vi.spyOn(rect, 'setAttribute');
     renderer.render(16, false); // image suivante, rien n'a changé dans un masque statique
@@ -233,7 +244,7 @@ describe('SceneRenderer — masque', () => {
       ],
     };
     renderer.setScene(project, sequence);
-    const rect = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('rect')!;
+    const rect = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!.querySelector('rect')!;
 
     renderer.render(0, false);
     const widthAtStart = rect.getAttribute('width');
@@ -248,7 +259,7 @@ describe('SceneRenderer — masque', () => {
     layer.props = { ...layer.props, maskX0: 0, maskY0: 0, maskX1: 50, maskY1: 50 };
     renderer.setScene(project, sequence);
     renderer.render(0, false);
-    const polygon = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('polygon')!;
+    const polygon = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!.querySelector('polygon')!;
     expect(polygon.getAttribute('points')).toBe('0,0 0.5,0 0.25,0.5');
   });
 
@@ -257,7 +268,7 @@ describe('SceneRenderer — masque', () => {
     layer.mask = { kind: 'custom', corner: 0, sides: 6, rotation: 0, mode: 'reveal', points: [[0, 0], [100, 0], [50, 100]] };
     layer.tracks = { ...layer.tracks, maskX1: [{ t: 0, v: 20, ease: 'linear' }, { t: 1000, v: 100, ease: 'linear' }] };
     renderer.setScene(project, sequence);
-    const polygon = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('polygon')!;
+    const polygon = host.querySelector<SVGMaskElement>(maskSelector(layer.id))!.querySelector('polygon')!;
 
     renderer.render(0, false);
     const pointsAtStart = polygon.getAttribute('points');
@@ -265,4 +276,36 @@ describe('SceneRenderer — masque', () => {
     const pointsAtEnd = polygon.getAttribute('points');
     expect(pointsAtStart).not.toBe(pointsAtEnd);
   });
+
+  it(
+    "deux SceneRenderer affichant le même calque (ex. le canevas d'édition ET l'aperçu ouvert par-dessus) " +
+      "ne collisionnent pas sur l'`id` du `<mask>` — chacun référence bien SA PROPRE géométrie",
+    () => {
+      const { project, sequence, layer, host: hostA, renderer: rendererA } = setup();
+      layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
+      layer.props = { ...layer.props, maskX0: 10, maskY0: 10, maskX1: 90, maskY1: 90 };
+
+      // Deuxième renderer, même document, même séquence — donc le MÊME `layer.id` — comme le canevas
+      // d'édition (toujours monté) et l'aperçu (ouvert par-dessus) le font simultanément dans l'éditeur.
+      const hostB = document.createElement('div');
+      document.body.appendChild(hostB);
+      const rendererB = new SceneRenderer(hostB, { mode: 'player', resolveUrl: () => '' });
+      const layerB = { ...layer, props: { ...layer.props, maskX0: 30, maskY0: 30, maskX1: 70, maskY1: 70 } };
+      const sequenceB: typeof sequence = { ...sequence, layers: [layerB] };
+
+      rendererA.setScene(project, sequence);
+      rendererA.render(0, false);
+      rendererB.setScene(project, sequenceB);
+      rendererB.render(0, false);
+
+      const idA = hostA.querySelector<HTMLElement>('.tm-layer--image')!.style.maskImage;
+      const idB = hostB.querySelector<HTMLElement>('.tm-layer--image')!.style.maskImage;
+      expect(idA).not.toBe(idB); // les deux `<mask>` ont des `id` distincts malgré le même `layer.id`
+
+      const rectA = document.querySelector(idA.replace(/^url\((#.*)\)$/, '$1'))!.querySelector('rect')!;
+      const rectB = document.querySelector(idB.replace(/^url\((#.*)\)$/, '$1'))!.querySelector('rect')!;
+      expect(rectA.getAttribute('x')).toBe('0.1'); // 10%, pas écrasé par la géométrie de B
+      expect(rectB.getAttribute('x')).toBe('0.3'); // 30%, pas écrasé par la géométrie de A
+    },
+  );
 });

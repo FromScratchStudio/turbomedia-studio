@@ -79,6 +79,15 @@ function dashArrayFor(style: Border['style'], width: number): string | undefined
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+/**
+ * Préfixe unique par instance de `SceneRenderer` pour les `id` SVG du masque (`<mask>`/`<filter>`).
+ * Deux instances peuvent coexister dans le même document (ex. le canevas d'édition ET l'aperçu, ouvert
+ * par-dessus) et rendre la même séquence — donc les mêmes `layer.id` : sans ce préfixe, les `id` (globaux
+ * au document, pas scopés au sous-arbre SVG) entreraient en collision, et `url(#tm-mask-<id>)` résoudrait
+ * vers la définition de l'AUTRE instance (géométrie différente, voire masque vide ou lecture saccadée).
+ */
+let rendererInstanceCounter = 0;
+
 /** Tolérances de resynchronisation des médias (secondes). */
 const DRIFT_WHILE_PLAYING = 0.3;
 const DRIFT_WHILE_PAUSED = 0.04;
@@ -125,6 +134,7 @@ export class SceneRenderer {
   private readonly defs: SVGDefsElement;
   private audioContext: AudioContext | null = null;
   private muted = false;
+  private readonly instanceId = `r${++rendererInstanceCounter}`;
 
   constructor(
     host: HTMLElement,
@@ -338,7 +348,7 @@ export class SceneRenderer {
     const maskBorderSvg = makeBorderOverlay();
 
     const maskEl = doc.createElementNS(SVG_NS, 'mask') as SVGMaskElement;
-    maskEl.id = `tm-mask-${layer.id}`;
+    maskEl.id = `tm-mask-${this.instanceId}-${layer.id}`;
     maskEl.setAttribute('maskContentUnits', 'objectBoundingBox');
     this.defs.appendChild(maskEl);
 
@@ -482,7 +492,7 @@ export class SceneRenderer {
     }
 
     const filter = doc.createElementNS(SVG_NS, 'filter');
-    filter.id = `tm-feather-${layer.id}`;
+    filter.id = `tm-feather-${this.instanceId}-${layer.id}`;
     filter.setAttribute('x', '-0.5');
     filter.setAttribute('y', '-0.5');
     filter.setAttribute('width', '2');
