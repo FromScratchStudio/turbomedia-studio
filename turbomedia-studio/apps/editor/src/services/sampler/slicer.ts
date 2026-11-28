@@ -34,6 +34,17 @@ export function toggleSliceMarker(markers: readonly number[], time: number, epsi
   return removed.length !== markers.length ? removed : addSliceMarker(markers, time, epsilon);
 }
 
+/** Déplace le marqueur à `index` vers `time`, borné entre ses voisins immédiats (et les bornes du signal) pour ne jamais inverser l'ordre des sections. */
+export function moveSliceMarker(markers: readonly number[], index: number, time: number, duration: number): number[] {
+  if (index < 0 || index >= markers.length) return [...markers];
+  const margin = 0.005;
+  const min = (index > 0 ? markers[index - 1]! : 0) + margin;
+  const max = (index < markers.length - 1 ? markers[index + 1]! : duration) - margin;
+  const next = [...markers];
+  next[index] = Math.min(max, Math.max(min, time));
+  return next;
+}
+
 /** `count` sections de longueur égale — point de départ pratique avant d'affiner à la main. */
 export function equalSliceMarkers(duration: number, count: number): number[] {
   const markers: number[] = [];

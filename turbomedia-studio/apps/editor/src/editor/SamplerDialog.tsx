@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { addAsset, type Asset } from '@turbomedia/core';
 import { Dialog } from '../components/Dialog';
 import { NumberField } from '../components/fields';
@@ -26,7 +26,8 @@ import {
   type StepNote,
 } from '../services/sampler/pads';
 import { renderPattern } from '../services/sampler/render';
-import { addSliceMarker, computePeaks, equalSliceMarkers, extractSlice, slicesFromMarkers, toggleSliceMarker, type SliceRange } from '../services/sampler/slicer';
+import { addSliceMarker, computePeaks, equalSliceMarkers, extractSlice, moveSliceMarker, slicesFromMarkers, toggleSliceMarker, type SliceRange } from '../services/sampler/slicer';
+import { startDrag } from '../components/drag';
 import { SYNTH_CATEGORIES, SYNTH_LABELS, type SynthId } from '../services/sampler/synths';
 import { audioBufferToWav } from '../services/sampler/wav';
 import { useEditor, useSession } from '../state/context';
@@ -579,6 +580,9 @@ function SlicerView({
   const [padTargets, setPadTargets] = useState<Record<number, string>>({});
   const [busySlice, setBusySlice] = useState<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const waveformRef = useRef<HTMLDivElement>(null);
+  /** Un clic qui suit un vrai déplacement de marqueur ne doit pas en plus être traité comme un clic sur la forme d'onde. */
+  const suppressClickRef = useRef(false);
 
   const peaks = useMemo(() => (sourceBuffer ? computePeaks(sourceBuffer, 240) : []), [sourceBuffer]);
   const slices = sourceBuffer ? slicesFromMarkers(markers, sourceBuffer.duration) : [];
@@ -617,12 +621,33 @@ function SlicerView({
 
   /** Clic sur la forme d'onde : ajoute un point de coupe, ou retire le plus proche si on reclique dessus. */
   const onWaveformClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
     if (!sourceBuffer) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     const time = ratio * sourceBuffer.duration;
     const epsilon = Math.max(0.01, (8 / rect.width) * sourceBuffer.duration);
     setMarkers((list) => toggleSliceMarker(list, time, epsilon));
+  };
+
+  /** Glisser un point de coupe existant pour ajuster la section, sans franchir ses voisins. */
+  const dragMarker = (e: ReactPointerEvent<HTMLSpanElement>, index: number) => {
+    e.stopPropagation();
+    if (!sourceBuffer) return;
+    const rect = waveformRef.current!.getBoundingClientRect();
+    startDrag(
+      e,
+      (_dx, _dy, ev) => {
+        const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+        setMarkers((list) => moveSliceMarker(list, index, ratio * sourceBuffer.duration, sourceBuffer.duration));
+      },
+      (moved) => {
+        if (moved) suppressClickRef.current = true;
+      },
+    );
   };
 
   const previewSlice = (slice: SliceRange) => {
@@ -716,15 +741,26 @@ function SlicerView({
             </button>
           </div>
 
-          <div className="slicer__waveform" onClick={onWaveformClick} title="Cliquez pour ajouter un point de coupe ; recliquez près d'un point pour le retirer">
+          <div
+            ref={waveformRef}
+            className="slicer__waveform"
+            onClick={onWaveformClick}
+            title="Cliquez pour ajouter un point de coupe ; recliquez près d'un point pour le retirer ; glissez un point pour l'ajuster"
+          >
             <svg viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none">
               {peaks.map((p, i) => {
                 const h = Math.max(1.5, p * 100);
                 return <rect key={i} x={i} y={(100 - h) / 2} width={0.9} height={h} />;
               })}
             </svg>
-            {markers.map((m) => (
-              <span key={m} className="slicer__marker" style={{ left: `${(m / sourceBuffer.duration) * 100}%` }} />
+            {markers.map((m, i) => (
+              <span
+                key={m}
+                className="slicer__marker"
+                style={{ left: `${(m / sourceBuffer.duration) * 100}%` }}
+                onPointerDown={(e) => dragMarker(e, i)}
+                title="Glisser pour ajuster ce point de coupe"
+              />
             ))}
           </div>
 

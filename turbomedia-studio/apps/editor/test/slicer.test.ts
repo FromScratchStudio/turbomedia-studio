@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSliceMarker, computePeaks, equalSliceMarkers, extractSlice, MARKER_EPSILON, removeNearestMarker, slicesFromMarkers, toggleSliceMarker } from '../src/services/sampler/slicer';
+import { addSliceMarker, computePeaks, equalSliceMarkers, extractSlice, MARKER_EPSILON, moveSliceMarker, removeNearestMarker, slicesFromMarkers, toggleSliceMarker } from '../src/services/sampler/slicer';
 
 describe('addSliceMarker / removeNearestMarker / toggleSliceMarker', () => {
   it('ajoute un marqueur trié parmi les autres', () => {
@@ -30,6 +30,34 @@ describe('addSliceMarker / removeNearestMarker / toggleSliceMarker', () => {
     const next = addSliceMarker(markers, 3);
     expect(markers).toEqual([1, 2]);
     expect(next).not.toBe(markers);
+  });
+});
+
+describe('moveSliceMarker', () => {
+  it('déplace le marqueur ciblé vers le nouveau temps', () => {
+    expect(moveSliceMarker([3, 7], 0, 2, 10)).toEqual([2, 7]);
+    expect(moveSliceMarker([3, 7], 1, 8, 10)).toEqual([3, 8]);
+  });
+
+  it('ne franchit jamais son voisin précédent', () => {
+    expect(moveSliceMarker([3, 7], 1, 1, 10)[1]).toBeCloseTo(3.005, 3);
+  });
+
+  it('ne franchit jamais son voisin suivant', () => {
+    expect(moveSliceMarker([3, 7], 0, 9, 10)[0]).toBeCloseTo(6.995, 3);
+  });
+
+  it('reste dans [0, durée] pour le premier/dernier marqueur', () => {
+    expect(moveSliceMarker([3], 0, -5, 10)[0]).toBeCloseTo(0.005, 3);
+    expect(moveSliceMarker([3], 0, 50, 10)[0]).toBeCloseTo(9.995, 3);
+  });
+
+  it("ne mute jamais le tableau d'origine et ignore un index invalide", () => {
+    const markers = [3, 7];
+    const next = moveSliceMarker(markers, 0, 2, 10);
+    expect(markers).toEqual([3, 7]);
+    expect(next).not.toBe(markers);
+    expect(moveSliceMarker(markers, 5, 2, 10)).toEqual(markers);
   });
 });
 
