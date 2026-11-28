@@ -1,6 +1,8 @@
+import { COMIC_FONTS_CSS } from './comicFonts';
+
 const STYLE_ID = 'turbomedia-player-styles';
 
-export const PLAYER_CSS = `
+export const PLAYER_CSS = `${COMIC_FONTS_CSS}
 .tm-stage{position:relative;overflow:hidden;transform-origin:0 0}
 .tm-layer{position:absolute;left:0;top:0;box-sizing:border-box;transform-origin:50% 50%;margin:0;border:0;max-width:none}
 .tm-layer--audio{display:none!important}

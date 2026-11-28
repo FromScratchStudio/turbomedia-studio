@@ -17,6 +17,19 @@ export interface FontGroup {
 
 export const FONT_GROUPS: FontGroup[] = [
   {
+    // Polices embarquées en base64 dans le player (voir `@turbomedia/player/comicFonts`) — fonctionnent
+    // aussi hors ligne/à l'export, contrairement à un chargement Google Fonts en direct.
+    label: 'Bande dessinée & manuscrite',
+    fonts: [
+      { label: 'Bangers (titre choc, lettres capitales)', value: "'Bangers', Impact, sans-serif" },
+      { label: 'Luckiest Guy (titre BD arrondi)', value: "'Luckiest Guy', Impact, sans-serif" },
+      { label: 'Permanent Marker (feutre)', value: "'Permanent Marker', 'Comic Sans MS', cursive" },
+      { label: 'Patrick Hand (manuscrite, bulles de dialogue)', value: "'Patrick Hand', 'Comic Sans MS', cursive" },
+      { label: 'Caveat (manuscrite fluide)', value: "'Caveat', 'Comic Sans MS', cursive" },
+      { label: 'Shadows Into Light (manuscrite fine)', value: "'Shadows Into Light', 'Comic Sans MS', cursive" },
+    ],
+  },
+  {
     label: 'Sans-serif',
     fonts: [
       { label: 'Système (par défaut)', value: 'system-ui, sans-serif' },
