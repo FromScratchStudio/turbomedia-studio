@@ -1,4 +1,5 @@
 import {
+  addCustomFont,
   applyTransitionPreset,
   clearBorder,
   clearCrop,
@@ -28,6 +29,7 @@ import {
   updateMask,
   updateRough,
   type AnimatableProp,
+  type CustomFont,
   type Easing,
   type Layer,
   type RoughContent,
@@ -37,6 +39,8 @@ import {
 import { ColorField, Field, FontField, NumberField, Section, TextField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
 import { StageFormatPicker } from '../components/StageFormatPicker';
+import { notifyError } from '../components/notify';
+import { importFont } from '../services/assetImport';
 import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
 import { BorderSection, CropSection, MaskSection } from './ShapeFields';
@@ -186,7 +190,7 @@ function SequenceInspector() {
 // ─── Calque ───────────────────────────────────────────────────────────────────
 
 function LayerInspector({ layer }: { layer: Layer }) {
-  const { actions, clock } = useSession();
+  const { actions, clock, store, files, assetUrls } = useSession();
   const project = useEditor((s) => s.project);
   const selectedKeyframe = useEditor((s) => s.selectedKeyframe);
   const { time } = useClock();
@@ -342,7 +346,23 @@ function LayerInspector({ layer }: { layer: Layer }) {
         ))}
       </Section>
 
-      {layer.kind === 'text' && layer.text && <TextSection text={layer.text} onChange={(patch) => update((l) => ({ ...l, text: { ...l.text!, ...patch } }))} />}
+      {layer.kind === 'text' && layer.text && (
+        <TextSection
+          text={layer.text}
+          onChange={(patch) => update((l) => ({ ...l, text: { ...l.text!, ...patch } }))}
+          customFonts={project.customFonts}
+          onImportFont={async (file) => {
+            try {
+              const font = await importFont(file, files);
+              store.updateProject((p) => addCustomFont(p, font));
+              await assetUrls.load([font]);
+              update((l) => ({ ...l, text: { ...l.text!, fontFamily: font.fontFamily } }));
+            } catch (error) {
+              notifyError(error);
+            }
+          }}
+        />
+      )}
 
       {layer.kind === 'rough' && layer.rough && (
         <RoughSection
@@ -467,7 +487,17 @@ function RoughSection({
   );
 }
 
-function TextSection({ text, onChange }: { text: TextContent; onChange: (patch: Partial<TextContent>) => void }) {
+function TextSection({
+  text,
+  onChange,
+  customFonts,
+  onImportFont,
+}: {
+  text: TextContent;
+  onChange: (patch: Partial<TextContent>) => void;
+  customFonts: CustomFont[];
+  onImportFont: (file: File) => void;
+}) {
   return (
     <Section title="Texte">
       <TextField multiline value={text.text} onCommit={(value) => onChange({ text: value })} />
@@ -486,7 +516,7 @@ function TextSection({ text, onChange }: { text: TextContent; onChange: (patch: 
         </Field>
       </div>
       <Field label="Police">
-        <FontField value={text.fontFamily} onCommit={(fontFamily) => onChange({ fontFamily })} />
+        <FontField value={text.fontFamily} onCommit={(fontFamily) => onChange({ fontFamily })} customFonts={customFonts} onImportFile={onImportFont} />
       </Field>
       <div className="field-row">
         <Field label="Couleur">

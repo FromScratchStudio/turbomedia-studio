@@ -1,8 +1,9 @@
-import { computeLayerState, findAsset, getAudioEffects, type Asset, type Border, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
+import { computeLayerState, findAsset, getAudioEffects, type Border, type CustomFont, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
 import { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 
-export type AssetUrlResolver = (asset: Asset) => string;
+/** Résout le chemin d'un `Asset` ou d'une `CustomFont` (les deux n'ont que `src` en commun) vers une URL utilisable. */
+export type AssetUrlResolver = (item: { src: string }) => string;
 
 export interface RendererOptions {
   resolveUrl: AssetUrlResolver;
@@ -135,6 +136,9 @@ export class SceneRenderer {
   private audioContext: AudioContext | null = null;
   private muted = false;
   private readonly instanceId = `r${++rendererInstanceCounter}`;
+  /** Polices importées déjà enregistrées (`CustomFont.id` → signature `fontFamily|src` posée), pour ne
+   *  charger/décoder chaque police qu'une fois (voir `syncCustomFonts`), à la demande plutôt qu'au démarrage. */
+  private readonly loadedFonts = new Map<string, string>();
 
   constructor(
     host: HTMLElement,
@@ -164,6 +168,8 @@ export class SceneRenderer {
       background,
     });
 
+    this.syncCustomFonts(project.customFonts);
+
     const seen = new Set<string>();
     sequence.layers.forEach((layer, index) => {
       const asset = findAsset(project, layer.assetId);
@@ -192,6 +198,32 @@ export class SceneRenderer {
       if (!seen.has(id)) {
         this.dispose(node);
         this.nodes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Charge et enregistre (`document.fonts`) les polices importées par l'utilisateur référencées par ce
+   * projet — à la demande, uniquement celles réellement présentes dans `project.customFonts`, jamais au
+   * démarrage du player : contrairement au catalogue intégré (embarqué dans le bundle, voir
+   * `comicFonts.ts`), ces polices sont le fichier propre de l'utilisateur et vivent avec le projet.
+   */
+  private syncCustomFonts(customFonts: CustomFont[]): void {
+    const doc = this.stage.ownerDocument;
+    const view = doc.defaultView as (Window & { FontFace?: typeof FontFace }) | null;
+    if (!view?.FontFace || !doc.fonts) return; // ex. jsdom en test : pas de FontFace Loading API
+    for (const font of customFonts) {
+      const signature = `${font.fontFamily}|${font.src}`;
+      if (this.loadedFonts.get(font.id) === signature) continue;
+      this.loadedFonts.set(font.id, signature);
+      const url = this.options.resolveUrl(font);
+      if (!url) continue;
+      try {
+        const face = new view.FontFace(font.fontFamily, `url("${url}")`);
+        doc.fonts.add(face);
+        void face.load().catch(() => undefined); // police invalide/introuvable : repli silencieux sur la pile CSS
+      } catch {
+        // Idem : navigateur/environnement sans support complet de la Font Loading API.
       }
     }
   }

@@ -112,22 +112,41 @@ export function Section({ title, children }: { title: string; children: ReactNod
 }
 
 const CUSTOM_FONT = '__custom__';
+const IMPORT_FONT = '__import__';
+const FONT_FILE_ACCEPT = '.ttf,.otf,.woff,.woff2';
 
 /**
- * Sélecteur de police : liste groupée de polices « web-safe » (voir `./fonts`) + une option
- * « Personnalisée » qui révèle un champ CSS libre (le format reste une chaîne `font-family` CSS
- * quelconque — cette liste n'est qu'un raccourci pour les cas courants). Zone d'aperçu intégrée,
- * rendue dans la police sélectionnée.
+ * Sélecteur de police : liste groupée de polices « web-safe » (voir `./fonts`) + les polices importées
+ * par l'utilisateur pour ce projet (`customFonts`, le cas échéant) + une option « Importer… » qui ouvre
+ * un fichier `.ttf/.otf/.woff/.woff2` local (chargé à la demande, pas embarqué dans le logiciel — voir
+ * `CustomFont`) + une option « Personnalisée » qui révèle un champ CSS libre (le format reste une chaîne
+ * `font-family` CSS quelconque). Zone d'aperçu intégrée, rendue dans la police sélectionnée.
  */
-export function FontField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
-  const [custom, setCustom] = useState(() => !findFont(value));
-  useEffect(() => setCustom(!findFont(value)), [value]);
+export function FontField({
+  value,
+  onCommit,
+  customFonts = [],
+  onImportFile,
+}: {
+  value: string;
+  onCommit: (v: string) => void;
+  customFonts?: { id: string; name: string; fontFamily: string }[];
+  onImportFile?: (file: File) => void;
+}) {
+  const isKnown = (v: string) => Boolean(findFont(v)) || customFonts.some((f) => f.fontFamily === v);
+  const [custom, setCustom] = useState(() => !isKnown(value));
+  useEffect(() => setCustom(!isKnown(value)), [value, customFonts]);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   return (
     <div className="font-field">
       <select
         value={custom ? CUSTOM_FONT : value}
         onChange={(e) => {
+          if (e.target.value === IMPORT_FONT) {
+            fileInput.current?.click();
+            return;
+          }
           if (e.target.value === CUSTOM_FONT) {
             setCustom(true);
             return;
@@ -144,8 +163,31 @@ export function FontField({ value, onCommit }: { value: string; onCommit: (v: st
             ))}
           </optgroup>
         ))}
+        {customFonts.length > 0 && (
+          <optgroup label="Polices importées (ce projet)">
+            {customFonts.map((f) => (
+              <option key={f.id} value={f.fontFamily}>
+                {f.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {onImportFile && <option value={IMPORT_FONT}>⤒ Importer une police ({FONT_FILE_ACCEPT})…</option>}
         <option value={CUSTOM_FONT}>Personnalisée (CSS)…</option>
       </select>
+      {onImportFile && (
+        <input
+          ref={fileInput}
+          type="file"
+          accept={FONT_FILE_ACCEPT}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onImportFile(file);
+          }}
+        />
+      )}
       {custom && <TextField value={value} onCommit={onCommit} placeholder="ex. &quot;Mon Font&quot;, sans-serif" />}
       <p className="font-field__preview" style={{ fontFamily: value }}>
         Aa Bb Cc 0123

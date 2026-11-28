@@ -1,4 +1,4 @@
-import { assetPathFor, createId, detectAssetType, type Asset } from '@turbomedia/core';
+import { assetPathFor, createId, detectAssetType, fontPathFor, isFontFile, type Asset, type CustomFont } from '@turbomedia/core';
 import type { ProjectFiles } from '../storage/types';
 
 type MediaMeta = Pick<Asset, 'width' | 'height' | 'duration'>;
@@ -61,6 +61,20 @@ export async function importFiles(fileList: Iterable<File>, files: ProjectFiles)
     result.assets.push({ id, type, name: baseName(file.name), src, originalName: file.name, ...meta });
   }
   return result;
+}
+
+/**
+ * Importe le fichier de police propre à l'utilisateur (son propre fichier, sous la licence qui lui
+ * appartient — voir `CustomFont`), copié dans `fonts/` du projet et chargé à la demande (pas embarqué
+ * dans le logiciel, contrairement au catalogue intégré). `fontFamily` est dérivé du nom de fichier
+ * (unique via l'id pour éviter toute collision avec une police déjà enregistrée dans le document).
+ */
+export async function importFont(file: File, files: ProjectFiles): Promise<CustomFont> {
+  if (!isFontFile(file.name)) throw new Error('Formats de police acceptés : .ttf, .otf, .woff, .woff2');
+  const id = createId();
+  const src = fontPathFor(id, file.name);
+  await files.writeBlob(src, file);
+  return { id, name: baseName(file.name), fontFamily: `tm-custom-${id}`, src };
 }
 
 /** Ressource embarquée par URL (vidéo YouTube/Vimeo, page web, carte…). */

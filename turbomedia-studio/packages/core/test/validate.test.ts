@@ -12,6 +12,37 @@ describe('parseProject', () => {
     expect(parsed.assets[0]!.originalName).toBe('Case 01.png');
   });
 
+  it('accepte les polices importées (aller-retour JSON)', () => {
+    const project = createProject({ title: 'Épisode 1' });
+    project.customFonts.push({ id: 'f1', name: 'Ma police', fontFamily: 'tm-custom-f1', src: 'fonts/f1.ttf' });
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.customFonts).toEqual(project.customFonts);
+  });
+
+  it('un projet sans `customFonts` (ancien format) retombe sur un tableau vide', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [] }],
+    });
+    expect(parsed.customFonts).toEqual([]);
+  });
+
+  it('rejette une police important sans `fontFamily`', () => {
+    expect(() =>
+      parseProject({
+        format: 'turbomedia',
+        version: 1,
+        id: 'p',
+        stage: { width: 100, height: 100 },
+        customFonts: [{ id: 'f1', src: 'fonts/f1.ttf' }],
+        sequences: [{ id: 's', duration: 1000, layers: [] }],
+      }),
+    ).toThrow(ProjectValidationError);
+  });
+
   it('complète les champs optionnels', () => {
     const parsed = parseProject({
       format: 'turbomedia',

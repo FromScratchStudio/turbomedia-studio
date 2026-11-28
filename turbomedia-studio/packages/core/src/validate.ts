@@ -16,6 +16,7 @@ import {
   type AssetReplacement,
   type AudioEffects,
   type Border,
+  type CustomFont,
   type Keyframe,
   type Layer,
   type Marker,
@@ -144,6 +145,11 @@ function parseAsset(value: unknown, path: string): Asset {
   if (originalName !== undefined) asset.originalName = originalName;
   if (history.length > 0) asset.history = history;
   return asset;
+}
+
+function parseCustomFont(value: unknown, path: string): CustomFont {
+  const r = Reader.of(value, path);
+  return { id: r.string('id'), name: r.string('name', ''), fontFamily: r.string('fontFamily'), src: r.string('src') };
 }
 
 function parseKeyframe(value: unknown, path: string): Keyframe {
@@ -378,6 +384,7 @@ export function parseProject(input: unknown): Project {
   if (!stageReader) throw new ProjectValidationError('$.stage', 'champ obligatoire');
   const stage = parseStage(stageReader);
   const assets = r.array('assets', parseAsset, []);
+  const customFonts = r.array('customFonts', parseCustomFont, []);
   const assetIds = new Set(assets.map((a) => a.id));
   const sequences = r.array('sequences', (item, p) => parseSequence(item, p, stage, assetIds));
   if (sequences.length === 0) throw new ProjectValidationError('$.sequences', 'au moins une séquence attendue');
@@ -392,6 +399,7 @@ export function parseProject(input: unknown): Project {
     updatedAt: r.string('updatedAt', now),
     stage,
     assets,
+    customFonts,
     sequences,
   };
 }
