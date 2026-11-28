@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { findFont, FONT_GROUPS } from './fonts';
 
 interface NumberFieldProps {
   value: number;
@@ -107,6 +108,49 @@ export function Section({ title, children }: { title: string; children: ReactNod
       <h4>{title}</h4>
       {children}
     </section>
+  );
+}
+
+const CUSTOM_FONT = '__custom__';
+
+/**
+ * Sélecteur de police : liste groupée de polices « web-safe » (voir `./fonts`) + une option
+ * « Personnalisée » qui révèle un champ CSS libre (le format reste une chaîne `font-family` CSS
+ * quelconque — cette liste n'est qu'un raccourci pour les cas courants). Zone d'aperçu intégrée,
+ * rendue dans la police sélectionnée.
+ */
+export function FontField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [custom, setCustom] = useState(() => !findFont(value));
+  useEffect(() => setCustom(!findFont(value)), [value]);
+
+  return (
+    <div className="font-field">
+      <select
+        value={custom ? CUSTOM_FONT : value}
+        onChange={(e) => {
+          if (e.target.value === CUSTOM_FONT) {
+            setCustom(true);
+            return;
+          }
+          onCommit(e.target.value);
+        }}
+      >
+        {FONT_GROUPS.map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            {group.fonts.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+        <option value={CUSTOM_FONT}>Personnalisée (CSS)…</option>
+      </select>
+      {custom && <TextField value={value} onCommit={onCommit} placeholder="ex. &quot;Mon Font&quot;, sans-serif" />}
+      <p className="font-field__preview" style={{ fontFamily: value }}>
+        Aa Bb Cc 0123
+      </p>
+    </div>
   );
 }
 

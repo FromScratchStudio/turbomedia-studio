@@ -69,6 +69,11 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .button-grid-group__label { margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
 .inline-field { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
 .inline-field .number-field { width: 90px; color: var(--text); }
+.font-field { display: flex; flex-direction: column; gap: 6px; }
+.font-field__preview {
+  margin: 0; padding: 8px 10px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 20px; line-height: 1.2; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* ─── Dialogues & notifications ──────────────────────────────────────────── */
 .dialog-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; z-index: 100; padding: 20px; }

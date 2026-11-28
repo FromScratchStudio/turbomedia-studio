@@ -34,7 +34,7 @@ import {
   type TextContent,
   type TransitionPreset,
 } from '@turbomedia/core';
-import { ColorField, Field, NumberField, Section, TextField } from '../components/fields';
+import { ColorField, Field, FontField, NumberField, Section, TextField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
 import { StageFormatPicker } from '../components/StageFormatPicker';
 import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
@@ -485,8 +485,8 @@ function TextSection({ text, onChange }: { text: TextContent; onChange: (patch: 
           </select>
         </Field>
       </div>
-      <Field label="Police (CSS)">
-        <TextField value={text.fontFamily} onCommit={(fontFamily) => onChange({ fontFamily })} />
+      <Field label="Police">
+        <FontField value={text.fontFamily} onCommit={(fontFamily) => onChange({ fontFamily })} />
       </Field>
       <div className="field-row">
         <Field label="Couleur">
