@@ -1,4 +1,4 @@
-import { BORDER_STYLES, MASK_MODES, SHAPE_KINDS, type Border, type BorderStyle, type Mask, type MaskMode, type Shape, type ShapeKind } from '@turbomedia/core';
+import { BORDER_STYLES, defaultBorder, MASK_MODES, SHAPE_KINDS, type Border, type BorderStyle, type Mask, type MaskMode, type Shape, type ShapeKind } from '@turbomedia/core';
 import { ColorField, Field, NumberField, Section } from '../components/fields';
 
 const SHAPE_LABELS: Record<ShapeKind, string> = {
@@ -130,6 +130,31 @@ export function CropSection({
   );
 }
 
+/** Champs épaisseur/style/couleur d'une bordure — partagés par celle du calque (recadrage) et celle du masque. */
+function BorderFields({ border, onChange }: { border: Border; onChange: (fn: (b: Border) => Border) => void }) {
+  return (
+    <>
+      <div className="field-row">
+        <Field label="Épaisseur">
+          <NumberField value={border.width} precision={0} min={0} max={200} suffix="px" onCommit={(width) => onChange((b) => ({ ...b, width }))} />
+        </Field>
+        <Field label="Style">
+          <select value={border.style} onChange={(e) => onChange((b) => ({ ...b, style: e.target.value as BorderStyle }))}>
+            {BORDER_STYLES.map((s) => (
+              <option key={s} value={s}>
+                {BORDER_STYLE_LABELS[s]}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <Field label="Couleur">
+        <ColorField value={border.color} onCommit={(color) => onChange((b) => ({ ...b, color }))} />
+      </Field>
+    </>
+  );
+}
+
 export function BorderSection({
   border,
   onChange,
@@ -143,23 +168,7 @@ export function BorderSection({
     <Section title="Bordure">
       {border ? (
         <>
-          <div className="field-row">
-            <Field label="Épaisseur">
-              <NumberField value={border.width} precision={0} min={0} max={200} suffix="px" onCommit={(width) => onChange((b) => ({ ...b, width }))} />
-            </Field>
-            <Field label="Style">
-              <select value={border.style} onChange={(e) => onChange((b) => ({ ...b, style: e.target.value as BorderStyle }))}>
-                {BORDER_STYLES.map((s) => (
-                  <option key={s} value={s}>
-                    {BORDER_STYLE_LABELS[s]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <Field label="Couleur">
-            <ColorField value={border.color} onCommit={(color) => onChange((b) => ({ ...b, color }))} />
-          </Field>
+          <BorderFields border={border} onChange={onChange} />
           <p className="hint">Suit la forme de recadrage si elle est définie, sinon le cadre complet du calque.</p>
           <button type="button" onClick={onClear}>
             Retirer la bordure
@@ -209,6 +218,30 @@ export function MaskSection({
               ci-dessus — ou en dessinant la boîte à la souris/au doigt avec l’outil « 🎭 Masque (tracé) » de la barre d’outils de la scène.
             </p>
           )}
+
+          <h5 className="inspector__subheading">Bordure du masque</h5>
+          {mask.border ? (
+            <>
+              <BorderFields border={mask.border} onChange={(fn) => onChange((m) => ({ ...m, border: fn(m.border!) }))} />
+              <p className="hint">Trace le contour du masque lui-même — indépendante de la bordure du calque/recadrage ci-dessus.</p>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange((m) => {
+                    const { border, ...rest } = m;
+                    return rest;
+                  })
+                }
+              >
+                Retirer la bordure du masque
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={() => onChange((m) => ({ ...m, border: defaultBorder() }))}>
+              ＋ Ajouter une bordure au masque
+            </button>
+          )}
+
           <button type="button" onClick={onClear}>
             Retirer le masque
           </button>

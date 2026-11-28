@@ -199,6 +199,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .inspector { border-left: 1px solid var(--border); }
 .inspector__section { padding: 12px; border-bottom: 1px solid var(--border); }
 .inspector__section h4 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 10px; }
+.inspector__subheading { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin: 14px 0 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .props-table { width: 100%; border-collapse: collapse; }
 .props-table th { text-align: left; font-weight: normal; color: var(--text-muted); width: 72px; padding: 2px 0; }
 .props-table td { padding: 2px 0 2px 6px; }

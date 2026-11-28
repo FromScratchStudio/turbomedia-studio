@@ -82,6 +82,58 @@ describe('SceneRenderer — bordure', () => {
   });
 });
 
+describe('SceneRenderer — bordure du masque', () => {
+  it('trace un overlay SVG distinct de celui du recadrage, visible et calé sur la forme du masque', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'circle', corner: 0, sides: 6, rotation: 0, mode: 'reveal', border: { width: 4, color: '#0000ff', style: 'solid' } };
+    layer.props = { ...layer.props, maskX0: 10, maskY0: 10, maskX1: 90, maskY1: 90 };
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+    const overlays = host.querySelectorAll<SVGSVGElement>('.tm-border-overlay');
+    expect(overlays).toHaveLength(2); // recadrage (masqué) + masque (visible)
+    const maskBorder = overlays[1]!;
+    expect(getComputedStyle(maskBorder).display).not.toBe('none');
+    const ellipse = maskBorder.querySelector('ellipse')!;
+    expect(ellipse.getAttribute('stroke')).toBe('#0000ff');
+    expect(ellipse.getAttribute('rx')).toBe('40');
+  });
+
+  it('les bordures de recadrage et de masque sont indépendantes (l’une sans l’autre)', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.border = { width: 6, color: '#ff0000', style: 'solid' }; // recadrage/cadre complet
+    layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' }; // pas de bordure de masque
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+    const [cropBorder, maskBorder] = host.querySelectorAll<SVGSVGElement>('.tm-border-overlay');
+    expect(getComputedStyle(cropBorder!).display).not.toBe('none');
+    expect(getComputedStyle(maskBorder!).display).toBe('none');
+  });
+
+  it('suit la géométrie animée du masque (même boîte que le contenu révélé)', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal', border: { width: 3, color: '#00ff00', style: 'solid' } };
+    layer.tracks = { ...layer.tracks, maskX1: [{ t: 0, v: 20, ease: 'linear' }, { t: 1000, v: 90, ease: 'linear' }] };
+    renderer.setScene(project, sequence);
+    const maskBorderRect = host.querySelectorAll<SVGSVGElement>('.tm-border-overlay')[1]!.querySelector('rect')!;
+
+    renderer.render(0, false);
+    const widthAtStart = maskBorderRect.getAttribute('width');
+    renderer.render(1000, false);
+    const widthAtEnd = maskBorderRect.getAttribute('width');
+    expect(widthAtStart).not.toBe(widthAtEnd);
+  });
+
+  it("reste masqué (display:none) sans bordure de masque, même avec un masque actif", () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+    const maskBorder = host.querySelectorAll<SVGSVGElement>('.tm-border-overlay')[1]!;
+    expect(getComputedStyle(maskBorder).display).toBe('none');
+    expect(maskBorder.querySelector('rect, ellipse, polygon')).toBeNull();
+  });
+});
+
 describe('SceneRenderer — masque', () => {
   it('référence un <mask> via mask-image quand `layer.mask` est défini, géométrie posée au premier rendu', () => {
     const { project, sequence, layer, host, renderer } = setup();

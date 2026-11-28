@@ -207,6 +207,32 @@ describe('parseProject', () => {
     expect(parsed.sequences[0]!.layers[0]!.mask).toEqual(layer.mask);
   });
 
+  it('accepte une bordure de masque (aller-retour JSON), indépendante de celle du calque', () => {
+    const project = createProject({ title: 'Bordure de masque' });
+    const asset = { id: 'a1', type: 'image' as const, name: 'logo', src: 'assets/a1.png' };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    layer.mask = { kind: 'circle', corner: 0, sides: 6, rotation: 0, mode: 'reveal', border: { width: 5, color: '#00ffff', style: 'dotted' } };
+    layer.border = { width: 2, color: '#ff00ff', style: 'solid' };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.mask?.border).toEqual(layer.mask.border);
+    expect(parsedLayer.border).toEqual(layer.border);
+  });
+
+  it('laisse la bordure de masque absente par défaut (pas de bordure non demandée)', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { mode: 'reveal' } }] }],
+    });
+    expect(parsed.sequences[0]!.layers[0]!.mask?.border).toBeUndefined();
+  });
+
   it('ignore des sommets invalides (moins de 3 points, ou un point mal formé)', () => {
     const tooFew = parseProject({
       format: 'turbomedia',

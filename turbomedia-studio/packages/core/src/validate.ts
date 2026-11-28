@@ -287,6 +287,8 @@ function parseMask(r: Reader | undefined): Mask | undefined {
   };
   const points = parsePoints(r.raw('points'), `${r.path}.points`) ?? fallback.points;
   if (points) mask.points = points;
+  const border = parseBorder(r.child('border')) ?? fallback.border;
+  if (border) mask.border = border;
   return mask;
 }
 

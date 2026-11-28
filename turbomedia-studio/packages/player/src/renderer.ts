@@ -28,6 +28,10 @@ interface LayerNode {
    *  animables — voir `render()`) sans reconstruire tout le `<mask>` à chaque frame. */
   maskShapeEl?: SVGGraphicsElement;
   maskBlur?: SVGFEGaussianBlurElement;
+  /** Overlay de bordure du MASQUE (`Mask.border`, indépendant de `Layer.border`/`borderSvg`) : même
+   *  principe, mais sa géométrie est animable (voir `render()`), contrairement au recadrage statique. */
+  maskBorderSvg: SVGSVGElement;
+  maskBorderShapeEl?: SVGGraphicsElement;
 }
 
 /** Tag SVG natif le plus précis pour tracer cette forme (rect/ellipse natifs ; polygone sinon). */
@@ -161,6 +165,7 @@ export class SceneRenderer {
         node = this.createNode(layer, url, signature);
         this.stage.appendChild(node.el);
         this.stage.appendChild(node.borderSvg);
+        this.stage.appendChild(node.maskBorderSvg);
         this.nodes.set(layer.id, node);
       }
       node.layer = layer;
@@ -185,6 +190,7 @@ export class SceneRenderer {
       if (!state.active) {
         style.display = 'none';
         node.borderSvg.style.display = 'none';
+        node.maskBorderSvg.style.display = 'none';
         if (node.media && !node.media.paused) node.media.pause();
         continue;
       }
@@ -196,25 +202,33 @@ export class SceneRenderer {
       const x = point?.x ?? state.x;
       const y = point?.y ?? state.y;
       style.transform = `translate(${x}px, ${y}px) rotate(${state.rotation}deg) scale(${state.scale})`;
-      // La bordure est un overlay SVG distinct (voir `configureBorder`) : il mime exactement la
-      // position/taille/transform/opacité du calque pour rester collé à lui.
-      const bstyle = node.borderSvg.style;
-      if (node.layer.border && node.layer.border.width > 0) {
-        // `.tm-border-overlay` est masqué par défaut via sa règle CSS (`display:none`, pas juste
-        // l'absence de règle) : lui redonner `''` ne ferait que retomber sur cette règle, toujours
-        // masquée — il faut une valeur explicite pour la faire gagner sur le style externe.
-        bstyle.display = 'block';
-        bstyle.width = style.width;
-        bstyle.height = style.height;
-        bstyle.opacity = style.opacity;
-        bstyle.transform = style.transform;
-        bstyle.zIndex = style.zIndex;
-      } else {
-        bstyle.display = 'none';
-      }
+      // Les bordures (recadrage et masque) sont des overlays SVG distincts (voir `configureBorder`/
+      // `configureMaskBorder`) : ils mime exactement la position/taille/transform/opacité du calque.
+      this.mirrorOverlayStyle(node.borderSvg, style, Boolean(node.layer.border && node.layer.border.width > 0));
+      this.mirrorOverlayStyle(node.maskBorderSvg, style, Boolean(node.layer.mask?.border && node.layer.mask.border.width > 0));
       this.updateMaskGeometry(node, state);
       if (node.media) this.syncMedia(node, t, playing, state);
     }
+  }
+
+  /**
+   * Affiche/masque un overlay de bordure et copie la position/taille/transform/opacité du calque.
+   * `display:'block'` explicite quand visible : `.tm-border-overlay` est masqué par défaut via sa
+   * règle CSS (`display:none`, pas juste l'absence de règle) — lui redonner `''` retomberait sur
+   * cette règle, toujours masquée.
+   */
+  private mirrorOverlayStyle(overlay: SVGSVGElement, layerStyle: CSSStyleDeclaration, visible: boolean): void {
+    const o = overlay.style;
+    if (!visible) {
+      o.display = 'none';
+      return;
+    }
+    o.display = 'block';
+    o.width = layerStyle.width;
+    o.height = layerStyle.height;
+    o.opacity = layerStyle.opacity;
+    o.transform = layerStyle.transform;
+    o.zIndex = layerStyle.zIndex;
   }
 
   /** Coupe le son de toutes les pistes (indépendamment du mixeur par calque). */
@@ -308,18 +322,23 @@ export class SceneRenderer {
     el.classList.add('tm-layer', `tm-layer--${layer.kind}`);
     el.dataset['layerId'] = layer.id;
 
-    const borderSvg = doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
-    borderSvg.classList.add('tm-border-overlay');
-    borderSvg.setAttribute('viewBox', '0 0 100 100');
-    borderSvg.setAttribute('preserveAspectRatio', 'none');
-    borderSvg.style.display = 'none';
+    const makeBorderOverlay = (): SVGSVGElement => {
+      const svg = doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+      svg.classList.add('tm-border-overlay');
+      svg.setAttribute('viewBox', '0 0 100 100');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.style.display = 'none';
+      return svg;
+    };
+    const borderSvg = makeBorderOverlay();
+    const maskBorderSvg = makeBorderOverlay();
 
     const maskEl = doc.createElementNS(SVG_NS, 'mask') as SVGMaskElement;
     maskEl.id = `tm-mask-${layer.id}`;
     maskEl.setAttribute('maskContentUnits', 'objectBoundingBox');
     this.defs.appendChild(maskEl);
 
-    return { signature, el, media, layer, rough, borderSvg, maskEl };
+    return { signature, el, media, layer, rough, borderSvg, maskEl, maskBorderSvg };
   }
 
   private configure(node: LayerNode, index: number): void {
@@ -352,6 +371,7 @@ export class SceneRenderer {
     this.configureCrop(node);
     this.configureBorder(node);
     this.configureMask(node);
+    this.configureMaskBorder(node);
   }
 
   /** Recadrage CSS (`clip-path`) à la forme du calque ; sans effet si `layer.crop` est absent. */
@@ -362,19 +382,11 @@ export class SceneRenderer {
   }
 
   /**
-   * Reconstruit l'overlay de bordure : un unique élément SVG natif (`rect`/`ellipse`/`polygon` selon
-   * la forme) tracé en pointillé non mis à l'échelle (`vector-effect: non-scaling-stroke`), pour que
-   * l'épaisseur reste constante quel que soit l'étirement du calque. Suit `layer.crop` s'il est
-   * défini, sinon le cadre complet (`FULL_RECT_SHAPE`) — un `border` CSS classique ne suivrait pas
-   * une forme non rectangulaire (il resterait un rectangle, visuellement incohérent avec le recadrage).
+   * Construit un élément SVG natif (`rect`/`ellipse`/`polygon` selon la forme) tracé en pointillé non
+   * mis à l'échelle (`vector-effect: non-scaling-stroke`), pour que l'épaisseur reste constante quel
+   * que soit l'étirement du calque — partagé par la bordure de recadrage et celle du masque.
    */
-  private configureBorder(node: LayerNode): void {
-    const { borderSvg, layer } = node;
-    while (borderSvg.lastChild) borderSvg.lastChild.remove();
-    const border = layer.border;
-    if (!border || border.width <= 0) return; // l'affichage/masquage de l'overlay se fait dans render(), selon l'état actif
-    const doc = borderSvg.ownerDocument;
-    const shape = layer.crop ?? FULL_RECT_SHAPE;
+  private buildBorderShapeEl(doc: Document, shape: Shape, border: Border): SVGGraphicsElement {
     const el = doc.createElementNS(SVG_NS, svgTagFor(shape.kind));
     setShapeGeometry(el, shape, 1);
     el.setAttribute('fill', 'none');
@@ -385,7 +397,40 @@ export class SceneRenderer {
     el.setAttribute('stroke-linejoin', 'round');
     const dash = dashArrayFor(border.style, border.width);
     if (dash) el.setAttribute('stroke-dasharray', dash);
-    borderSvg.appendChild(el);
+    return el;
+  }
+
+  /**
+   * Reconstruit l'overlay de bordure du RECADRAGE (`Layer.border`). Suit `layer.crop` s'il est défini,
+   * sinon le cadre complet (`FULL_RECT_SHAPE`) — un `border` CSS classique ne suivrait pas une forme
+   * non rectangulaire (il resterait un rectangle, visuellement incohérent avec le recadrage).
+   */
+  private configureBorder(node: LayerNode): void {
+    const { borderSvg, layer } = node;
+    while (borderSvg.lastChild) borderSvg.lastChild.remove();
+    const border = layer.border;
+    if (!border || border.width <= 0) return; // l'affichage/masquage de l'overlay se fait dans render(), selon l'état actif
+    const shape = layer.crop ?? FULL_RECT_SHAPE;
+    borderSvg.appendChild(this.buildBorderShapeEl(borderSvg.ownerDocument, shape, border));
+  }
+
+  /**
+   * Reconstruit l'overlay de bordure du MASQUE (`Mask.border`), indépendante de celle du recadrage.
+   * Contrairement au recadrage, la géométrie du masque est animable : la boîte posée ici (0–100,
+   * repli neutre) est immédiatement remplacée au premier `render()` par `updateMaskGeometry`, qui
+   * garde la référence via `node.maskBorderShapeEl`.
+   */
+  private configureMaskBorder(node: LayerNode): void {
+    const { maskBorderSvg, layer } = node;
+    while (maskBorderSvg.lastChild) maskBorderSvg.lastChild.remove();
+    node.maskBorderShapeEl = undefined;
+    const mask = layer.mask;
+    const border = mask?.border;
+    if (!mask || !border || border.width <= 0) return;
+    const shape: Shape = { kind: mask.kind, x0: 0, y0: 0, x1: 100, y1: 100, corner: mask.corner, sides: mask.sides, rotation: mask.rotation, points: mask.points };
+    const el = this.buildBorderShapeEl(maskBorderSvg.ownerDocument, shape, border);
+    maskBorderSvg.appendChild(el);
+    node.maskBorderShapeEl = el;
   }
 
   /**
@@ -445,10 +490,13 @@ export class SceneRenderer {
     node.maskBlur = blur;
   }
 
-  /** Géométrie/flou du masque à l'instant courant (propriétés animables échantillonnées dans `state`). */
+  /**
+   * Géométrie/flou du masque à l'instant courant (propriétés animables échantillonnées dans `state`) —
+   * met aussi à jour sa bordure (`maskBorderShapeEl`), qui partage exactement la même forme/boîte.
+   */
   private updateMaskGeometry(node: LayerNode, state: LayerState): void {
-    const { layer, maskShapeEl, maskBlur } = node;
-    if (!layer.mask || !maskShapeEl) return;
+    const { layer, maskShapeEl, maskBlur, maskBorderShapeEl } = node;
+    if (!layer.mask) return;
     const shape: Shape = {
       kind: layer.mask.kind,
       x0: state.maskX0,
@@ -460,6 +508,8 @@ export class SceneRenderer {
       rotation: layer.mask.rotation,
       points: layer.mask.points,
     };
+    if (maskBorderShapeEl) setShapeGeometry(maskBorderShapeEl, shape, 1);
+    if (!maskShapeEl) return;
     setShapeGeometry(maskShapeEl, shape, 0.01);
     if (maskBlur) {
       const width = Math.max(1, state.width);
@@ -528,6 +578,7 @@ export class SceneRenderer {
     }
     node.path?.el.remove();
     node.borderSvg.remove();
+    node.maskBorderSvg.remove();
     node.maskEl.remove();
     node.el.remove();
   }

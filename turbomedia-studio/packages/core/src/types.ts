@@ -248,6 +248,9 @@ export type MaskMode = (typeof MASK_MODES)[number];
  * (`kind: 'custom'`), les sommets du polygone tracé (même convention que `Shape.points`) : leur forme
  * propre reste figée, mais la boîte `maskX0..maskY1` dans laquelle ils sont remis à l'échelle au
  * rendu reste animable, donc transitionnable en position/taille comme les autres formes de masque.
+ * `border` : contour visible tracé sur la forme du masque elle-même — indépendant de `Layer.border`
+ * (qui trace le recadrage ou le cadre complet), pour pouvoir visualiser/souligner le masque sans
+ * passer par un recadrage.
  */
 export interface Mask {
   kind: ShapeKind;
@@ -256,6 +259,7 @@ export interface Mask {
   rotation: number;
   mode: MaskMode;
   points?: [number, number][];
+  border?: Border;
 }
 
 /**
