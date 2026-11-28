@@ -1,4 +1,5 @@
 export { SceneRenderer, type AssetUrlResolver, type RendererOptions } from './renderer';
+export { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 export { TurboMediaPlayer, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
 export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
 export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';

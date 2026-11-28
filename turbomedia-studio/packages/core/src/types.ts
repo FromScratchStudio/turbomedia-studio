@@ -47,7 +47,28 @@ export interface AssetReplacement {
 export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
-export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume', 'pan', 'progress'] as const;
+/**
+ * `mask*` : géométrie du masque (`Mask`), animable comme les autres propriétés — images clés et
+ * préréglages de transition (iris, balayage, adoucissement…) ; absentes de sens tant que `Layer.mask`
+ * n'est pas défini, mais toujours présentes dans `LayerProps` (comme `volume`/`pan` pour un calque non audio).
+ */
+export const ANIMATABLE_PROPS = [
+  'x',
+  'y',
+  'width',
+  'height',
+  'rotation',
+  'scale',
+  'opacity',
+  'volume',
+  'pan',
+  'progress',
+  'maskX0',
+  'maskY0',
+  'maskX1',
+  'maskY1',
+  'maskFeather',
+] as const;
 export type AnimatableProp = (typeof ANIMATABLE_PROPS)[number];
 export type LayerProps = Record<AnimatableProp, number>;
 
@@ -165,6 +186,80 @@ export interface Layer {
   audioEffects?: AudioEffects;
   /** Trajectoire de mouvement dessinée à la main ; remplace x/y (mais pas rotation/échelle/opacité) tant qu'elle est définie. */
   motionPath?: MotionPath;
+  /** Recadrage à une forme (clip-path) ; absent = pas de recadrage (calque rectangulaire complet). */
+  crop?: Shape;
+  /** Bordure tracée autour du contour visible (sa forme de recadrage si définie, sinon son cadre) ; absente = pas de bordure. */
+  border?: Border;
+  /** Masque par forme (alpha) ; absent = pas de masque. */
+  mask?: Mask;
+}
+
+/**
+ * Formes utilisables pour le recadrage (`Layer.crop`) et le masquage (`Mask`) d'un calque.
+ * `custom` : polygone tracé point par point à la souris/au doigt (voir `points`), pas une forme
+ * régulière — n'est proposé par l'éditeur que pour le masque, mais reste un `ShapeKind` valide pour
+ * `Shape` (recadrage) afin de ne pas dupliquer le type.
+ */
+export const SHAPE_KINDS = ['rect', 'square', 'circle', 'ellipse', 'triangle', 'diamond', 'polygon', 'custom'] as const;
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
+
+/**
+ * Forme géométrique définie par sa boîte englobante (`x0`/`y0`/`x1`/`y1`, % de la largeur/hauteur du
+ * calque, 0–100 ; la rotation de la boîte elle-même suit celle du calque, pas besoin de la dupliquer
+ * ici pour rect/square/circle/ellipse). `corner` (arrondi, % — rect/square), `sides` (nombre de
+ * côtés, 3–12 — polygon) et `rotation` (degrés, propre à la forme — triangle/diamond/polygon)
+ * ne s'appliquent qu'à certains `kind` et sont ignorés sinon.
+ * `points` (`kind: 'custom'` uniquement) : sommets du polygone tracé par l'utilisateur, normalisés
+ * en % (0–100) dans la boîte englobante NATURELLE du tracé (pas celle, animable, de `x0..y1`) — au
+ * rendu, ils sont remis à l'échelle dans `x0..y1` courants, ce qui permet d'animer/transitionner un
+ * polygone personnalisé en position/taille (mais pas sommet par sommet).
+ */
+export interface Shape {
+  kind: ShapeKind;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  corner: number;
+  sides: number;
+  rotation: number;
+  points?: [number, number][];
+}
+
+export const BORDER_STYLES = ['solid', 'dashed', 'dotted'] as const;
+export type BorderStyle = (typeof BORDER_STYLES)[number];
+
+/** Bordure tracée autour du contour visible du calque. */
+export interface Border {
+  width: number;
+  color: string;
+  style: BorderStyle;
+}
+
+export const MASK_MODES = ['reveal', 'subtract'] as const;
+export type MaskMode = (typeof MASK_MODES)[number];
+
+/**
+ * Masque par forme : `reveal` (classique, ne montre que l'intérieur) ou `subtract` (découpe
+ * l'intérieur, effet pochoir inversé). Contrairement à `Shape` (utilisée par `Layer.crop`, statique),
+ * la position/taille de la forme (`maskX0`/`maskY0`/`maskX1`/`maskY1`) et son adoucissement
+ * (`maskFeather`) vivent dans `LayerProps`/`Tracks` — animables (images clés, transitions) comme
+ * x/y/opacité. `Mask` ne garde que ce qui n'a pas de sens à animer en continu — y compris `points`
+ * (`kind: 'custom'`), les sommets du polygone tracé (même convention que `Shape.points`) : leur forme
+ * propre reste figée, mais la boîte `maskX0..maskY1` dans laquelle ils sont remis à l'échelle au
+ * rendu reste animable, donc transitionnable en position/taille comme les autres formes de masque.
+ * `border` : contour visible tracé sur la forme du masque elle-même — indépendant de `Layer.border`
+ * (qui trace le recadrage ou le cadre complet), pour pouvoir visualiser/souligner le masque sans
+ * passer par un recadrage.
+ */
+export interface Mask {
+  kind: ShapeKind;
+  corner: number;
+  sides: number;
+  rotation: number;
+  mode: MaskMode;
+  points?: [number, number][];
+  border?: Border;
 }
 
 /**

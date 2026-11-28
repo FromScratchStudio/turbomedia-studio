@@ -1,24 +1,30 @@
-import { defaultLayerProps, defaultRough, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
+import { defaultBorder, defaultLayerProps, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
   AUDIO_FILTER_TYPES,
+  BORDER_STYLES,
   EASINGS,
   FITS,
   FORMAT_ID,
   FORMAT_VERSION,
   LAYER_KINDS,
+  MASK_MODES,
+  SHAPE_KINDS,
   TEXT_ALIGNS,
   type Asset,
   type AssetReplacement,
   type AudioEffects,
+  type Border,
   type Keyframe,
   type Layer,
   type Marker,
+  type Mask,
   type MotionPath,
   type Project,
   type RoughContent,
   type Sequence,
+  type Shape,
   type Stage,
   type TextContent,
   type Tracks,
@@ -225,6 +231,67 @@ function parseRough(r: Reader | undefined, stage: Stage): RoughContent {
   };
 }
 
+/** Sommets `[x,y]` (% 0–100) d'un polygone personnalisé (`kind: 'custom'`) ; `undefined` si absent ou invalide (moins de 3 points). */
+function parsePoints(raw: unknown, path: string): [number, number][] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new ProjectValidationError(path, 'tableau de points [x,y] attendu');
+  const points = raw.map((p, i) => {
+    if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number') {
+      throw new ProjectValidationError(`${path}[${i}]`, 'point [x,y] attendu');
+    }
+    return [p[0], p[1]] as [number, number];
+  });
+  return points.length >= 3 ? points : undefined;
+}
+
+function parseShape(r: Reader | undefined, fallback: Shape): Shape {
+  if (!r) return fallback;
+  const shape: Shape = {
+    kind: r.oneOf('kind', SHAPE_KINDS, fallback.kind),
+    x0: r.number('x0', fallback.x0),
+    y0: r.number('y0', fallback.y0),
+    x1: r.number('x1', fallback.x1),
+    y1: r.number('y1', fallback.y1),
+    corner: Math.max(0, r.number('corner', fallback.corner)),
+    sides: Math.min(12, Math.max(3, r.number('sides', fallback.sides))),
+    rotation: r.number('rotation', fallback.rotation),
+  };
+  const points = parsePoints(r.raw('points'), `${r.path}.points`) ?? fallback.points;
+  if (points) shape.points = points;
+  return shape;
+}
+
+function parseCrop(r: Reader | undefined): Shape | undefined {
+  return r ? parseShape(r, defaultShape()) : undefined;
+}
+
+function parseBorder(r: Reader | undefined): Border | undefined {
+  if (!r) return undefined;
+  const fallback = defaultBorder();
+  return {
+    width: Math.max(0, r.number('width', fallback.width)),
+    color: r.string('color', fallback.color),
+    style: r.oneOf('style', BORDER_STYLES, fallback.style),
+  };
+}
+
+function parseMask(r: Reader | undefined): Mask | undefined {
+  if (!r) return undefined;
+  const fallback = defaultMask();
+  const mask: Mask = {
+    kind: r.oneOf('kind', SHAPE_KINDS, fallback.kind),
+    corner: Math.max(0, r.number('corner', fallback.corner)),
+    sides: Math.min(12, Math.max(3, r.number('sides', fallback.sides))),
+    rotation: r.number('rotation', fallback.rotation),
+    mode: r.oneOf('mode', MASK_MODES, fallback.mode),
+  };
+  const points = parsePoints(r.raw('points'), `${r.path}.points`) ?? fallback.points;
+  if (points) mask.points = points;
+  const border = parseBorder(r.child('border')) ?? fallback.border;
+  if (border) mask.border = border;
+  return mask;
+}
+
 function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
   const r = Reader.of(value, path);
   const kind = r.oneOf('kind', LAYER_KINDS);
@@ -256,6 +323,15 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
 
   const motionPath = parseMotionPath(r.child('motionPath'));
   if (motionPath) layer.motionPath = motionPath;
+
+  const crop = parseCrop(r.child('crop'));
+  if (crop) layer.crop = crop;
+
+  const border = parseBorder(r.child('border'));
+  if (border) layer.border = border;
+
+  const mask = parseMask(r.child('mask'));
+  if (mask) layer.mask = mask;
 
   if (kind === 'text') {
     layer.text = parseText(r.child('text'));

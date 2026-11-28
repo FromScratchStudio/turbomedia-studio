@@ -1,5 +1,6 @@
-import { computeLayerState, findAsset, getAudioEffects, type Asset, type Layer, type LayerState, type Project, type Sequence } from '@turbomedia/core';
+import { computeLayerState, findAsset, getAudioEffects, type Asset, type Border, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 
 export type AssetUrlResolver = (asset: Asset) => string;
 
@@ -18,9 +19,74 @@ interface LayerNode {
   path?: { d: string; el: SVGPathElement; length: number } | null;
   /** Racine SVG interne d'un calque « rough » (croquis), synchronisée dans `configure()`. */
   rough?: SVGSVGElement;
+  /** Overlay de bordure (toujours créé, masqué tant qu'aucune bordure n'est définie) : trace la forme de
+   *  recadrage (ou le cadre complet) en SVG plutôt qu'un `border` CSS, pour suivre les formes non rectangulaires. */
+  borderSvg: SVGSVGElement;
+  /** Définition `<mask>` de ce calque (toujours créée, vide tant qu'aucun masque n'est défini). */
+  maskEl: SVGMaskElement;
+  /** Forme et flou du masque, mis en cache pour la mise à jour par image (géométrie/adoucissement
+   *  animables — voir `render()`) sans reconstruire tout le `<mask>` à chaque frame. */
+  maskShapeEl?: SVGGraphicsElement;
+  maskBlur?: SVGFEGaussianBlurElement;
+  /** Overlay de bordure du MASQUE (`Mask.border`, indépendant de `Layer.border`/`borderSvg`) : même
+   *  principe, mais sa géométrie est animable (voir `render()`), contrairement au recadrage statique. */
+  maskBorderSvg: SVGSVGElement;
+  maskBorderShapeEl?: SVGGraphicsElement;
+  /** Dernière géométrie/flou appliqués au masque (évite de réécrire les attributs SVG à l'identique à
+   *  chaque image — chaque écriture force la recomposition du masque par le navigateur, coûteux et
+   *  source de saccades si elle se répète sans raison sur un masque qui n'est en réalité pas animé). */
+  maskGeometryKey?: string;
+}
+
+/** Tag SVG natif le plus précis pour tracer cette forme (rect/ellipse natifs ; polygone sinon). */
+function svgTagFor(kind: Shape['kind']): 'rect' | 'ellipse' | 'polygon' {
+  if (kind === 'circle' || kind === 'ellipse') return 'ellipse';
+  if (kind === 'triangle' || kind === 'diamond' || kind === 'polygon' || kind === 'custom') return 'polygon';
+  return 'rect';
+}
+
+/** Position/dimensionne un élément SVG (`rect`/`ellipse`/`polygon`) sur cette forme, à l'échelle `scale` (1 = %, 0.01 = fraction 0–1). */
+function setShapeGeometry(el: SVGElement, shape: Shape, scale: number): void {
+  const { kind, x0, y0, x1, y1, corner } = shape;
+  const v = (n: number) => String(n * scale);
+  if (kind === 'rect' || kind === 'square') {
+    el.setAttribute('x', v(x0));
+    el.setAttribute('y', v(y0));
+    el.setAttribute('width', v(x1 - x0));
+    el.setAttribute('height', v(y1 - y0));
+    el.setAttribute('rx', v(corner));
+  } else if (kind === 'circle' || kind === 'ellipse') {
+    el.setAttribute('cx', v((x0 + x1) / 2));
+    el.setAttribute('cy', v((y0 + y1) / 2));
+    el.setAttribute('rx', v((x1 - x0) / 2));
+    el.setAttribute('ry', v((y1 - y0) / 2));
+  } else {
+    el.setAttribute(
+      'points',
+      shapeVertices(shape)
+        .map(([x, y]) => `${x * scale},${y * scale}`)
+        .join(' '),
+    );
+  }
+}
+
+/** Motif de tirets (unités non mises à l'échelle, voir `vector-effect: non-scaling-stroke`) ; `undefined` pour un trait plein. */
+function dashArrayFor(style: Border['style'], width: number): string | undefined {
+  if (style === 'dashed') return `${width * 2.2} ${width * 1.6}`;
+  if (style === 'dotted') return `0.01 ${width * 2}`; // avec stroke-linecap:round → pointillés ronds
+  return undefined;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Préfixe unique par instance de `SceneRenderer` pour les `id` SVG du masque (`<mask>`/`<filter>`).
+ * Deux instances peuvent coexister dans le même document (ex. le canevas d'édition ET l'aperçu, ouvert
+ * par-dessus) et rendre la même séquence — donc les mêmes `layer.id` : sans ce préfixe, les `id` (globaux
+ * au document, pas scopés au sous-arbre SVG) entreraient en collision, et `url(#tm-mask-<id>)` résoudrait
+ * vers la définition de l'AUTRE instance (géométrie différente, voire masque vide ou lecture saccadée).
+ */
+let rendererInstanceCounter = 0;
 
 /** Tolérances de resynchronisation des médias (secondes). */
 const DRIFT_WHILE_PLAYING = 0.3;
@@ -64,8 +130,11 @@ export class SceneRenderer {
   private readonly nodes = new Map<string, LayerNode>();
   private readonly audioChains = new Map<string, LayerAudioChain>();
   private readonly pathHost: SVGSVGElement;
+  /** Définitions `<mask>`/`<filter>` des calques masqués, logées dans `pathHost` (jamais peintes, juste référencées par `mask-image: url(#...)`). */
+  private readonly defs: SVGDefsElement;
   private audioContext: AudioContext | null = null;
   private muted = false;
+  private readonly instanceId = `r${++rendererInstanceCounter}`;
 
   constructor(
     host: HTMLElement,
@@ -81,6 +150,9 @@ export class SceneRenderer {
     this.pathHost = host.ownerDocument.createElementNS(SVG_NS, 'svg');
     Object.assign(this.pathHost.style, { position: 'absolute', width: '0', height: '0', overflow: 'hidden' });
     this.stage.appendChild(this.pathHost);
+
+    this.defs = host.ownerDocument.createElementNS(SVG_NS, 'defs') as SVGDefsElement;
+    this.pathHost.appendChild(this.defs);
   }
 
   /** Synchronise les éléments DOM avec les calques (création, mise à jour, suppression). */
@@ -106,6 +178,8 @@ export class SceneRenderer {
       if (!node) {
         node = this.createNode(layer, url, signature);
         this.stage.appendChild(node.el);
+        this.stage.appendChild(node.borderSvg);
+        this.stage.appendChild(node.maskBorderSvg);
         this.nodes.set(layer.id, node);
       }
       node.layer = layer;
@@ -129,6 +203,8 @@ export class SceneRenderer {
       const { style } = node.el;
       if (!state.active) {
         style.display = 'none';
+        node.borderSvg.style.display = 'none';
+        node.maskBorderSvg.style.display = 'none';
         if (node.media && !node.media.paused) node.media.pause();
         continue;
       }
@@ -140,8 +216,33 @@ export class SceneRenderer {
       const x = point?.x ?? state.x;
       const y = point?.y ?? state.y;
       style.transform = `translate(${x}px, ${y}px) rotate(${state.rotation}deg) scale(${state.scale})`;
+      // Les bordures (recadrage et masque) sont des overlays SVG distincts (voir `configureBorder`/
+      // `configureMaskBorder`) : ils mime exactement la position/taille/transform/opacité du calque.
+      this.mirrorOverlayStyle(node.borderSvg, style, Boolean(node.layer.border && node.layer.border.width > 0));
+      this.mirrorOverlayStyle(node.maskBorderSvg, style, Boolean(node.layer.mask?.border && node.layer.mask.border.width > 0));
+      this.updateMaskGeometry(node, state);
       if (node.media) this.syncMedia(node, t, playing, state);
     }
+  }
+
+  /**
+   * Affiche/masque un overlay de bordure et copie la position/taille/transform/opacité du calque.
+   * `display:'block'` explicite quand visible : `.tm-border-overlay` est masqué par défaut via sa
+   * règle CSS (`display:none`, pas juste l'absence de règle) — lui redonner `''` retomberait sur
+   * cette règle, toujours masquée.
+   */
+  private mirrorOverlayStyle(overlay: SVGSVGElement, layerStyle: CSSStyleDeclaration, visible: boolean): void {
+    const o = overlay.style;
+    if (!visible) {
+      o.display = 'none';
+      return;
+    }
+    o.display = 'block';
+    o.width = layerStyle.width;
+    o.height = layerStyle.height;
+    o.opacity = layerStyle.opacity;
+    o.transform = layerStyle.transform;
+    o.zIndex = layerStyle.zIndex;
   }
 
   /** Coupe le son de toutes les pistes (indépendamment du mixeur par calque). */
@@ -234,7 +335,24 @@ export class SceneRenderer {
 
     el.classList.add('tm-layer', `tm-layer--${layer.kind}`);
     el.dataset['layerId'] = layer.id;
-    return { signature, el, media, layer, rough };
+
+    const makeBorderOverlay = (): SVGSVGElement => {
+      const svg = doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+      svg.classList.add('tm-border-overlay');
+      svg.setAttribute('viewBox', '0 0 100 100');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.style.display = 'none';
+      return svg;
+    };
+    const borderSvg = makeBorderOverlay();
+    const maskBorderSvg = makeBorderOverlay();
+
+    const maskEl = doc.createElementNS(SVG_NS, 'mask') as SVGMaskElement;
+    maskEl.id = `tm-mask-${this.instanceId}-${layer.id}`;
+    maskEl.setAttribute('maskContentUnits', 'objectBoundingBox');
+    this.defs.appendChild(maskEl);
+
+    return { signature, el, media, layer, rough, borderSvg, maskEl, maskBorderSvg };
   }
 
   private configure(node: LayerNode, index: number): void {
@@ -263,6 +381,167 @@ export class SceneRenderer {
       });
     }
     if (layer.kind === 'rough' && layer.rough && node.rough) this.configureRough(node.rough, layer.rough);
+
+    this.configureCrop(node);
+    this.configureBorder(node);
+    this.configureMask(node);
+    this.configureMaskBorder(node);
+  }
+
+  /** Recadrage CSS (`clip-path`) à la forme du calque ; sans effet si `layer.crop` est absent. */
+  private configureCrop(node: LayerNode): void {
+    const clip = node.layer.crop ? shapeClipPath(node.layer.crop) : '';
+    node.el.style.clipPath = clip;
+    node.el.style.setProperty('-webkit-clip-path', clip);
+  }
+
+  /**
+   * Construit un élément SVG natif (`rect`/`ellipse`/`polygon` selon la forme) tracé en pointillé non
+   * mis à l'échelle (`vector-effect: non-scaling-stroke`), pour que l'épaisseur reste constante quel
+   * que soit l'étirement du calque — partagé par la bordure de recadrage et celle du masque.
+   */
+  private buildBorderShapeEl(doc: Document, shape: Shape, border: Border): SVGGraphicsElement {
+    const el = doc.createElementNS(SVG_NS, svgTagFor(shape.kind));
+    setShapeGeometry(el, shape, 1);
+    el.setAttribute('fill', 'none');
+    el.setAttribute('stroke', border.color);
+    el.setAttribute('stroke-width', String(border.width));
+    el.setAttribute('vector-effect', 'non-scaling-stroke');
+    el.setAttribute('stroke-linecap', 'round');
+    el.setAttribute('stroke-linejoin', 'round');
+    const dash = dashArrayFor(border.style, border.width);
+    if (dash) el.setAttribute('stroke-dasharray', dash);
+    return el;
+  }
+
+  /**
+   * Reconstruit l'overlay de bordure du RECADRAGE (`Layer.border`). Suit `layer.crop` s'il est défini,
+   * sinon le cadre complet (`FULL_RECT_SHAPE`) — un `border` CSS classique ne suivrait pas une forme
+   * non rectangulaire (il resterait un rectangle, visuellement incohérent avec le recadrage).
+   */
+  private configureBorder(node: LayerNode): void {
+    const { borderSvg, layer } = node;
+    while (borderSvg.lastChild) borderSvg.lastChild.remove();
+    const border = layer.border;
+    if (!border || border.width <= 0) return; // l'affichage/masquage de l'overlay se fait dans render(), selon l'état actif
+    const shape = layer.crop ?? FULL_RECT_SHAPE;
+    borderSvg.appendChild(this.buildBorderShapeEl(borderSvg.ownerDocument, shape, border));
+  }
+
+  /**
+   * Reconstruit l'overlay de bordure du MASQUE (`Mask.border`), indépendante de celle du recadrage.
+   * Contrairement au recadrage, la géométrie du masque est animable : la boîte posée ici (0–100,
+   * repli neutre) est immédiatement remplacée au premier `render()` par `updateMaskGeometry`, qui
+   * garde la référence via `node.maskBorderShapeEl`.
+   */
+  private configureMaskBorder(node: LayerNode): void {
+    const { maskBorderSvg, layer } = node;
+    while (maskBorderSvg.lastChild) maskBorderSvg.lastChild.remove();
+    node.maskBorderShapeEl = undefined;
+    const mask = layer.mask;
+    const border = mask?.border;
+    if (!mask || !border || border.width <= 0) return;
+    const shape: Shape = { kind: mask.kind, x0: 0, y0: 0, x1: 100, y1: 100, corner: mask.corner, sides: mask.sides, rotation: mask.rotation, points: mask.points };
+    const el = this.buildBorderShapeEl(maskBorderSvg.ownerDocument, shape, border);
+    maskBorderSvg.appendChild(el);
+    node.maskBorderShapeEl = el;
+  }
+
+  /**
+   * (Re)construit le squelette statique de la définition `<mask>` du calque (fond + forme + filtre de
+   * flou) et la référence via `mask-image`. `kind`/`mode` ne sont pas animables (`Layer.mask`) : rebâtir
+   * ici, une fois par `setScene()`, suffit. La géométrie de la forme et l'intensité du flou, elles, SONT
+   * animables (`maskX0..maskY1`/`maskFeather`, voir `ANIMATABLE_PROPS`) — `render()` les met à jour à
+   * chaque image via les références `node.maskShapeEl`/`node.maskBlur` conservées ici.
+   * `maskContentUnits="objectBoundingBox"` : la géométrie (fractions 0–1 de la boîte du calque) suit
+   * automatiquement sa taille réelle, même si elle change d'une image à l'autre.
+   *
+   * Le filtre de flou n'est référencé (`filter="url(#...)"`) sur la forme QUE si `maskFeather > 0` à
+   * l'instant courant (voir `updateMaskGeometry`) : lui laisser une référence `filter` permanente, même
+   * avec `stdDeviation="0 0"`, s'est avéré produire un masque qui ne révèle rien dans certains
+   * navigateurs — la région de filtre (`objectBoundingBox`) se calcule mal combinée à la géométrie,
+   * elle-même en `objectBoundingBox` (`maskContentUnits`), de la forme masquée. Un contour net (le cas
+   * le plus courant, « masque classique » sans adoucissement) ne passe donc par aucun filtre.
+   */
+  private configureMask(node: LayerNode): void {
+    const { maskEl, el, layer } = node;
+    while (maskEl.lastChild) maskEl.lastChild.remove();
+    node.maskShapeEl = undefined;
+    node.maskBlur = undefined;
+    node.maskGeometryKey = undefined;
+    const mask = layer.mask;
+    if (!mask) {
+      el.style.maskImage = '';
+      el.style.setProperty('-webkit-mask-image', '');
+      return;
+    }
+    el.style.maskImage = `url(#${maskEl.id})`;
+    el.style.setProperty('-webkit-mask-image', `url(#${maskEl.id})`);
+    const doc = maskEl.ownerDocument;
+
+    // « subtract » : fond révélé (blanc) partout, la forme (noire) découpe l'intérieur.
+    // « reveal » (classique) : rien à poser — hors de la forme est déjà transparent/masqué par défaut.
+    if (mask.mode === 'subtract') {
+      const bg = doc.createElementNS(SVG_NS, 'rect');
+      bg.setAttribute('x', '0');
+      bg.setAttribute('y', '0');
+      bg.setAttribute('width', '1');
+      bg.setAttribute('height', '1');
+      bg.setAttribute('fill', 'white');
+      maskEl.appendChild(bg);
+    }
+
+    const filter = doc.createElementNS(SVG_NS, 'filter');
+    filter.id = `tm-feather-${this.instanceId}-${layer.id}`;
+    filter.setAttribute('x', '-0.5');
+    filter.setAttribute('y', '-0.5');
+    filter.setAttribute('width', '2');
+    filter.setAttribute('height', '2');
+    const blur = doc.createElementNS(SVG_NS, 'feGaussianBlur');
+    blur.setAttribute('stdDeviation', '0 0');
+    filter.appendChild(blur);
+    maskEl.appendChild(filter);
+
+    const shapeEl = doc.createElementNS(SVG_NS, svgTagFor(mask.kind));
+    shapeEl.setAttribute('fill', mask.mode === 'subtract' ? 'black' : 'white');
+    maskEl.appendChild(shapeEl);
+
+    node.maskShapeEl = shapeEl;
+    node.maskBlur = blur;
+  }
+
+  /**
+   * Géométrie/flou du masque à l'instant courant (propriétés animables échantillonnées dans `state`) —
+   * met aussi à jour sa bordure (`maskBorderShapeEl`), qui partage exactement la même forme/boîte.
+   * N'écrit rien dans le DOM si rien n'a changé depuis la dernière image (`maskGeometryKey`) : un
+   * masque statique (l'immense majorité des cas) ne doit coûter qu'une seule recomposition, pas une
+   * par image — la réécrire inutilement à l'identique provoque des saccades visibles à la lecture.
+   */
+  private updateMaskGeometry(node: LayerNode, state: LayerState): void {
+    const { layer, maskShapeEl, maskBlur, maskBorderShapeEl } = node;
+    if (!layer.mask) return;
+    const { kind, corner, sides, rotation } = layer.mask;
+    const key = `${kind}|${state.maskX0}|${state.maskY0}|${state.maskX1}|${state.maskY1}|${corner}|${sides}|${rotation}|${state.maskFeather}|${state.width}|${state.height}`;
+    if (node.maskGeometryKey === key) return;
+    node.maskGeometryKey = key;
+
+    const shape: Shape = { kind, x0: state.maskX0, y0: state.maskY0, x1: state.maskX1, y1: state.maskY1, corner, sides, rotation, points: layer.mask.points };
+    if (maskBorderShapeEl) setShapeGeometry(maskBorderShapeEl, shape, 1);
+    if (!maskShapeEl) return;
+    setShapeGeometry(maskShapeEl, shape, 0.01);
+    if (maskBlur) {
+      // Référence le filtre seulement si un adoucissement est réellement demandé (voir `configureMask`) :
+      // un masque net (le cas courant) ne passe par aucun filtre.
+      const filterId = maskBlur.parentElement?.id;
+      if (state.maskFeather > 0 && filterId) {
+        const width = Math.max(1, state.width);
+        const height = Math.max(1, state.height);
+        maskBlur.setAttribute('stdDeviation', `${state.maskFeather / width} ${state.maskFeather / height}`);
+        maskShapeEl.setAttribute('filter', `url(#${filterId})`);
+      } else {
+        maskShapeEl.removeAttribute('filter');
+      }
+    }
   }
 
   /** Reconstruit le contenu SVG d'un calque « rough » à partir de ses traits (peu coûteux : quelques traits). */
@@ -324,6 +603,9 @@ export class SceneRenderer {
       node.media.load();
     }
     node.path?.el.remove();
+    node.borderSvg.remove();
+    node.maskBorderSvg.remove();
+    node.maskEl.remove();
     node.el.remove();
   }
 

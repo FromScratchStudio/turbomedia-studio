@@ -7,11 +7,14 @@ import {
   type Asset,
   type AssetType,
   type AudioEffects,
+  type Border,
   type Layer,
   type LayerProps,
+  type Mask,
   type Project,
   type RoughContent,
   type Sequence,
+  type Shape,
   type Stage,
   type TextContent,
 } from './types';
@@ -49,7 +52,24 @@ export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATIO
 }
 
 export function defaultLayerProps(stage: Stage): LayerProps {
-  return { x: 0, y: 0, width: stage.width, height: stage.height, rotation: 0, scale: 1, opacity: 1, volume: 1, pan: 0, progress: 0 };
+  return {
+    x: 0,
+    y: 0,
+    width: stage.width,
+    height: stage.height,
+    rotation: 0,
+    scale: 1,
+    opacity: 1,
+    volume: 1,
+    pan: 0,
+    progress: 0,
+    // Géométrie du masque (voir `Mask`) : rentrée de 10 %, comme `defaultShape()`, pour un retour visuel immédiat à l'activation.
+    maskX0: 10,
+    maskY0: 10,
+    maskX1: 90,
+    maskY1: 90,
+    maskFeather: 0,
+  };
 }
 
 /** Effets neutres : chaîne audio inchangée. Point de départ des réglages par piste. */
@@ -62,6 +82,19 @@ export const DEFAULT_AUDIO_EFFECTS: AudioEffects = {
 
 export function getAudioEffects(layer: Layer): AudioEffects {
   return layer.audioEffects ?? DEFAULT_AUDIO_EFFECTS;
+}
+
+/** Forme de départ visible immédiatement (rentrée de 10 %), pour un retour visuel dès l'activation. */
+export function defaultShape(): Shape {
+  return { kind: 'rect', x0: 10, y0: 10, x1: 90, y1: 90, corner: 0, sides: 6, rotation: 0 };
+}
+
+export function defaultBorder(): Border {
+  return { width: 4, color: '#ffffff', style: 'solid' };
+}
+
+export function defaultMask(): Mask {
+  return { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
 }
 
 export const DEFAULT_TEXT: TextContent = {

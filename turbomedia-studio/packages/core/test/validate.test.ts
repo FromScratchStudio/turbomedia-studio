@@ -127,6 +127,144 @@ describe('parseProject', () => {
     expect(parsed.sequences[0]!.layers[0]!.kind).toBe('code');
   });
 
+  it('accepte un recadrage, une bordure et un masque (aller-retour JSON)', () => {
+    const project = createProject({ title: 'Formes' });
+    const asset = { id: 'a1', type: 'image' as const, name: 'logo', src: 'assets/a1.png' };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    layer.crop = { kind: 'circle', x0: 10, y0: 10, x1: 90, y1: 90, corner: 0, sides: 6, rotation: 0 };
+    layer.border = { width: 6, color: '#ff0000', style: 'dashed' };
+    layer.mask = { kind: 'polygon', corner: 0, sides: 5, rotation: 10, mode: 'subtract' };
+    layer.props = { ...layer.props, maskX0: 0, maskY0: 0, maskX1: 100, maskY1: 100, maskFeather: 12 };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.crop).toEqual(layer.crop);
+    expect(parsedLayer.border).toEqual(layer.border);
+    expect(parsedLayer.mask).toEqual(layer.mask);
+    expect(parsedLayer.props.maskX0).toBe(0);
+    expect(parsedLayer.props.maskFeather).toBe(12);
+  });
+
+  it('laisse crop/border/mask absents quand ils ne sont pas définis', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500 }] }],
+    });
+    const layer = parsed.sequences[0]!.layers[0]!;
+    expect(layer.crop).toBeUndefined();
+    expect(layer.border).toBeUndefined();
+    expect(layer.mask).toBeUndefined();
+  });
+
+  it('complète un recadrage et une bordure partiels avec les valeurs de départ', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [
+        {
+          id: 's',
+          duration: 1000,
+          layers: [{ id: 'l', kind: 'text', end: 500, crop: { kind: 'triangle', rotation: 45 }, border: { color: '#00ff00' } }],
+        },
+      ],
+    });
+    const layer = parsed.sequences[0]!.layers[0]!;
+    expect(layer.crop).toEqual({ kind: 'triangle', x0: 10, y0: 10, x1: 90, y1: 90, corner: 0, sides: 6, rotation: 45 });
+    expect(layer.border).toEqual({ width: 4, color: '#00ff00', style: 'solid' });
+  });
+
+  it('complète un masque partiel avec les valeurs de départ (géométrie lue dans `props`)', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { mode: 'subtract' }, props: { maskX0: 5 } }] }],
+    });
+    const layer = parsed.sequences[0]!.layers[0]!;
+    expect(layer.mask).toEqual({ kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'subtract' });
+    expect(layer.props.maskX0).toBe(5);
+    expect(layer.props.maskY0).toBe(10);
+    expect(layer.props.maskFeather).toBe(0);
+  });
+
+  it('accepte un masque « polygone personnalisé » avec ses sommets (aller-retour JSON)', () => {
+    const project = createProject({ title: 'Masque personnalisé' });
+    const asset = { id: 'a1', type: 'image' as const, name: 'logo', src: 'assets/a1.png' };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    layer.mask = { kind: 'custom', corner: 0, sides: 6, rotation: 0, mode: 'reveal', points: [[0, 0], [100, 20], [50, 100]] };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.sequences[0]!.layers[0]!.mask).toEqual(layer.mask);
+  });
+
+  it('accepte une bordure de masque (aller-retour JSON), indépendante de celle du calque', () => {
+    const project = createProject({ title: 'Bordure de masque' });
+    const asset = { id: 'a1', type: 'image' as const, name: 'logo', src: 'assets/a1.png' };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    layer.mask = { kind: 'circle', corner: 0, sides: 6, rotation: 0, mode: 'reveal', border: { width: 5, color: '#00ffff', style: 'dotted' } };
+    layer.border = { width: 2, color: '#ff00ff', style: 'solid' };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.mask?.border).toEqual(layer.mask.border);
+    expect(parsedLayer.border).toEqual(layer.border);
+  });
+
+  it('laisse la bordure de masque absente par défaut (pas de bordure non demandée)', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { mode: 'reveal' } }] }],
+    });
+    expect(parsed.sequences[0]!.layers[0]!.mask?.border).toBeUndefined();
+  });
+
+  it('ignore des sommets invalides (moins de 3 points, ou un point mal formé)', () => {
+    const tooFew = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { kind: 'custom', points: [[0, 0], [1, 1]] } }] }],
+    });
+    expect(tooFew.sequences[0]!.layers[0]!.mask?.points).toBeUndefined();
+
+    expect(() =>
+      parseProject({
+        format: 'turbomedia',
+        version: 1,
+        id: 'p',
+        stage: { width: 100, height: 100 },
+        sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { kind: 'custom', points: [[0, 0], 'nope', [1, 1]] } }] }],
+      }),
+    ).toThrowError(ProjectValidationError);
+  });
+
+  it('borne le nombre de côtés du polygone à [3, 12]', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, crop: { kind: 'polygon', sides: 50 } }] }],
+    });
+    expect(parsed.sequences[0]!.layers[0]!.crop?.sides).toBe(12);
+  });
+
   it('situe précisément l\'erreur', () => {
     const bad = {
       format: 'turbomedia',

@@ -5,9 +5,15 @@ import {
   applyTransitionPreset,
   clearRoughStrokes,
   createLayerForAsset,
+  clearBorder,
+  clearCrop,
+  clearMask,
   createProject,
   createRoughLayer,
   createTextLayer,
+  defaultBorder,
+  defaultMask,
+  defaultShape,
   DEFAULT_AUDIO_EFFECTS,
   moveLayerInTime,
   reorderLayer,
@@ -19,7 +25,11 @@ import {
   toggleKeyframe,
   undoRoughStroke,
   addLayer,
+  setMaskPoints,
   updateAudioEffects,
+  updateBorder,
+  updateCrop,
+  updateMask,
   type Asset,
   type Sequence,
 } from '../src';
@@ -176,6 +186,77 @@ describe('setMotionPath', () => {
   });
 });
 
+describe('updateCrop / clearCrop', () => {
+  it('part de la forme de départ si le calque n\'a pas encore de recadrage', () => {
+    const next = updateCrop(baseLayer, (s) => ({ ...s, kind: 'circle' }));
+    expect(next.crop).toEqual({ ...defaultShape(), kind: 'circle' });
+  });
+
+  it('part du recadrage existant pour les modifications suivantes', () => {
+    const once = updateCrop(baseLayer, (s) => ({ ...s, kind: 'circle' }));
+    const twice = updateCrop(once, (s) => ({ ...s, x0: 20 }));
+    expect(twice.crop?.kind).toBe('circle');
+    expect(twice.crop?.x0).toBe(20);
+  });
+
+  it('retire le recadrage', () => {
+    const withCrop = updateCrop(baseLayer, (s) => s);
+    expect(clearCrop(withCrop).crop).toBeUndefined();
+  });
+});
+
+describe('updateBorder / clearBorder', () => {
+  it('part des valeurs de départ si le calque n\'a pas encore de bordure', () => {
+    const next = updateBorder(baseLayer, (b) => ({ ...b, color: '#ff0000' }));
+    expect(next.border).toEqual({ ...defaultBorder(), color: '#ff0000' });
+  });
+
+  it('retire la bordure', () => {
+    const withBorder = updateBorder(baseLayer, (b) => b);
+    expect(clearBorder(withBorder).border).toBeUndefined();
+  });
+});
+
+describe('updateMask / clearMask', () => {
+  it('part des valeurs de départ (forme imbriquée incluse) si le calque n\'a pas encore de masque', () => {
+    const next = updateMask(baseLayer, (m) => ({ ...m, mode: 'subtract' }));
+    expect(next.mask).toEqual({ ...defaultMask(), mode: 'subtract' });
+  });
+
+  it('modifie le kind sans toucher au mode', () => {
+    const once = updateMask(baseLayer, (m) => ({ ...m, mode: 'subtract' }));
+    const twice = updateMask(once, (m) => ({ ...m, kind: 'diamond' }));
+    expect(twice.mask?.mode).toBe('subtract');
+    expect(twice.mask?.kind).toBe('diamond');
+  });
+
+  it("la géométrie (maskX0..maskFeather) vit dans les props animables, pas dans `Mask`", () => {
+    const withMask = updateMask(baseLayer, (m) => m);
+    expect(withMask.mask).not.toHaveProperty('shape');
+    expect(withMask.mask).not.toHaveProperty('feather');
+    expect(withMask.props.maskX0).toBe(10);
+    expect(withMask.props.maskFeather).toBe(0);
+  });
+
+  it('retire le masque', () => {
+    const withMask = updateMask(baseLayer, (m) => m);
+    expect(clearMask(withMask).mask).toBeUndefined();
+  });
+
+  it('setMaskPoints : force `kind: "custom"` et pose les sommets, même sans masque existant', () => {
+    const points: [number, number][] = [[0, 0], [100, 20], [50, 100]];
+    const next = setMaskPoints(baseLayer, points);
+    expect(next.mask?.kind).toBe('custom');
+    expect(next.mask?.points).toEqual(points);
+  });
+
+  it('setMaskPoints : conserve le mode déjà réglé', () => {
+    const withMode = updateMask(baseLayer, (m) => ({ ...m, mode: 'subtract' }));
+    const next = setMaskPoints(withMode, [[0, 0], [100, 0], [50, 100]]);
+    expect(next.mask?.mode).toBe('subtract');
+  });
+});
+
 describe('calques « rough » (croquis)', () => {
   const rough = createRoughLayer(project.stage, { start: 0, end: 4000 });
 
@@ -249,5 +330,24 @@ describe('transitions prédéfinies', () => {
       [0, -20],
       [600, 0],
     ]);
+  });
+
+  it('masque : iris ouvrant — part du centre de la forme jusqu’à ses bornes actuelles', () => {
+    const layer = applyTransitionPreset(baseLayer, 'mask-iris-in', project.stage);
+    expect(layer.tracks.maskX0?.map((k) => [k.t, k.v])).toEqual([[0, 50], [600, 10]]);
+    expect(layer.tracks.maskX1?.map((k) => [k.t, k.v])).toEqual([[0, 50], [600, 90]]);
+    expect(layer.tracks.maskY0?.map((k) => [k.t, k.v])).toEqual([[0, 50], [600, 10]]);
+    expect(layer.tracks.maskY1?.map((k) => [k.t, k.v])).toEqual([[0, 50], [600, 90]]);
+  });
+
+  it('masque : balayage depuis la gauche — seule la limite droite est animée', () => {
+    const layer = applyTransitionPreset(baseLayer, 'mask-wipe-left', project.stage);
+    expect(layer.tracks.maskX1?.map((k) => [k.t, k.v])).toEqual([[0, 10], [600, 90]]);
+    expect(layer.tracks.maskX0).toBeUndefined();
+  });
+
+  it('masque : contour qui s’adoucit — part net, rejoint un adoucissement visible même si feather était à 0', () => {
+    const layer = applyTransitionPreset(baseLayer, 'mask-feather-in', project.stage);
+    expect(layer.tracks.maskFeather?.map((k) => [k.t, k.v])).toEqual([[0, 0], [600, 40]]);
   });
 });
