@@ -153,6 +153,64 @@ describe('SamplerDialog (montage réel)', () => {
     session.clock.dispose();
   });
 
+  it("l'éditeur de pas permet de régler note, octave et durée pour un pas précis", () => {
+    const session = buildSession();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <SessionProvider session={session}>
+          <SamplerDialog onClose={() => undefined} />
+        </SessionProvider>,
+      );
+    });
+
+    expect(container.querySelector('.sampler__step-editor')).toBeNull();
+
+    const firstStep = container.querySelector<HTMLButtonElement>('.sampler__step')!;
+    act(() => firstStep.click());
+    expect(firstStep.className).toContain('sampler__step--on');
+    expect(firstStep.className).toContain('sampler__step--selected');
+
+    const editor = container.querySelector<HTMLElement>('.sampler__step-editor')!;
+    expect(editor).not.toBeNull();
+    const selects = editor.querySelectorAll<HTMLSelectElement>('select');
+    const [noteSelect, octaveSelect, durationSelect] = selects;
+    expect(noteSelect).toBeDefined();
+    expect(octaveSelect).toBeDefined();
+    expect(durationSelect).toBeDefined();
+
+    // Note → D, octave → 5, durée → 1/2 (8 pas) : le pas doit refléter exactement ces changements.
+    expect(() =>
+      act(() => {
+        noteSelect!.value = 'D';
+        noteSelect!.dispatchEvent(new Event('change', { bubbles: true }));
+      }),
+    ).not.toThrow();
+    expect(() =>
+      act(() => {
+        octaveSelect!.value = '5';
+        octaveSelect!.dispatchEvent(new Event('change', { bubbles: true }));
+      }),
+    ).not.toThrow();
+    expect(() =>
+      act(() => {
+        durationSelect!.value = '8';
+        durationSelect!.dispatchEvent(new Event('change', { bubbles: true }));
+      }),
+    ).not.toThrow();
+    expect(firstStep.className).toContain('sampler__step--long'); // durée > 4 pas → indice visuel
+    expect(firstStep.title).toBe('D5 · 1/2');
+
+    const removeStepButton = Array.from(editor.querySelectorAll('button')).find((b) => b.textContent?.includes('Retirer ce pas'))!;
+    expect(() => act(() => removeStepButton.click())).not.toThrow();
+    expect(firstStep.className).not.toContain('sampler__step--on');
+    expect(container.querySelector('.sampler__step-editor')).toBeNull();
+
+    session.clock.dispose();
+  });
+
   it('la vue MPC affiche 16 pads jouables au clic et au clavier sans lever d\'exception', () => {
     const session = buildSession();
     container = document.createElement('div');
@@ -176,6 +234,41 @@ describe('SamplerDialog (montage réel)', () => {
     // le gestionnaire React ne lit aucune propriété spécifique à PointerEvent.
     expect(() => act(() => pads[0]!.dispatchEvent(new Event('pointerdown', { bubbles: true })))).not.toThrow();
     expect(() => act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2' })))).not.toThrow();
+
+    session.clock.dispose();
+  });
+
+  it("la vue Slicer affiche l'état vide puis tente l'import d'un fichier sans planter (le décodage échoue proprement en jsdom, sans Web Audio)", async () => {
+    const session = buildSession();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <SessionProvider session={session}>
+          <SamplerDialog onClose={() => undefined} />
+        </SessionProvider>,
+      );
+    });
+
+    const slicerTab = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Slicer'))!;
+    act(() => slicerTab.click());
+
+    expect(container.querySelector('.slicer')).not.toBeNull();
+    expect(container.querySelector('.slicer__waveform')).toBeNull(); // pas de source chargée : pas de forme d'onde
+
+    const fileInput = container.querySelector<HTMLInputElement>('.slicer input[type="file"]')!;
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'ambiance.wav', { type: 'audio/wav' });
+    Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve(); // laisse la chaîne de promesses (file.arrayBuffer → decode) se dérouler
+    });
+
+    // Le décodage échoue (jsdom n'a pas de Web Audio) : géré par `notifyError`, pas par une exception
+    // non rattrapée — toujours pas de forme d'onde affichée, le dialogue reste utilisable.
+    expect(container.querySelector('.slicer__waveform')).toBeNull();
 
     session.clock.dispose();
   });

@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { addBar, barCount, clearPattern, createDefaultPads, PAD_COUNT, removeBar, STEPS_PER_BAR, stepDuration, toggleStep } from '../src/services/sampler/pads';
+import { DEFAULT_NOTE } from '../src/services/sampler/notes';
+import {
+  addBar,
+  barCount,
+  clearPattern,
+  clearStep,
+  createDefaultPads,
+  PAD_COUNT,
+  removeBar,
+  setStepDuration,
+  setStepNote,
+  STEPS_PER_BAR,
+  stepDuration,
+  toggleStep,
+} from '../src/services/sampler/pads';
 import { audioBufferToWav, type PcmBuffer } from '../src/services/sampler/wav';
 
 describe('createDefaultPads', () => {
@@ -8,7 +22,7 @@ describe('createDefaultPads', () => {
     expect(pads).toHaveLength(PAD_COUNT);
     expect(pads.slice(0, 6).every((p) => p.source?.kind === 'synth')).toBe(true);
     expect(pads.slice(6).every((p) => p.source === null)).toBe(true);
-    expect(pads.every((p) => p.steps.length === STEPS_PER_BAR && p.steps.every((s) => s === false))).toBe(true);
+    expect(pads.every((p) => p.steps.length === STEPS_PER_BAR && p.steps.every((s) => s === null))).toBe(true);
     expect(barCount(pads)).toBe(1);
   });
 
@@ -28,8 +42,8 @@ describe('addBar / removeBar', () => {
 
   it('conserve les pas déjà posés en ajoutant une mesure', () => {
     const pads = addBar(createDefaultPads().map((p) => toggleStep(p, 2)));
-    expect(pads[0]!.steps[2]).toBe(true);
-    expect(pads[0]!.steps.slice(STEPS_PER_BAR).every((s) => s === false)).toBe(true);
+    expect(pads[0]!.steps[2]).not.toBeNull();
+    expect(pads[0]!.steps.slice(STEPS_PER_BAR).every((s) => s === null)).toBe(true);
   });
 
   it('retire la dernière mesure de tous les pads', () => {
@@ -46,13 +60,54 @@ describe('addBar / removeBar', () => {
 });
 
 describe('toggleStep', () => {
-  it('bascule uniquement le pas visé, sans muter le pad ni le tableau d\'origine', () => {
+  it("active le pas avec une note/durée par défaut, sans muter le pad ni le tableau d'origine", () => {
     const pads = createDefaultPads();
     const pad = pads[0]!;
     const next = toggleStep(pad, 3);
-    expect(next.steps[3]).toBe(true);
-    expect(pad.steps[3]).toBe(false); // immuable
-    expect(toggleStep(next, 3).steps[3]).toBe(false); // bascule à nouveau
+    expect(next.steps[3]).toEqual({ note: DEFAULT_NOTE, duration: 1 });
+    expect(pad.steps[3]).toBeNull(); // immuable
+    expect(toggleStep(next, 3).steps[3]).toBeNull(); // bascule à nouveau : désactive
+  });
+
+  it('les instruments tenus par nature (charley ouvert, basse) ont une durée par défaut plus longue', () => {
+    const pads = createDefaultPads();
+    const hihatOpen = pads[3]!; // préréglé « hihat-open » dans createDefaultPads
+    const bass = pads[5]!; // préréglé « bass »
+    expect(toggleStep(hihatOpen, 0).steps[0]?.duration).toBe(8);
+    expect(toggleStep(bass, 0).steps[0]?.duration).toBe(4);
+  });
+
+  it('les instruments mélodiques (cordes, cuivres, bois, nappe) ont aussi une durée par défaut plus longue qu\'une percussion', () => {
+    const pad = createDefaultPads()[6]!; // pad vide : on lui assigne un instrument
+    const withViolin = toggleStep({ ...pad, source: { kind: 'synth', synth: 'violin' } }, 0);
+    const withPad = toggleStep({ ...pad, source: { kind: 'synth', synth: 'pad' } }, 0);
+    const withPiano = toggleStep({ ...pad, source: { kind: 'synth', synth: 'piano' } }, 0);
+    expect(withViolin.steps[0]?.duration).toBe(4);
+    expect(withPad.steps[0]?.duration).toBe(16); // nappe cinématique : la plus tenue de toutes
+    expect(withPiano.steps[0]?.duration).toBe(2);
+  });
+});
+
+describe('setStepNote / setStepDuration / clearStep', () => {
+  it('modifient uniquement un pas déjà actif', () => {
+    const pad = toggleStep(createDefaultPads()[0]!, 0);
+    const withNote = setStepNote(pad, 0, 'A#3');
+    expect(withNote.steps[0]).toEqual({ note: 'A#3', duration: 1 });
+    const withDuration = setStepDuration(withNote, 0, 8);
+    expect(withDuration.steps[0]).toEqual({ note: 'A#3', duration: 8 });
+  });
+
+  it("n'ont aucun effet sur un pas inactif", () => {
+    const pad = createDefaultPads()[0]!;
+    expect(setStepNote(pad, 0, 'A#3')).toBe(pad);
+    expect(setStepDuration(pad, 0, 8)).toBe(pad);
+  });
+
+  it('clearStep désactive un pas actif et ne fait rien sur un pas déjà inactif', () => {
+    const pad = toggleStep(createDefaultPads()[0]!, 0);
+    expect(clearStep(pad, 0).steps[0]).toBeNull();
+    const untouched = createDefaultPads()[0]!;
+    expect(clearStep(untouched, 0)).toBe(untouched);
   });
 });
 
@@ -60,7 +115,7 @@ describe('clearPattern', () => {
   it('vide tous les pas de tous les pads sans toucher à leur source/volume/nom', () => {
     const pads = createDefaultPads().map((p) => toggleStep(p, 0));
     const cleared = clearPattern(pads);
-    expect(cleared.every((p) => p.steps.every((s) => s === false))).toBe(true);
+    expect(cleared.every((p) => p.steps.every((s) => s === null))).toBe(true);
     expect(cleared.map((p) => p.source)).toEqual(pads.map((p) => p.source));
   });
 

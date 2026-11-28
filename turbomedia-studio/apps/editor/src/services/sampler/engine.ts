@@ -1,5 +1,10 @@
-import { PAD_COUNT, stepDuration, STEPS_PER_BAR, type Pad } from './pads';
+import { DEFAULT_NOTE, semitoneRatio } from './notes';
+import { PAD_COUNT, stepDuration, STEPS_PER_BAR, type Pad, type StepNote } from './pads';
 import { SYNTHS } from './synths';
+
+/** Note/durée utilisées pour l'aperçu immédiat d'un pad (hors séquenceur) : hauteur neutre, durée
+ *  généreuse (une mesure) pour laisser n'importe quel son — y compris une basse tenue — sonner naturellement. */
+const PREVIEW_CELL: StepNote = { note: DEFAULT_NOTE, duration: STEPS_PER_BAR };
 
 function getAudioContextClass(): typeof AudioContext | undefined {
   return window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -36,6 +41,11 @@ export class SamplerEngine {
     return this.timerId !== null;
   }
 
+  /** Contexte audio partagé, exposé pour le slicer (`extractSlice` y a besoin de `createBuffer`). */
+  get context(): BaseAudioContext {
+    return this.ensureContext();
+  }
+
   private ensureContext(): AudioContext {
     if (!this.ctx) {
       const Ctx = getAudioContextClass();
@@ -54,29 +64,55 @@ export class SamplerEngine {
     this.sampleBuffers.set(assetId, await ctx.decodeAudioData(bytes));
   }
 
-  private triggerPad(pad: Pad, time: number): void {
+  /** Décode un fichier audio arbitraire, indépendamment des pads (pour le slicer). */
+  async decode(bytes: ArrayBuffer): Promise<AudioBuffer> {
+    return this.ensureContext().decodeAudioData(bytes);
+  }
+
+  /** Joue un passage précis d'un tampon déjà décodé (aperçu d'une section du slicer, hors pads). */
+  previewRange(buffer: AudioBuffer, startSeconds: number, endSeconds: number, volume = 1): void {
+    const ctx = this.ensureContext();
+    void ctx.resume();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    source.start(ctx.currentTime, startSeconds, Math.max(0.01, endSeconds - startSeconds));
+  }
+
+  private triggerPad(pad: Pad, time: number, cell: StepNote): void {
     if (!pad.source) return;
     const ctx = this.ensureContext();
     const gain = ctx.createGain();
-    gain.gain.value = pad.volume;
+    gain.gain.setValueAtTime(pad.volume, time);
     gain.connect(ctx.destination);
+    const ratio = semitoneRatio(cell.note);
+    const noteDuration = Math.max(0.02, cell.duration * stepDuration(this.getBpm()));
     if (pad.source.kind === 'synth') {
-      SYNTHS[pad.source.synth](ctx, gain, time);
+      SYNTHS[pad.source.synth](ctx, gain, time, ratio, noteDuration);
+      // Garde-fou générique : si le son n'est pas déjà retombé naturellement à cet instant, on le
+      // coupe — sans effet s'il s'est déjà tu plus tôt (la note ne peut jamais être allongée
+      // au-delà de son enveloppe propre, seulement raccourcie).
+      gain.gain.setTargetAtTime(0, time + noteDuration, 0.02);
       return;
     }
     const buffer = this.sampleBuffers.get(pad.source.assetId);
     if (!buffer) return;
     const source = ctx.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = ratio;
     source.connect(gain);
     source.start(time);
+    source.stop(time + noteDuration);
   }
 
-  /** Joue un pad immédiatement (aperçu au clic, hors séquenceur). */
-  preview(pad: Pad): void {
+  /** Joue un pad immédiatement (aperçu au clic, hors séquenceur), à une note/durée précise si fournie. */
+  preview(pad: Pad, cell: StepNote = PREVIEW_CELL): void {
     const ctx = this.ensureContext();
     void ctx.resume();
-    this.triggerPad(pad, ctx.currentTime);
+    this.triggerPad(pad, ctx.currentTime, cell);
   }
 
   private readonly tick = (): void => {
@@ -90,7 +126,8 @@ export class SamplerEngine {
       const step = this.currentStep % totalSteps;
       const time = this.nextStepTime;
       for (let p = 0; p < Math.min(PAD_COUNT, pads.length); p++) {
-        if (pads[p]!.steps[step]) this.triggerPad(pads[p]!, time);
+        const cell = pads[p]!.steps[step];
+        if (cell) this.triggerPad(pads[p]!, time, cell);
       }
       const delay = Math.max(0, (time - ctx.currentTime) * 1000);
       setTimeout(() => this.onStep?.(step), delay);
