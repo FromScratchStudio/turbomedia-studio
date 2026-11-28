@@ -189,6 +189,8 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .selection__handle--ne { right: -5px; top: -5px; cursor: nesw-resize; }
 .selection__handle--sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .selection__handle--se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+.shape-draft { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; pointer-events: none; }
+.shape-draft__box { position: absolute; outline: 2px dashed #fff; background: rgba(255, 255, 255, 0.12); }
 
 /* ─── Inspecteur ─────────────────────────────────────────────────────────── */
 .inspector { border-left: 1px solid var(--border); }

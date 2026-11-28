@@ -12,9 +12,9 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { createSequence, defaultRough, DEFAULT_AUDIO_EFFECTS } from './factory';
+import { createSequence, defaultBorder, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Easing, Layer, Marker, Project, RoughContent, Sequence, Stage } from './types';
+import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Border, Easing, Layer, Marker, Mask, Project, RoughContent, Sequence, Shape, Stage } from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -127,6 +127,38 @@ export function setMotionPath(layer: Layer, d: string | null): Layer {
     return rest;
   }
   return { ...layer, motionPath: { d } };
+}
+
+// ─── Recadrage, bordure, masque ───────────────────────────────────────────────
+
+/** Modifie (ou active, depuis la forme de départ) le recadrage du calque. */
+export function updateCrop(layer: Layer, fn: (shape: Shape) => Shape): Layer {
+  return { ...layer, crop: fn(layer.crop ?? defaultShape()) };
+}
+
+export function clearCrop(layer: Layer): Layer {
+  const { crop, ...rest } = layer;
+  return rest;
+}
+
+/** Modifie (ou active, depuis les valeurs de départ) la bordure du calque. */
+export function updateBorder(layer: Layer, fn: (border: Border) => Border): Layer {
+  return { ...layer, border: fn(layer.border ?? defaultBorder()) };
+}
+
+export function clearBorder(layer: Layer): Layer {
+  const { border, ...rest } = layer;
+  return rest;
+}
+
+/** Modifie (ou active, depuis les valeurs de départ) le masque du calque. */
+export function updateMask(layer: Layer, fn: (mask: Mask) => Mask): Layer {
+  return { ...layer, mask: fn(layer.mask ?? defaultMask()) };
+}
+
+export function clearMask(layer: Layer): Layer {
+  const { mask, ...rest } = layer;
+  return rest;
 }
 
 // ─── Croquis (calques « rough ») ───────────────────────────────────────────────
@@ -359,6 +391,14 @@ export const TRANSITION_PRESETS = {
   'zoom-out-pop': 'Zoom sortant (pop)',
   'rotate-in': 'Rotation entrante',
   'rotate-out': 'Rotation sortante',
+  'mask-iris-in': 'Masque : iris ouvrant',
+  'mask-iris-out': 'Masque : iris fermant',
+  'mask-wipe-left': 'Masque : balayage depuis la gauche',
+  'mask-wipe-right': 'Masque : balayage depuis la droite',
+  'mask-wipe-top': 'Masque : balayage depuis le haut',
+  'mask-wipe-bottom': 'Masque : balayage depuis le bas',
+  'mask-feather-in': 'Masque : contour qui s’adoucit',
+  'mask-feather-out': 'Masque : contour qui se durcit',
 } as const;
 export type TransitionPreset = keyof typeof TRANSITION_PRESETS;
 
@@ -440,5 +480,37 @@ export function applyTransitionPreset(layer: Layer, preset: TransitionPreset, st
       const r = at('rotation', end - span);
       return set(layer, 'rotation', [[end - span, r], [end - 1, r + ROTATE_ANGLE]]);
     }
+    // Les 8 préréglages suivants animent la géométrie du masque (voir `ANIMATABLE_PROPS`) ;
+    // sans effet visible si `layer.mask` n'est pas défini.
+    case 'mask-iris-in': {
+      const cx = (at('maskX0', start) + at('maskX1', start)) / 2;
+      const cy = (at('maskY0', start) + at('maskY1', start)) / 2;
+      let next = set(layer, 'maskX0', [[start, cx], [start + span, at('maskX0', start + span)]]);
+      next = set(next, 'maskY0', [[start, cy], [start + span, at('maskY0', start + span)]]);
+      next = set(next, 'maskX1', [[start, cx], [start + span, at('maskX1', start + span)]]);
+      next = set(next, 'maskY1', [[start, cy], [start + span, at('maskY1', start + span)]]);
+      return next;
+    }
+    case 'mask-iris-out': {
+      const cx = (at('maskX0', end - 1) + at('maskX1', end - 1)) / 2;
+      const cy = (at('maskY0', end - 1) + at('maskY1', end - 1)) / 2;
+      let next = set(layer, 'maskX0', [[end - span, at('maskX0', end - span)], [end - 1, cx]]);
+      next = set(next, 'maskY0', [[end - span, at('maskY0', end - span)], [end - 1, cy]]);
+      next = set(next, 'maskX1', [[end - span, at('maskX1', end - span)], [end - 1, cx]]);
+      next = set(next, 'maskY1', [[end - span, at('maskY1', end - span)], [end - 1, cy]]);
+      return next;
+    }
+    case 'mask-wipe-left':
+      return set(layer, 'maskX1', [[start, at('maskX0', start)], [start + span, at('maskX1', start + span)]]);
+    case 'mask-wipe-right':
+      return set(layer, 'maskX0', [[start, at('maskX1', start)], [start + span, at('maskX0', start + span)]]);
+    case 'mask-wipe-top':
+      return set(layer, 'maskY1', [[start, at('maskY0', start)], [start + span, at('maskY1', start + span)]]);
+    case 'mask-wipe-bottom':
+      return set(layer, 'maskY0', [[start, at('maskY1', start)], [start + span, at('maskY0', start + span)]]);
+    case 'mask-feather-in':
+      return set(layer, 'maskFeather', [[start, 0], [start + span, Math.max(40, at('maskFeather', start + span))]]);
+    case 'mask-feather-out':
+      return set(layer, 'maskFeather', [[end - span, Math.max(40, at('maskFeather', end - span))], [end - 1, 0]]);
   }
 }

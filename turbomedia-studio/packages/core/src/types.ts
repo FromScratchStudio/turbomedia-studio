@@ -47,7 +47,28 @@ export interface AssetReplacement {
 export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
-export const ANIMATABLE_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'scale', 'opacity', 'volume', 'pan', 'progress'] as const;
+/**
+ * `mask*` : géométrie du masque (`Mask`), animable comme les autres propriétés — images clés et
+ * préréglages de transition (iris, balayage, adoucissement…) ; absentes de sens tant que `Layer.mask`
+ * n'est pas défini, mais toujours présentes dans `LayerProps` (comme `volume`/`pan` pour un calque non audio).
+ */
+export const ANIMATABLE_PROPS = [
+  'x',
+  'y',
+  'width',
+  'height',
+  'rotation',
+  'scale',
+  'opacity',
+  'volume',
+  'pan',
+  'progress',
+  'maskX0',
+  'maskY0',
+  'maskX1',
+  'maskY1',
+  'maskFeather',
+] as const;
 export type AnimatableProp = (typeof ANIMATABLE_PROPS)[number];
 export type LayerProps = Record<AnimatableProp, number>;
 
@@ -165,6 +186,62 @@ export interface Layer {
   audioEffects?: AudioEffects;
   /** Trajectoire de mouvement dessinée à la main ; remplace x/y (mais pas rotation/échelle/opacité) tant qu'elle est définie. */
   motionPath?: MotionPath;
+  /** Recadrage à une forme (clip-path) ; absent = pas de recadrage (calque rectangulaire complet). */
+  crop?: Shape;
+  /** Bordure tracée autour du contour visible (sa forme de recadrage si définie, sinon son cadre) ; absente = pas de bordure. */
+  border?: Border;
+  /** Masque par forme (alpha) ; absent = pas de masque. */
+  mask?: Mask;
+}
+
+/** Formes utilisables pour le recadrage (`Layer.crop`) et le masquage (`Mask.shape`) d'un calque. */
+export const SHAPE_KINDS = ['rect', 'square', 'circle', 'ellipse', 'triangle', 'diamond', 'polygon'] as const;
+export type ShapeKind = (typeof SHAPE_KINDS)[number];
+
+/**
+ * Forme géométrique définie par sa boîte englobante (`x0`/`y0`/`x1`/`y1`, % de la largeur/hauteur du
+ * calque, 0–100 ; la rotation de la boîte elle-même suit celle du calque, pas besoin de la dupliquer
+ * ici pour rect/square/circle/ellipse). `corner` (arrondi, % — rect/square), `sides` (nombre de
+ * côtés, 3–12 — polygon) et `rotation` (degrés, propre à la forme — triangle/diamond/polygon)
+ * ne s'appliquent qu'à certains `kind` et sont ignorés sinon.
+ */
+export interface Shape {
+  kind: ShapeKind;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  corner: number;
+  sides: number;
+  rotation: number;
+}
+
+export const BORDER_STYLES = ['solid', 'dashed', 'dotted'] as const;
+export type BorderStyle = (typeof BORDER_STYLES)[number];
+
+/** Bordure tracée autour du contour visible du calque. */
+export interface Border {
+  width: number;
+  color: string;
+  style: BorderStyle;
+}
+
+export const MASK_MODES = ['reveal', 'subtract'] as const;
+export type MaskMode = (typeof MASK_MODES)[number];
+
+/**
+ * Masque par forme : `reveal` (classique, ne montre que l'intérieur) ou `subtract` (découpe
+ * l'intérieur, effet pochoir inversé). Contrairement à `Shape` (utilisée par `Layer.crop`, statique),
+ * la position/taille de la forme (`maskX0`/`maskY0`/`maskX1`/`maskY1`) et son adoucissement
+ * (`maskFeather`) vivent dans `LayerProps`/`Tracks` — animables (images clés, transitions) comme
+ * x/y/opacité. `Mask` ne garde que ce qui n'a pas de sens à animer en continu.
+ */
+export interface Mask {
+  kind: ShapeKind;
+  corner: number;
+  sides: number;
+  rotation: number;
+  mode: MaskMode;
 }
 
 /**

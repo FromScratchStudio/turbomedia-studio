@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { addRoughStroke, computeLayerState, findAsset, setMotionPath, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
+import { addRoughStroke, computeLayerState, findAsset, setMotionPath, updateCrop, updateMask, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
 import { SceneRenderer } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, type StagePoint } from '../components/motionPath';
@@ -30,6 +30,17 @@ function containsPoint(s: LayerState, p: Point): boolean {
   return Math.abs(lx) <= s.width / 2 && Math.abs(ly) <= s.height / 2;
 }
 
+/** Point de scène vers coordonnées locales du calque (origine en haut-à-gauche, rotation/échelle annulées) — pour tracer une forme (crop/masque) alignée sur le calque plutôt que sur l'écran. */
+export function toLayerLocal(s: LayerState, p: Point): Point {
+  const angle = -toRadians(s.rotation);
+  const dx = p.x - (s.x + s.width / 2);
+  const dy = p.y - (s.y + s.height / 2);
+  const scale = s.scale || 1;
+  const lx = (dx * Math.cos(angle) - dy * Math.sin(angle)) / scale;
+  const ly = (dx * Math.sin(angle) + dy * Math.cos(angle)) / scale;
+  return { x: lx + s.width / 2, y: ly + s.height / 2 };
+}
+
 /** Calque visible le plus en avant sous le point. */
 function hitTest(sequence: Sequence, p: Point, t: number): Layer | undefined {
   for (let i = sequence.layers.length - 1; i >= 0; i--) {
@@ -55,7 +66,11 @@ export function StageCanvas() {
   const [loupeActive, setLoupeActive] = useState(false);
   const [pathToolActive, setPathToolActive] = useState(false);
   const [roughToolActive, setRoughToolActive] = useState(false);
+  const [cropToolActive, setCropToolActive] = useState(false);
+  const [maskToolActive, setMaskToolActive] = useState(false);
   const draftPathRef = useRef<SVGPathElement>(null);
+  /** Boîte en cours de tracé (outil recadrage/masque) : `state` figé au départ du geste, `a`/`b` ses deux coins (coordonnées locales du calque, non mises à l'échelle). */
+  const [draftBox, setDraftBox] = useState<{ state: LayerState; a: Point; b: Point } | null>(null);
   const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
   const { width: stageWidth, height: stageHeight } = project.stage;
   const selectedLayer = useEditor(selectLayer);
@@ -130,9 +145,38 @@ export function StageCanvas() {
     );
   };
 
+  /**
+   * Trace une boîte englobante (crop/masque) à la souris ou au doigt, alignée sur le calque (pas sur
+   * l'écran) : les deux coins sont convertis en coordonnées locales du calque dès la capture, pour
+   * rester corrects même si le calque est pivoté/mis à l'échelle. `onCommit` reçoit la boîte en %
+   * (0–100) de la taille du calque, prête pour `Shape`/`maskX0..maskY1`.
+   */
+  const startShapeDraw = (e: ReactPointerEvent<HTMLDivElement>, layer: Layer, onCommit: (box: { x0: number; y0: number; x1: number; y1: number }) => void) => {
+    const state0 = computeLayerState(layer, clock.time);
+    const start = toLayerLocal(state0, toStage(e));
+    setDraftBox({ state: state0, a: start, b: start });
+    startDrag(
+      e,
+      (_dx, _dy, ev) => setDraftBox({ state: state0, a: start, b: toLayerLocal(state0, toStage(ev)) }),
+      (moved, ev) => {
+        setDraftBox(null);
+        if (!moved) return;
+        const end = toLayerLocal(state0, toStage(ev));
+        const width = Math.max(1, state0.width);
+        const height = Math.max(1, state0.height);
+        const x0 = Math.max(0, Math.min(start.x, end.x));
+        const x1 = Math.min(width, Math.max(start.x, end.x));
+        const y0 = Math.max(0, Math.min(start.y, end.y));
+        const y1 = Math.min(height, Math.max(start.y, end.y));
+        if (x1 - x0 < 2 || y1 - y0 < 2) return; // trop petit : probablement un clic accidentel
+        onCommit({ x0: Math.round((x0 / width) * 100), y0: Math.round((y0 / height) * 100), x1: Math.round((x1 / width) * 100), y1: Math.round((y1 / height) * 100) });
+      },
+    );
+  };
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || loupeActive) return;
-    if (pathToolActive || roughToolActive) {
+    if (pathToolActive || roughToolActive || cropToolActive || maskToolActive) {
       if (!selectedLayer || selectedLayer.locked) {
         notify('Sélectionnez un calque (non verrouillé) avant de dessiner', 'error');
         return;
@@ -143,8 +187,15 @@ export function StageCanvas() {
           return;
         }
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d)));
-      } else {
+      } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
+      } else if (cropToolActive) {
+        startShapeDraw(e, selectedLayer, (box) => actions.updateLayer(selectedLayer.id, (l) => updateCrop(l, (s) => ({ ...s, ...box }))));
+      } else {
+        startShapeDraw(e, selectedLayer, (box) => {
+          if (!selectedLayer.mask) actions.updateLayer(selectedLayer.id, (l) => updateMask(l, (m) => m));
+          actions.setValues(selectedLayer.id, { maskX0: box.x0, maskY0: box.y0, maskX1: box.x1, maskY1: box.y1 });
+        });
       }
       return;
     }
@@ -194,6 +245,16 @@ export function StageCanvas() {
     actions.addAssetLayer(asset, toStage(e));
   };
 
+  /** Désactive tous les outils/la loupe (clic dans le vide, ou avant d'en activer un autre). */
+  const clearTools = () => {
+    setLoupeActive(false);
+    setPathToolActive(false);
+    setRoughToolActive(false);
+    setCropToolActive(false);
+    setMaskToolActive(false);
+  };
+  const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive;
+
   return (
     <section className="canvas">
       <div
@@ -204,11 +265,13 @@ export function StageCanvas() {
           store.selectLayer(null);
           setPathToolActive(false);
           setRoughToolActive(false);
+          setCropToolActive(false);
+          setMaskToolActive(false);
         }}
       >
         <div
           ref={frameRef}
-          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}${pathToolActive || roughToolActive ? ' canvas__frame--path' : ''}`}
+          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}${drawToolActive ? ' canvas__frame--path' : ''}`}
           style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
           onPointerDown={onPointerDown}
           onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
@@ -222,6 +285,7 @@ export function StageCanvas() {
               <path ref={draftPathRef} />
             </svg>
           )}
+          {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
@@ -238,9 +302,9 @@ export function StageCanvas() {
           type="button"
           className={loupeActive ? 'active' : ''}
           onClick={() => {
-            setLoupeActive((v) => !v);
-            setPathToolActive(false);
-            setRoughToolActive(false);
+            const next = !loupeActive;
+            clearTools();
+            setLoupeActive(next);
           }}
           title="Loupe : survolez la scène pour vérifier l’alignement précis des éléments"
         >
@@ -251,9 +315,9 @@ export function StageCanvas() {
           className={pathToolActive ? 'active' : ''}
           disabled={!selectedLayer || selectedLayer.locked}
           onClick={() => {
-            setPathToolActive((v) => !v);
-            setLoupeActive(false);
-            setRoughToolActive(false);
+            const next = !pathToolActive;
+            clearTools();
+            setPathToolActive(next);
           }}
           title="Trajectoire : dessinez à la souris ou au doigt le chemin suivi par le calque sélectionné"
         >
@@ -269,13 +333,39 @@ export function StageCanvas() {
           className={roughToolActive ? 'active' : ''}
           disabled={!selectedLayer || selectedLayer.locked || selectedLayer.kind !== 'rough'}
           onClick={() => {
-            setRoughToolActive((v) => !v);
-            setLoupeActive(false);
-            setPathToolActive(false);
+            const next = !roughToolActive;
+            clearTools();
+            setRoughToolActive(next);
           }}
           title="Croquis : esquissez à la souris ou au doigt sur le calque croquis sélectionné"
         >
           ✏️ Croquis
+        </button>
+        <button
+          type="button"
+          className={cropToolActive ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked}
+          onClick={() => {
+            const next = !cropToolActive;
+            clearTools();
+            setCropToolActive(next);
+          }}
+          title="Recadrage : dessinez à la souris ou au doigt la boîte de la forme de recadrage (active/ajuste le recadrage du calque sélectionné)"
+        >
+          ⬚ Recadrage (tracé)
+        </button>
+        <button
+          type="button"
+          className={maskToolActive ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked}
+          onClick={() => {
+            const next = !maskToolActive;
+            clearTools();
+            setMaskToolActive(next);
+          }}
+          title="Masque : dessinez à la souris ou au doigt la boîte de la forme du masque (active/ajuste le masque du calque sélectionné)"
+        >
+          🎭 Masque (tracé)
         </button>
         <span className="muted">
           {stageWidth} × {stageHeight}
@@ -295,6 +385,31 @@ function MotionPathOverlay({ d, zoom, stageWidth, stageHeight }: { d: string; zo
     <svg className="canvas__path-overlay" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
       <path d={d} />
     </svg>
+  );
+}
+
+/**
+ * Boîte en cours de tracé (outil recadrage/masque) : même transform que `SelectionOverlay` (le repère
+ * du calque, figé au départ du geste), avec un rectangle interne positionné dans ce repère local —
+ * reste donc correctement aligné même si le calque est pivoté/mis à l'échelle.
+ */
+function ShapeDraftOverlay({ box, zoom }: { box: { state: LayerState; a: Point; b: Point }; zoom: number }) {
+  const { state: s, a, b } = box;
+  const left = Math.min(a.x, b.x) * zoom;
+  const top = Math.min(a.y, b.y) * zoom;
+  const width = Math.abs(b.x - a.x) * zoom;
+  const height = Math.abs(b.y - a.y) * zoom;
+  return (
+    <div
+      className="shape-draft"
+      style={{
+        width: s.width * zoom,
+        height: s.height * zoom,
+        transform: `translate(${s.x * zoom}px, ${s.y * zoom}px) rotate(${s.rotation}deg) scale(${s.scale})`,
+      }}
+    >
+      <div className="shape-draft__box" style={{ left, top, width, height }} />
+    </div>
   );
 }
 

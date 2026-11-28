@@ -45,6 +45,11 @@ const PROP_LABELS: Record<AnimatableProp, string> = {
   volume: 'Volume',
   pan: 'Pan (balance)',
   progress: 'Progression (trajectoire)',
+  maskX0: 'Masque — gauche',
+  maskY0: 'Masque — haut',
+  maskX1: 'Masque — droite',
+  maskY1: 'Masque — bas',
+  maskFeather: 'Masque — adoucissement',
 };
 
 /** Conversion temps ↔ pixels et magnétisme (tête de lecture, points d'arrêt, bornes). Alt désactive le magnétisme. */

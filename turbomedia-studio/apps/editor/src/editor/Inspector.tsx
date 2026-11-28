@@ -1,5 +1,8 @@
 import {
   applyTransitionPreset,
+  clearBorder,
+  clearCrop,
+  clearMask,
   clearRoughStrokes,
   EASINGS,
   findAsset,
@@ -19,7 +22,10 @@ import {
   TRANSITION_PRESETS,
   undoRoughStroke,
   updateAudioEffects,
+  updateBorder,
+  updateCrop,
   updateMarker,
+  updateMask,
   updateRough,
   type AnimatableProp,
   type Easing,
@@ -33,6 +39,7 @@ import { ASSET_ICONS, formatTime } from '../components/format';
 import { StageFormatPicker } from '../components/StageFormatPicker';
 import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
+import { BorderSection, CropSection, MaskSection } from './ShapeFields';
 
 interface PropSpec {
   prop: AnimatableProp;
@@ -57,12 +64,25 @@ const TRANSFORM_PROPS: PropSpec[] = [
 const VOLUME_PROP: PropSpec = { prop: 'volume', label: 'Volume', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
 const PAN_PROP: PropSpec = { prop: 'pan', label: 'Pan (balance)', step: 5, precision: 0, suffix: '%', min: -1, max: 1, scale: 100 };
 const PROGRESS_PROP: PropSpec = { prop: 'progress', label: 'Progression sur la trajectoire', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
+/** Position et adoucissement du masque (voir `Mask`) : animables comme les autres propriétés, affichés seulement si un masque est actif. */
+const MASK_PROPS: PropSpec[] = [
+  { prop: 'maskX0', label: 'Masque — gauche', step: 1, precision: 0, suffix: '%', min: 0, max: 100 },
+  { prop: 'maskY0', label: 'Masque — haut', step: 1, precision: 0, suffix: '%', min: 0, max: 100 },
+  { prop: 'maskX1', label: 'Masque — droite', step: 1, precision: 0, suffix: '%', min: 0, max: 100 },
+  { prop: 'maskY1', label: 'Masque — bas', step: 1, precision: 0, suffix: '%', min: 0, max: 100 },
+  { prop: 'maskFeather', label: 'Masque — adoucissement', step: 5, precision: 0, suffix: 'px', min: 0, max: 300 },
+];
 
 const TRANSITION_GROUPS: [string, TransitionPreset[]][] = [
   ['Fondus', ['fade-in', 'fade-out', 'cross-fade']],
   ['Glissements', ['slide-in-left', 'slide-in-right', 'slide-in-top', 'slide-in-bottom', 'slide-out-left', 'slide-out-right', 'slide-out-top', 'slide-out-bottom']],
   ['Zoom', ['zoom-in', 'zoom-out', 'zoom-in-pop', 'zoom-out-pop']],
   ['Rotation', ['rotate-in', 'rotate-out']],
+];
+/** Groupe « Masque », ajouté aux transitions seulement si `layer.mask` est défini (sans effet sinon). */
+const MASK_TRANSITION_GROUP: [string, TransitionPreset[]] = [
+  'Masque',
+  ['mask-iris-in', 'mask-iris-out', 'mask-wipe-left', 'mask-wipe-right', 'mask-wipe-top', 'mask-wipe-bottom', 'mask-feather-in', 'mask-feather-out'],
 ];
 
 const EASING_LABELS: Record<Easing, string> = {
@@ -176,6 +196,7 @@ function LayerInspector({ layer }: { layer: Layer }) {
   const props = [
     ...(layer.kind === 'audio' ? [VOLUME_PROP, PAN_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP, PAN_PROP] : TRANSFORM_PROPS),
     ...(layer.motionPath ? [PROGRESS_PROP] : []),
+    ...(layer.mask ? MASK_PROPS : []),
   ];
   const times = keyframeTimes(layer);
   const prevKey = [...times].reverse().find((t) => t < time - 0.5);
@@ -298,8 +319,16 @@ function LayerInspector({ layer }: { layer: Layer }) {
         </Section>
       )}
 
+      {layer.kind !== 'audio' && (
+        <>
+          <CropSection crop={layer.crop} onChange={(fn) => update((l) => updateCrop(l, fn))} onClear={() => update(clearCrop)} />
+          <BorderSection border={layer.border} onChange={(fn) => update((l) => updateBorder(l, fn))} onClear={() => update(clearBorder)} />
+          <MaskSection mask={layer.mask} onChange={(fn) => update((l) => updateMask(l, fn))} onClear={() => update(clearMask)} />
+        </>
+      )}
+
       <Section title="Transitions rapides">
-        {TRANSITION_GROUPS.map(([groupLabel, presets]) => (
+        {[...TRANSITION_GROUPS, ...(layer.mask ? [MASK_TRANSITION_GROUP] : [])].map(([groupLabel, presets]) => (
           <div key={groupLabel} className="button-grid-group">
             <p className="button-grid-group__label">{groupLabel}</p>
             <div className="button-grid">
