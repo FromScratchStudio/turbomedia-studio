@@ -1,5 +1,6 @@
 import {
   applyTransitionPreset,
+  clearRoughStrokes,
   EASINGS,
   findAsset,
   findKeyframe,
@@ -16,11 +17,14 @@ import {
   TEXT_ALIGNS,
   toggleKeyframe,
   TRANSITION_PRESETS,
+  undoRoughStroke,
   updateAudioEffects,
   updateMarker,
+  updateRough,
   type AnimatableProp,
   type Easing,
   type Layer,
+  type RoughContent,
   type TextContent,
   type TransitionPreset,
 } from '@turbomedia/core';
@@ -311,6 +315,15 @@ function LayerInspector({ layer }: { layer: Layer }) {
 
       {layer.kind === 'text' && layer.text && <TextSection text={layer.text} onChange={(patch) => update((l) => ({ ...l, text: { ...l.text!, ...patch } }))} />}
 
+      {layer.kind === 'rough' && layer.rough && (
+        <RoughSection
+          rough={layer.rough}
+          onChange={(patch) => update((l) => updateRough(l, project.stage, (r) => ({ ...r, ...patch })))}
+          onUndo={() => update(undoRoughStroke)}
+          onClear={() => update(clearRoughStrokes)}
+        />
+      )}
+
       <Section title="Comportement">
         {(layer.kind === 'image' || layer.kind === 'video') && (
           <Field label="Ajustement">
@@ -382,6 +395,45 @@ function KeyframeSection({ layer }: { layer: Layer }) {
           Désélectionner
         </button>
       </div>
+    </Section>
+  );
+}
+
+function RoughSection({
+  rough,
+  onChange,
+  onUndo,
+  onClear,
+}: {
+  rough: RoughContent;
+  onChange: (patch: Partial<RoughContent>) => void;
+  onUndo: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <Section title="Croquis">
+      <div className="field-row">
+        <Field label="Couleur du trait">
+          <ColorField value={rough.color} onCommit={(color) => onChange({ color })} />
+        </Field>
+        <Field label="Épaisseur">
+          <NumberField value={rough.strokeWidth} precision={0} min={1} max={40} suffix="px" onCommit={(strokeWidth) => onChange({ strokeWidth })} />
+        </Field>
+      </div>
+      <Field label="Fond">
+        <ColorField value={rough.background} onCommit={(background) => onChange({ background })} />
+      </Field>
+      <div className="button-row">
+        <button type="button" disabled={rough.strokes.length === 0} onClick={onUndo} title="Retirer le dernier trait">
+          ↩ Annuler le trait
+        </button>
+        <button type="button" disabled={rough.strokes.length === 0} onClick={onClear} title="Effacer tous les traits">
+          🗑 Effacer le croquis
+        </button>
+      </div>
+      <p className="hint">
+        Activez l’outil « ✏️ Croquis » dans la barre d’outils de la scène, puis dessinez à la souris ou au doigt. {rough.strokes.length} trait(s).
+      </p>
     </Section>
   );
 }

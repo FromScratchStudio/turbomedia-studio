@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { computeLayerState, findAsset, setMotionPath, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
+import { addRoughStroke, computeLayerState, findAsset, setMotionPath, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
 import { SceneRenderer } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, type StagePoint } from '../components/motionPath';
@@ -54,6 +54,7 @@ export function StageCanvas() {
   const [zoomChoice, setZoomChoice] = useState<'fit' | number>('fit');
   const [loupeActive, setLoupeActive] = useState(false);
   const [pathToolActive, setPathToolActive] = useState(false);
+  const [roughToolActive, setRoughToolActive] = useState(false);
   const draftPathRef = useRef<SVGPathElement>(null);
   const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
   const { width: stageWidth, height: stageHeight } = project.stage;
@@ -112,8 +113,8 @@ export function StageCanvas() {
     draftPathRef.current?.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
   };
 
-  /** Outil trajectoire : capture le tracé à main levée (souris ou doigt) puis le lisse en courbe à la fin du geste. */
-  const startPathDraw = (e: ReactPointerEvent<HTMLDivElement>, layerId: string) => {
+  /** Capture un tracé à main levée (souris ou doigt) puis le lisse en courbe, pour l'outil trajectoire comme pour le croquis. */
+  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string) => void) => {
     const points: StagePoint[] = [toStage(e)];
     updateDraftPath(points);
     startDrag(
@@ -124,19 +125,27 @@ export function StageCanvas() {
       },
       (moved) => {
         updateDraftPath([]);
-        if (moved && points.length >= 2) actions.updateLayer(layerId, (l) => setMotionPath(l, pointsToSmoothPath(points)));
+        if (moved && points.length >= 2) onCommit(pointsToSmoothPath(points));
       },
     );
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || loupeActive) return;
-    if (pathToolActive) {
+    if (pathToolActive || roughToolActive) {
       if (!selectedLayer || selectedLayer.locked) {
-        notify('Sélectionnez un calque (non verrouillé) avant de dessiner sa trajectoire', 'error');
+        notify('Sélectionnez un calque (non verrouillé) avant de dessiner', 'error');
         return;
       }
-      startPathDraw(e, selectedLayer.id);
+      if (roughToolActive) {
+        if (selectedLayer.kind !== 'rough') {
+          notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
+          return;
+        }
+        startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d)));
+      } else {
+        startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
+      }
       return;
     }
     clock.pause();
@@ -194,11 +203,12 @@ export function StageCanvas() {
           if (e.target !== e.currentTarget) return;
           store.selectLayer(null);
           setPathToolActive(false);
+          setRoughToolActive(false);
         }}
       >
         <div
           ref={frameRef}
-          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}${pathToolActive ? ' canvas__frame--path' : ''}`}
+          className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}${pathToolActive || roughToolActive ? ' canvas__frame--path' : ''}`}
           style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
           onPointerDown={onPointerDown}
           onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
@@ -207,7 +217,7 @@ export function StageCanvas() {
           <div ref={hostRef} className="canvas__host" style={{ transform: `scale(${zoom})` }} />
           <SelectionOverlay zoom={zoom} />
           {selectedLayer?.motionPath && <MotionPathOverlay d={selectedLayer.motionPath.d} zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />}
-          {pathToolActive && (
+          {(pathToolActive || roughToolActive) && (
             <svg className="canvas__path-draft" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
               <path ref={draftPathRef} />
             </svg>
@@ -230,6 +240,7 @@ export function StageCanvas() {
           onClick={() => {
             setLoupeActive((v) => !v);
             setPathToolActive(false);
+            setRoughToolActive(false);
           }}
           title="Loupe : survolez la scène pour vérifier l’alignement précis des éléments"
         >
@@ -242,6 +253,7 @@ export function StageCanvas() {
           onClick={() => {
             setPathToolActive((v) => !v);
             setLoupeActive(false);
+            setRoughToolActive(false);
           }}
           title="Trajectoire : dessinez à la souris ou au doigt le chemin suivi par le calque sélectionné"
         >
@@ -252,6 +264,19 @@ export function StageCanvas() {
             ✕ Trajectoire
           </button>
         )}
+        <button
+          type="button"
+          className={roughToolActive ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked || selectedLayer.kind !== 'rough'}
+          onClick={() => {
+            setRoughToolActive((v) => !v);
+            setLoupeActive(false);
+            setPathToolActive(false);
+          }}
+          title="Croquis : esquissez à la souris ou au doigt sur le calque croquis sélectionné"
+        >
+          ✏️ Croquis
+        </button>
         <span className="muted">
           {stageWidth} × {stageHeight}
         </span>

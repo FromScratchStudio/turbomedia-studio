@@ -17,9 +17,10 @@ interface Props {
   onPreview: () => void;
   onExport: () => void;
   onMixer: () => void;
+  onSampler: () => void;
 }
 
-export function TopBar({ onClose, onPreview, onExport, onMixer }: Props) {
+export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler }: Props) {
   const { store, ref, mode, saveNow } = useSession();
   const project = useEditor((s) => s.project);
   const sequence = useEditor(selectSequence);
@@ -118,6 +119,9 @@ export function TopBar({ onClose, onPreview, onExport, onMixer }: Props) {
       </div>
       <button type="button" onClick={onMixer} title="Mixeur audio : niveaux et effets par piste">
         🎚 Mixeur
+      </button>
+      <button type="button" onClick={onSampler} title="Sampleur : séquenceur 16 pads (échantillons ou instruments synthétiques)">
+        🎹 Sampleur
       </button>
       <button type="button" onClick={onPreview} title="Aperçu (Ctrl+Entrée)">
         ▶ Aperçu

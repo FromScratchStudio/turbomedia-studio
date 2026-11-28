@@ -2,6 +2,7 @@ import {
   addLayer,
   addMarker,
   createLayerForAsset,
+  createRoughLayer,
   createTextLayer,
   duplicateLayer,
   mapLayer,
@@ -74,6 +75,10 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
 
     addTextLayer() {
       insertLayer(createTextLayer(store.getState().project.stage, insertionRange()));
+    },
+
+    addRoughLayer() {
+      insertLayer(createRoughLayer(store.getState().project.stage, insertionRange()));
     },
 
     /** Outil lame : coupe le calque en deux à l'instant `t` (vidéo/audio reprennent le média exactement où le premier morceau s'arrête). */

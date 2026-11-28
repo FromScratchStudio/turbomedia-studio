@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createLayerForAsset, createProject, detectAssetType, parseProject, ProjectValidationError } from '../src';
+import { addRoughStroke, createLayerForAsset, createProject, createRoughLayer, detectAssetType, parseProject, ProjectValidationError } from '../src';
 
 describe('parseProject', () => {
   it('accepte un projet créé par la fabrique (aller-retour JSON)', () => {
@@ -88,6 +88,31 @@ describe('parseProject', () => {
     const layer = parsed.sequences[0]!.layers[0]!;
     expect(layer.motionPath).toBeUndefined();
     expect(layer.props.progress).toBe(0);
+  });
+
+  it('accepte un calque « rough » (croquis) et ses traits, aller-retour JSON', () => {
+    const project = createProject({ title: 'Storyboard' });
+    let layer = createRoughLayer(project.stage, { start: 0, end: 3000 });
+    layer = addRoughStroke(layer, project.stage, 'M0,0 L10,10');
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.kind).toBe('rough');
+    expect(parsedLayer.rough?.strokes).toEqual(['M0,0 L10,10']);
+    expect(parsedLayer.rough?.width).toBe(project.stage.width);
+  });
+
+  it('complète un calque « rough » sans contenu avec un croquis vide calé sur la scène', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 200, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'rough', end: 500 }] }],
+    });
+    const layer = parsed.sequences[0]!.layers[0]!;
+    expect(layer.rough).toEqual({ strokes: [], width: 200, height: 100, color: '#ffe066', strokeWidth: 4, background: 'transparent' });
   });
 
   it('accepte un asset « code » (extrait HTML collé, sans fichier)', () => {

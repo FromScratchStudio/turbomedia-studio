@@ -10,6 +10,7 @@ import {
   type Layer,
   type LayerProps,
   type Project,
+  type RoughContent,
   type Sequence,
   type Stage,
   type TextContent,
@@ -121,6 +122,17 @@ export function createTextLayer(stage: Stage, timing: LayerTiming): Layer {
   const height = Math.round(stage.height * 0.2);
   layer.text = { ...DEFAULT_TEXT };
   layer.props = { ...layer.props, x: Math.round((stage.width - width) / 2), y: Math.round((stage.height - height) / 2), width, height };
+  return layer;
+}
+
+/** Croquis vide, plein cadre : `width`/`height` fixent le plan de travail d'origine du dessin. */
+export function defaultRough(stage: Stage): RoughContent {
+  return { strokes: [], width: stage.width, height: stage.height, color: '#ffe066', strokeWidth: 4, background: 'transparent' };
+}
+
+export function createRoughLayer(stage: Stage, timing: LayerTiming): Layer {
+  const layer = baseLayer('Croquis', 'rough', stage, timing);
+  layer.rough = defaultRough(stage);
   return layer;
 }
 

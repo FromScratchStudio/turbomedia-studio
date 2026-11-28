@@ -34,6 +34,7 @@ export function bindShortcuts(session: EditorSession, handlers: { preview: () =>
     else if (e.key === 'Escape') store.selectLayer(null);
     else if (key === 'm') actions.addMarkerAtPlayhead();
     else if (key === 't') actions.addTextLayer();
+    else if (key === 'r') actions.addRoughLayer();
     else if (e.key === 'Home') clock.seek(0);
     else if (e.key === 'End') clock.seek(Number.MAX_SAFE_INTEGER);
     else if (e.key === ',') clock.seek(clock.time - FRAME);
@@ -62,6 +63,7 @@ export const SHORTCUTS: [string, string][] = [
   ['Flèches (+Maj)', 'Déplacer le calque de 1 px (10 px)'],
   ['M', 'Point d’arrêt à la tête de lecture'],
   ['T', 'Nouveau calque texte'],
+  ['R', 'Nouveau calque croquis'],
   [', / .', 'Image précédente / suivante'],
   ['Début / Fin', 'Aller au début / à la fin'],
 ];

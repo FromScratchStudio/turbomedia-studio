@@ -12,9 +12,9 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { createSequence, DEFAULT_AUDIO_EFFECTS } from './factory';
+import { createSequence, defaultRough, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Easing, Layer, Marker, Project, Sequence, Stage } from './types';
+import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Easing, Layer, Marker, Project, RoughContent, Sequence, Stage } from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -127,6 +127,30 @@ export function setMotionPath(layer: Layer, d: string | null): Layer {
     return rest;
   }
   return { ...layer, motionPath: { d } };
+}
+
+// ─── Croquis (calques « rough ») ───────────────────────────────────────────────
+
+/** Modifie le croquis à partir des valeurs neutres si le calque n'en a pas encore (calé sur la scène). */
+export function updateRough(layer: Layer, stage: Stage, fn: (rough: RoughContent) => RoughContent): Layer {
+  return { ...layer, rough: fn(layer.rough ?? defaultRough(stage)) };
+}
+
+/** Ajoute un trait (chemin SVG déjà lissé) au croquis. */
+export function addRoughStroke(layer: Layer, stage: Stage, d: string): Layer {
+  return updateRough(layer, stage, (r) => ({ ...r, strokes: [...r.strokes, d] }));
+}
+
+/** Retire le dernier trait dessiné (annulation rapide pendant un croquis). */
+export function undoRoughStroke(layer: Layer): Layer {
+  if (!layer.rough || layer.rough.strokes.length === 0) return layer;
+  return { ...layer, rough: { ...layer.rough, strokes: layer.rough.strokes.slice(0, -1) } };
+}
+
+/** Efface tous les traits (garde le style : couleur, épaisseur, fond). */
+export function clearRoughStrokes(layer: Layer): Layer {
+  if (!layer.rough) return layer;
+  return { ...layer, rough: { ...layer.rough, strokes: [] } };
 }
 
 // ─── Temporalité des calques ──────────────────────────────────────────────────

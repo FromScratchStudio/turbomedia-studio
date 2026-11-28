@@ -303,6 +303,64 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .mixer__channel .inspector__section { padding: 8px 0; border-bottom: none; }
 .mixer__channel .field-row { gap: 6px; }
 
+/* ─── Sampleur (16 pads) ─────────────────────────────────────────────────── */
+.sampler-dialog { width: min(980px, 100%); }
+.sampler__tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+.sampler__tabs button.active { background: var(--accent-soft); color: var(--accent); }
+.sampler__transport { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.sampler__transport select { width: auto; }
+.sampler__bar-count { min-width: 1.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.sampler__grid { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow: auto; }
+.sampler__row { display: grid; grid-template-columns: 28px 160px 70px 1fr; align-items: center; gap: 8px; padding: 4px 0; }
+.sampler__source { font-size: 12px; }
+.sampler__volume { width: 100%; }
+.sampler__steps { display: flex; gap: 3px; }
+.sampler__step { flex: none; width: 22px; height: 24px; border-radius: 3px; border: 1px solid var(--border); background: var(--bg-elevated); padding: 0; cursor: pointer; }
+.sampler__step--beat { border-left: 2px solid var(--text-muted); }
+.sampler__step--bar { border-left: 2px solid var(--accent); }
+.sampler__step--on { background: var(--accent); border-color: var(--accent); }
+.sampler__step--long { border-bottom: 3px solid var(--text); }
+.sampler__step--selected { outline: 2px solid #fff; outline-offset: 1px; }
+.sampler__step--playing { box-shadow: 0 0 0 2px #fff inset; }
+.sampler__step-editor { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding: 10px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); }
+.sampler__step-editor select { width: auto; }
+
+/* ─── MPC (jeu en direct) ────────────────────────────────────────────────── */
+.mpc__grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; max-width: 560px; margin: 0 auto; }
+.mpc__pad {
+  position: relative; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-elevated); cursor: pointer; user-select: none;
+  touch-action: none; transition: background-color 0.1s, border-color 0.1s;
+}
+.mpc__pad--empty { opacity: 0.55; }
+.mpc__pad--hit { background: var(--accent); border-color: var(--accent); }
+.mpc__pad-key { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.mpc__pad-name { font-size: 12px; text-align: center; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.mpc__pad-load { position: absolute; top: 4px; right: 4px; border: 0; background: transparent; font-size: 13px; padding: 2px; line-height: 1; cursor: pointer; }
+
+/* ─── Slicer (découpage d'un fichier audio en sections) ─────────────────────── */
+.slicer__source { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.slicer__source select { width: auto; }
+.slicer__tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.slicer__waveform { position: relative; height: 90px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); cursor: crosshair; overflow: hidden; margin-bottom: 12px; touch-action: none; }
+.slicer__waveform svg { width: 100%; height: 100%; display: block; }
+.slicer__waveform svg rect { fill: var(--accent); opacity: 0.8; }
+.slicer__marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  margin-left: -5px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.slicer__marker::before { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 0; border-left: 2px dashed #fff; }
+.slicer__marker:hover::before, .slicer__marker:active::before { border-left-color: var(--accent); }
+.slicer__slices { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; }
+.slicer__slice-row { display: grid; grid-template-columns: 90px 170px 28px auto 1fr auto; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.slicer__slice-row select { width: auto; }
+.slicer__slice-name { font-weight: 600; }
+
 /* ─── Enregistrement micro ───────────────────────────────────────────────── */
 .recorder__transport { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
 .recorder__transport-time { font-variant-numeric: tabular-nums; color: var(--text); }

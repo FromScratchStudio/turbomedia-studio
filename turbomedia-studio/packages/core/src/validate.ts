@@ -1,4 +1,4 @@
-import { defaultLayerProps, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
+import { defaultLayerProps, defaultRough, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
@@ -17,6 +17,7 @@ import {
   type Marker,
   type MotionPath,
   type Project,
+  type RoughContent,
   type Sequence,
   type Stage,
   type TextContent,
@@ -204,6 +205,26 @@ function parseMotionPath(r: Reader | undefined): MotionPath | undefined {
   return d ? { d } : undefined;
 }
 
+function parseRough(r: Reader | undefined, stage: Stage): RoughContent {
+  const fallback = defaultRough(stage);
+  if (!r) return fallback;
+  return {
+    strokes: r.array(
+      'strokes',
+      (item, p) => {
+        if (typeof item !== 'string') throw new ProjectValidationError(p, 'chaîne attendue');
+        return item;
+      },
+      fallback.strokes,
+    ),
+    width: r.number('width', fallback.width),
+    height: r.number('height', fallback.height),
+    color: r.string('color', fallback.color),
+    strokeWidth: r.number('strokeWidth', fallback.strokeWidth),
+    background: r.string('background', fallback.background),
+  };
+}
+
 function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
   const r = Reader.of(value, path);
   const kind = r.oneOf('kind', LAYER_KINDS);
@@ -238,6 +259,8 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
 
   if (kind === 'text') {
     layer.text = parseText(r.child('text'));
+  } else if (kind === 'rough') {
+    layer.rough = parseRough(r.child('rough'), stage);
   } else {
     const assetId = r.string('assetId');
     if (!assetIds.has(assetId)) throw new ProjectValidationError(`${path}.assetId`, `asset inconnu « ${assetId} »`);
