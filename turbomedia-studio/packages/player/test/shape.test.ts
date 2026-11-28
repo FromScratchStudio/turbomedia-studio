@@ -68,4 +68,31 @@ describe('shapeVertices', () => {
     expect(rotated).toHaveLength(3);
     expect(rotated).not.toEqual(shapeVertices(shape));
   });
+
+  describe('custom (polygone tracé par l’utilisateur)', () => {
+    it('remet les sommets normalisés (0–100) à l’échelle dans la boîte courante', () => {
+      const shape: Shape = { kind: 'custom', x0: 0, y0: 0, x1: 200, y1: 50, corner: 0, sides: 6, rotation: 0, points: [[0, 0], [100, 100], [50, 50]] };
+      expect(shapeVertices(shape)).toEqual([
+        [0, 0],
+        [200, 50],
+        [100, 25],
+      ]);
+    });
+
+    it('la même forme tracée suit une boîte différente (position ET taille) sans recalculer les sommets', () => {
+      const points: Shape['points'] = [[0, 0], [100, 0], [50, 100]];
+      const small = shapeVertices({ kind: 'custom', x0: 0, y0: 0, x1: 10, y1: 10, corner: 0, sides: 6, rotation: 0, points });
+      const movedAndBigger = shapeVertices({ kind: 'custom', x0: 50, y0: 50, x1: 150, y1: 150, corner: 0, sides: 6, rotation: 0, points });
+      expect(small).toEqual([[0, 0], [10, 0], [5, 10]]);
+      expect(movedAndBigger).toEqual([[50, 50], [150, 50], [100, 150]]);
+    });
+
+    it('se replie sur un rectangle si moins de 3 points sont fournis', () => {
+      expect(shapeVertices({ ...base, kind: 'custom', points: [[0, 0], [1, 1]] })).toEqual(shapeVertices(base));
+    });
+
+    it('se replie sur un rectangle si aucun point n’est fourni', () => {
+      expect(shapeVertices({ ...base, kind: 'custom' })).toEqual(shapeVertices(base));
+    });
+  });
 });

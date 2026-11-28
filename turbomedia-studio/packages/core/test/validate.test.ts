@@ -195,6 +195,39 @@ describe('parseProject', () => {
     expect(layer.props.maskFeather).toBe(0);
   });
 
+  it('accepte un masque « polygone personnalisé » avec ses sommets (aller-retour JSON)', () => {
+    const project = createProject({ title: 'Masque personnalisé' });
+    const asset = { id: 'a1', type: 'image' as const, name: 'logo', src: 'assets/a1.png' };
+    project.assets.push(asset);
+    const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 3000 });
+    layer.mask = { kind: 'custom', corner: 0, sides: 6, rotation: 0, mode: 'reveal', points: [[0, 0], [100, 20], [50, 100]] };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.sequences[0]!.layers[0]!.mask).toEqual(layer.mask);
+  });
+
+  it('ignore des sommets invalides (moins de 3 points, ou un point mal formé)', () => {
+    const tooFew = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { kind: 'custom', points: [[0, 0], [1, 1]] } }] }],
+    });
+    expect(tooFew.sequences[0]!.layers[0]!.mask?.points).toBeUndefined();
+
+    expect(() =>
+      parseProject({
+        format: 'turbomedia',
+        version: 1,
+        id: 'p',
+        stage: { width: 100, height: 100 },
+        sequences: [{ id: 's', duration: 1000, layers: [{ id: 'l', kind: 'text', end: 500, mask: { kind: 'custom', points: [[0, 0], 'nope', [1, 1]] } }] }],
+      }),
+    ).toThrowError(ProjectValidationError);
+  });
+
   it('borne le nombre de côtés du polygone à [3, 12]', () => {
     const parsed = parseProject({
       format: 'turbomedia',

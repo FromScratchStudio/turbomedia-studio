@@ -33,7 +33,7 @@ interface LayerNode {
 /** Tag SVG natif le plus précis pour tracer cette forme (rect/ellipse natifs ; polygone sinon). */
 function svgTagFor(kind: Shape['kind']): 'rect' | 'ellipse' | 'polygon' {
   if (kind === 'circle' || kind === 'ellipse') return 'ellipse';
-  if (kind === 'triangle' || kind === 'diamond' || kind === 'polygon') return 'polygon';
+  if (kind === 'triangle' || kind === 'diamond' || kind === 'polygon' || kind === 'custom') return 'polygon';
   return 'rect';
 }
 
@@ -200,7 +200,10 @@ export class SceneRenderer {
       // position/taille/transform/opacité du calque pour rester collé à lui.
       const bstyle = node.borderSvg.style;
       if (node.layer.border && node.layer.border.width > 0) {
-        bstyle.display = '';
+        // `.tm-border-overlay` est masqué par défaut via sa règle CSS (`display:none`, pas juste
+        // l'absence de règle) : lui redonner `''` ne ferait que retomber sur cette règle, toujours
+        // masquée — il faut une valeur explicite pour la faire gagner sur le style externe.
+        bstyle.display = 'block';
         bstyle.width = style.width;
         bstyle.height = style.height;
         bstyle.opacity = style.opacity;
@@ -455,6 +458,7 @@ export class SceneRenderer {
       corner: layer.mask.corner,
       sides: layer.mask.sides,
       rotation: layer.mask.rotation,
+      points: layer.mask.points,
     };
     setShapeGeometry(maskShapeEl, shape, 0.01);
     if (maskBlur) {

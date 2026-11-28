@@ -21,7 +21,7 @@ function polygonVertices(cx: number, cy: number, rx: number, ry: number, sides: 
  * jamais cette fonction pour leur propre tracé.
  */
 export function shapeVertices(shape: Shape): [number, number][] {
-  const { kind, x0, y0, x1, y1, rotation, sides } = shape;
+  const { kind, x0, y0, x1, y1, rotation, sides, points } = shape;
   const cx = (x0 + x1) / 2;
   const cy = (y0 + y1) / 2;
   const rx = (x1 - x0) / 2;
@@ -29,6 +29,14 @@ export function shapeVertices(shape: Shape): [number, number][] {
   if (kind === 'triangle') return polygonVertices(cx, cy, rx, ry, 3, rotation);
   if (kind === 'diamond') return polygonVertices(cx, cy, rx, ry, 4, rotation);
   if (kind === 'polygon') return polygonVertices(cx, cy, rx, ry, sides, rotation);
+  if (kind === 'custom' && points && points.length >= 3) {
+    // Sommets tracés par l'utilisateur, normalisés (%) dans leur boîte NATURELLE de tracé — remis à
+    // l'échelle dans la boîte courante (`x0..y1`, animable/transitionnable) : la forme propre reste
+    // figée, mais sa position/taille d'ensemble suit comme toute autre forme de masque.
+    const w = x1 - x0;
+    const h = y1 - y0;
+    return points.map(([px, py]) => [x0 + (px / 100) * w, y0 + (py / 100) * h]);
+  }
   return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 }
 

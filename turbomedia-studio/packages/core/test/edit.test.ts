@@ -25,6 +25,7 @@ import {
   toggleKeyframe,
   undoRoughStroke,
   addLayer,
+  setMaskPoints,
   updateAudioEffects,
   updateBorder,
   updateCrop,
@@ -240,6 +241,19 @@ describe('updateMask / clearMask', () => {
   it('retire le masque', () => {
     const withMask = updateMask(baseLayer, (m) => m);
     expect(clearMask(withMask).mask).toBeUndefined();
+  });
+
+  it('setMaskPoints : force `kind: "custom"` et pose les sommets, même sans masque existant', () => {
+    const points: [number, number][] = [[0, 0], [100, 20], [50, 100]];
+    const next = setMaskPoints(baseLayer, points);
+    expect(next.mask?.kind).toBe('custom');
+    expect(next.mask?.points).toEqual(points);
+  });
+
+  it('setMaskPoints : conserve le mode déjà réglé', () => {
+    const withMode = updateMask(baseLayer, (m) => ({ ...m, mode: 'subtract' }));
+    const next = setMaskPoints(withMode, [[0, 0], [100, 0], [50, 100]]);
+    expect(next.mask?.mode).toBe('subtract');
   });
 });
 

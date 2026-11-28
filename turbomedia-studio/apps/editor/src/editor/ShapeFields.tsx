@@ -9,7 +9,10 @@ const SHAPE_LABELS: Record<ShapeKind, string> = {
   triangle: 'Triangle',
   diamond: 'Losange',
   polygon: 'Polygone',
+  custom: 'Polygone personnalisé (tracé)',
 };
+/** `custom` n'est proposé que pour le masque — le recadrage n'a pas (encore) d'outil de tracé point par point. */
+const CROP_SHAPE_KINDS = SHAPE_KINDS.filter((k) => k !== 'custom');
 
 const BORDER_STYLE_LABELS: Record<BorderStyle, string> = { solid: 'Plein', dashed: 'Tirets', dotted: 'Pointillés' };
 
@@ -30,14 +33,22 @@ interface ShapeKindLike {
  * recadrage et le masque. Leur géométrie de position diffère en revanche : statique (`x0`/`y0`/`x1`/`y1`
  * ci-dessous) pour le recadrage, animable (table « Animation » de l'inspecteur) pour le masque.
  */
-function ShapeKindFields<T extends ShapeKindLike>({ value, onChange }: { value: T; onChange: (fn: (v: T) => T) => void }) {
+function ShapeKindFields<T extends ShapeKindLike>({
+  value,
+  onChange,
+  kinds = CROP_SHAPE_KINDS,
+}: {
+  value: T;
+  onChange: (fn: (v: T) => T) => void;
+  kinds?: readonly ShapeKind[];
+}) {
   const roundShaped = value.kind === 'rect' || value.kind === 'square';
   const rotatable = value.kind === 'triangle' || value.kind === 'diamond' || value.kind === 'polygon';
   return (
     <>
       <Field label="Forme">
         <select value={value.kind} onChange={(e) => onChange((v) => ({ ...v, kind: e.target.value as ShapeKind }))}>
-          {SHAPE_KINDS.map((k) => (
+          {kinds.map((k) => (
             <option key={k} value={k}>
               {SHAPE_LABELS[k]}
             </option>
@@ -185,11 +196,19 @@ export function MaskSection({
               ))}
             </select>
           </Field>
-          <ShapeKindFields value={mask} onChange={onChange} />
-          <p className="hint">
-            Position et adoucissement du contour (« Masque — … ») se règlent et s’animent (images clés, transitions) dans la section « Animation »
-            ci-dessus — ou en dessinant la boîte à la souris/au doigt avec l’outil « 🎭 Masque (tracé) » de la barre d’outils de la scène.
-          </p>
+          <ShapeKindFields value={mask} onChange={onChange} kinds={SHAPE_KINDS} />
+          {mask.kind === 'custom' ? (
+            <p className="hint">
+              {mask.points ? `Polygone tracé (${mask.points.length} sommets).` : 'Aucun polygone tracé encore.'} Utilisez l’outil « 🎭 Masque (tracé) » de la barre
+              d’outils de la scène : cliquez chaque sommet, puis double-cliquez (ou Entrée) pour terminer. Seule la position/taille d’ensemble (section «
+              Animation » ci-dessus) est animable — pas les sommets un par un.
+            </p>
+          ) : (
+            <p className="hint">
+              Position et adoucissement du contour (« Masque — … ») se règlent et s’animent (images clés, transitions) dans la section « Animation »
+              ci-dessus — ou en dessinant la boîte à la souris/au doigt avec l’outil « 🎭 Masque (tracé) » de la barre d’outils de la scène.
+            </p>
+          )}
           <button type="button" onClick={onClear}>
             Retirer le masque
           </button>

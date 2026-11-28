@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createLayerForAsset, createProject } from '@turbomedia/core';
-import { SceneRenderer } from '../src';
+import { injectPlayerStyles, SceneRenderer } from '../src';
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
 
 function setup() {
+  // Injecte la vraie feuille de style (comme `main.tsx` le fait une fois au démarrage) : indispensable
+  // pour que `getComputedStyle` révèle un bug où l'affichage retombe sur une règle CSS `display:none`
+  // au lieu d'un style en ligne absent — `el.style.display` seul ne l'aurait pas détecté.
+  injectPlayerStyles(document);
   const project = createProject({ title: 'Formes', width: 800, height: 600 });
   const sequence = project.sequences[0]!;
   sequence.duration = 2000;
@@ -12,6 +20,7 @@ function setup() {
   const layer = createLayerForAsset(asset, project.stage, { start: 0, end: 2000 });
   sequence.layers.push(layer);
   const host = document.createElement('div');
+  document.body.appendChild(host); // `getComputedStyle` n'applique les règles CSS que sur un élément attaché au document
   const renderer = new SceneRenderer(host, { mode: 'editor', resolveUrl: () => '' });
   return { project, sequence, layer, host, renderer };
 }
@@ -41,7 +50,10 @@ describe('SceneRenderer — bordure', () => {
     renderer.setScene(project, sequence);
     renderer.render(0, false);
     const svg = host.querySelector<SVGSVGElement>('.tm-border-overlay')!;
-    expect(svg.style.display).toBe('');
+    // `getComputedStyle` (pas `svg.style.display`) : la règle CSS `.tm-border-overlay{display:none}`
+    // doit être explicitement vaincue par un style en ligne non vide — un `display:''` retomberait
+    // silencieusement sur cette règle et resterait invisible (bug corrigé ici).
+    expect(getComputedStyle(svg).display).not.toBe('none');
     const rect = svg.querySelector('rect')!;
     expect(rect.getAttribute('stroke')).toBe('#ff0000');
     expect(rect.getAttribute('stroke-width')).toBe('6');
@@ -65,7 +77,7 @@ describe('SceneRenderer — bordure', () => {
     renderer.setScene(project, sequence);
     renderer.render(0, false);
     const svg = host.querySelector<SVGSVGElement>('.tm-border-overlay')!;
-    expect(svg.style.display).toBe('none');
+    expect(getComputedStyle(svg).display).toBe('none');
     expect(svg.querySelector('rect, ellipse, polygon')).toBeNull();
   });
 });
@@ -143,5 +155,29 @@ describe('SceneRenderer — masque', () => {
     renderer.render(1000, false);
     const widthAtEnd = rect.getAttribute('width');
     expect(widthAtStart).not.toBe(widthAtEnd);
+  });
+
+  it('polygone personnalisé : rendu en <polygon>, sommets remis à l’échelle dans maskX0..maskY1', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'custom', corner: 0, sides: 6, rotation: 0, mode: 'reveal', points: [[0, 0], [100, 0], [50, 100]] };
+    layer.props = { ...layer.props, maskX0: 0, maskY0: 0, maskX1: 50, maskY1: 50 };
+    renderer.setScene(project, sequence);
+    renderer.render(0, false);
+    const polygon = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('polygon')!;
+    expect(polygon.getAttribute('points')).toBe('0,0 0.5,0 0.25,0.5');
+  });
+
+  it('polygone personnalisé : la boîte (maskX0..maskY1) reste animable — la forme suit une transition de position/taille', () => {
+    const { project, sequence, layer, host, renderer } = setup();
+    layer.mask = { kind: 'custom', corner: 0, sides: 6, rotation: 0, mode: 'reveal', points: [[0, 0], [100, 0], [50, 100]] };
+    layer.tracks = { ...layer.tracks, maskX1: [{ t: 0, v: 20, ease: 'linear' }, { t: 1000, v: 100, ease: 'linear' }] };
+    renderer.setScene(project, sequence);
+    const polygon = host.querySelector<SVGMaskElement>(`#tm-mask-${layer.id}`)!.querySelector('polygon')!;
+
+    renderer.render(0, false);
+    const pointsAtStart = polygon.getAttribute('points');
+    renderer.render(1000, false);
+    const pointsAtEnd = polygon.getAttribute('points');
+    expect(pointsAtStart).not.toBe(pointsAtEnd);
   });
 });

@@ -161,6 +161,11 @@ export function clearMask(layer: Layer): Layer {
   return rest;
 }
 
+/** Définit les sommets d'un masque « polygone personnalisé » tracé à la main (force `kind: 'custom'`). */
+export function setMaskPoints(layer: Layer, points: [number, number][]): Layer {
+  return updateMask(layer, (m) => ({ ...m, kind: 'custom', points }));
+}
+
 // ─── Croquis (calques « rough ») ───────────────────────────────────────────────
 
 /** Modifie le croquis à partir des valeurs neutres si le calque n'en a pas encore (calé sur la scène). */

@@ -194,8 +194,13 @@ export interface Layer {
   mask?: Mask;
 }
 
-/** Formes utilisables pour le recadrage (`Layer.crop`) et le masquage (`Mask.shape`) d'un calque. */
-export const SHAPE_KINDS = ['rect', 'square', 'circle', 'ellipse', 'triangle', 'diamond', 'polygon'] as const;
+/**
+ * Formes utilisables pour le recadrage (`Layer.crop`) et le masquage (`Mask`) d'un calque.
+ * `custom` : polygone tracé point par point à la souris/au doigt (voir `points`), pas une forme
+ * régulière — n'est proposé par l'éditeur que pour le masque, mais reste un `ShapeKind` valide pour
+ * `Shape` (recadrage) afin de ne pas dupliquer le type.
+ */
+export const SHAPE_KINDS = ['rect', 'square', 'circle', 'ellipse', 'triangle', 'diamond', 'polygon', 'custom'] as const;
 export type ShapeKind = (typeof SHAPE_KINDS)[number];
 
 /**
@@ -204,6 +209,10 @@ export type ShapeKind = (typeof SHAPE_KINDS)[number];
  * ici pour rect/square/circle/ellipse). `corner` (arrondi, % — rect/square), `sides` (nombre de
  * côtés, 3–12 — polygon) et `rotation` (degrés, propre à la forme — triangle/diamond/polygon)
  * ne s'appliquent qu'à certains `kind` et sont ignorés sinon.
+ * `points` (`kind: 'custom'` uniquement) : sommets du polygone tracé par l'utilisateur, normalisés
+ * en % (0–100) dans la boîte englobante NATURELLE du tracé (pas celle, animable, de `x0..y1`) — au
+ * rendu, ils sont remis à l'échelle dans `x0..y1` courants, ce qui permet d'animer/transitionner un
+ * polygone personnalisé en position/taille (mais pas sommet par sommet).
  */
 export interface Shape {
   kind: ShapeKind;
@@ -214,6 +223,7 @@ export interface Shape {
   corner: number;
   sides: number;
   rotation: number;
+  points?: [number, number][];
 }
 
 export const BORDER_STYLES = ['solid', 'dashed', 'dotted'] as const;
@@ -234,7 +244,10 @@ export type MaskMode = (typeof MASK_MODES)[number];
  * l'intérieur, effet pochoir inversé). Contrairement à `Shape` (utilisée par `Layer.crop`, statique),
  * la position/taille de la forme (`maskX0`/`maskY0`/`maskX1`/`maskY1`) et son adoucissement
  * (`maskFeather`) vivent dans `LayerProps`/`Tracks` — animables (images clés, transitions) comme
- * x/y/opacité. `Mask` ne garde que ce qui n'a pas de sens à animer en continu.
+ * x/y/opacité. `Mask` ne garde que ce qui n'a pas de sens à animer en continu — y compris `points`
+ * (`kind: 'custom'`), les sommets du polygone tracé (même convention que `Shape.points`) : leur forme
+ * propre reste figée, mais la boîte `maskX0..maskY1` dans laquelle ils sont remis à l'échelle au
+ * rendu reste animable, donc transitionnable en position/taille comme les autres formes de masque.
  */
 export interface Mask {
   kind: ShapeKind;
@@ -242,6 +255,7 @@ export interface Mask {
   sides: number;
   rotation: number;
   mode: MaskMode;
+  points?: [number, number][];
 }
 
 /**

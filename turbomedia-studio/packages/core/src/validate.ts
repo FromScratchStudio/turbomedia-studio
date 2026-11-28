@@ -231,9 +231,22 @@ function parseRough(r: Reader | undefined, stage: Stage): RoughContent {
   };
 }
 
+/** Sommets `[x,y]` (% 0–100) d'un polygone personnalisé (`kind: 'custom'`) ; `undefined` si absent ou invalide (moins de 3 points). */
+function parsePoints(raw: unknown, path: string): [number, number][] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new ProjectValidationError(path, 'tableau de points [x,y] attendu');
+  const points = raw.map((p, i) => {
+    if (!Array.isArray(p) || p.length !== 2 || typeof p[0] !== 'number' || typeof p[1] !== 'number') {
+      throw new ProjectValidationError(`${path}[${i}]`, 'point [x,y] attendu');
+    }
+    return [p[0], p[1]] as [number, number];
+  });
+  return points.length >= 3 ? points : undefined;
+}
+
 function parseShape(r: Reader | undefined, fallback: Shape): Shape {
   if (!r) return fallback;
-  return {
+  const shape: Shape = {
     kind: r.oneOf('kind', SHAPE_KINDS, fallback.kind),
     x0: r.number('x0', fallback.x0),
     y0: r.number('y0', fallback.y0),
@@ -243,6 +256,9 @@ function parseShape(r: Reader | undefined, fallback: Shape): Shape {
     sides: Math.min(12, Math.max(3, r.number('sides', fallback.sides))),
     rotation: r.number('rotation', fallback.rotation),
   };
+  const points = parsePoints(r.raw('points'), `${r.path}.points`) ?? fallback.points;
+  if (points) shape.points = points;
+  return shape;
 }
 
 function parseCrop(r: Reader | undefined): Shape | undefined {
@@ -262,13 +278,16 @@ function parseBorder(r: Reader | undefined): Border | undefined {
 function parseMask(r: Reader | undefined): Mask | undefined {
   if (!r) return undefined;
   const fallback = defaultMask();
-  return {
+  const mask: Mask = {
     kind: r.oneOf('kind', SHAPE_KINDS, fallback.kind),
     corner: Math.max(0, r.number('corner', fallback.corner)),
     sides: Math.min(12, Math.max(3, r.number('sides', fallback.sides))),
     rotation: r.number('rotation', fallback.rotation),
     mode: r.oneOf('mode', MASK_MODES, fallback.mode),
   };
+  const points = parsePoints(r.raw('points'), `${r.path}.points`) ?? fallback.points;
+  if (points) mask.points = points;
+  return mask;
 }
 
 function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {

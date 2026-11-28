@@ -191,6 +191,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .selection__handle--se { right: -5px; bottom: -5px; cursor: nwse-resize; }
 .shape-draft { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; pointer-events: none; }
 .shape-draft__box { position: absolute; outline: 2px dashed #fff; background: rgba(255, 255, 255, 0.12); }
+.shape-draft__polygon { position: absolute; left: 0; top: 0; overflow: visible; }
+.shape-draft__polygon polyline { fill: rgba(255, 255, 255, 0.12); stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.shape-draft__polygon circle { fill: #fff; }
 
 /* ─── Inspecteur ─────────────────────────────────────────────────────────── */
 .inspector { border-left: 1px solid var(--border); }

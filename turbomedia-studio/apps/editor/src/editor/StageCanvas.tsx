@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { addRoughStroke, computeLayerState, findAsset, setMotionPath, updateCrop, updateMask, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
+import { addRoughStroke, computeLayerState, findAsset, setMaskPoints, setMotionPath, updateCrop, updateMask, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
 import { SceneRenderer } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, type StagePoint } from '../components/motionPath';
@@ -71,6 +71,8 @@ export function StageCanvas() {
   const draftPathRef = useRef<SVGPathElement>(null);
   /** Boîte en cours de tracé (outil recadrage/masque) : `state` figé au départ du geste, `a`/`b` ses deux coins (coordonnées locales du calque, non mises à l'échelle). */
   const [draftBox, setDraftBox] = useState<{ state: LayerState; a: Point; b: Point } | null>(null);
+  /** Polygone personnalisé (masque « custom ») en cours de tracé : un clic par sommet, `cursor` pour l'aperçu du segment courant. */
+  const [polygonDraft, setPolygonDraft] = useState<{ state: LayerState; points: Point[]; cursor: Point | null } | null>(null);
   const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
   const { width: stageWidth, height: stageHeight } = project.stage;
   const selectedLayer = useEditor(selectLayer);
@@ -174,6 +176,58 @@ export function StageCanvas() {
     );
   };
 
+  /**
+   * Un sommet (seuil ~3px en coordonnées locales) de moins entre deux clics trop rapprochés — absorbe
+   * les deux `pointerdown` qu'un double-clic produit avant son propre événement `dblclick`.
+   */
+  const dedupePoints = (points: Point[]): Point[] => points.filter((p, i) => i === 0 || Math.hypot(p.x - points[i - 1]!.x, p.y - points[i - 1]!.y) > 3);
+
+  /** Ajoute un sommet au polygone personnalisé en cours de tracé (un clic = un sommet, pas de glisser). */
+  const addPolygonPoint = (e: ReactPointerEvent<HTMLDivElement>, layer: Layer) => {
+    setPolygonDraft((draft) => {
+      const state = draft?.state ?? computeLayerState(layer, clock.time);
+      const point = toLayerLocal(state, toStage(e));
+      return { state, points: [...(draft?.points ?? []), point], cursor: null };
+    });
+  };
+
+  /** Termine le polygone (≥ 3 sommets) : sommets normalisés (0–100) dans leur propre boîte, posés sur le masque ; `maskX0..maskY1` calés sur cette même boîte. */
+  const finishPolygon = () => {
+    const draft = polygonDraft;
+    setPolygonDraft(null);
+    const points = draft && dedupePoints(draft.points);
+    if (!points || points.length < 3 || !selectedLayer) return;
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    const w = Math.max(1, maxX - minX);
+    const h = Math.max(1, maxY - minY);
+    const normalized: [number, number][] = points.map((p) => [((p.x - minX) / w) * 100, ((p.y - minY) / h) * 100]);
+    actions.updateLayer(selectedLayer.id, (l) => setMaskPoints(l, normalized));
+    actions.setValues(selectedLayer.id, {
+      maskX0: Math.round((minX / draft.state.width) * 100),
+      maskY0: Math.round((minY / draft.state.height) * 100),
+      maskX1: Math.round((maxX / draft.state.width) * 100),
+      maskY1: Math.round((maxY / draft.state.height) * 100),
+    });
+  };
+
+  useEffect(() => {
+    if (!polygonDraft) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.tagName?.match(/^(INPUT|TEXTAREA|SELECT)$/);
+      if (typing) return;
+      if (e.key === 'Enter') finishPolygon();
+      else if (e.key === 'Escape') setPolygonDraft(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [polygonDraft]);
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || loupeActive) return;
     if (pathToolActive || roughToolActive || cropToolActive || maskToolActive) {
@@ -191,6 +245,8 @@ export function StageCanvas() {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
       } else if (cropToolActive) {
         startShapeDraw(e, selectedLayer, (box) => actions.updateLayer(selectedLayer.id, (l) => updateCrop(l, (s) => ({ ...s, ...box }))));
+      } else if (selectedLayer.mask?.kind === 'custom') {
+        addPolygonPoint(e, selectedLayer);
       } else {
         startShapeDraw(e, selectedLayer, (box) => {
           if (!selectedLayer.mask) actions.updateLayer(selectedLayer.id, (l) => updateMask(l, (m) => m));
@@ -252,6 +308,7 @@ export function StageCanvas() {
     setRoughToolActive(false);
     setCropToolActive(false);
     setMaskToolActive(false);
+    setPolygonDraft(null);
   };
   const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive;
 
@@ -267,6 +324,7 @@ export function StageCanvas() {
           setRoughToolActive(false);
           setCropToolActive(false);
           setMaskToolActive(false);
+          setPolygonDraft(null);
         }}
       >
         <div
@@ -274,6 +332,12 @@ export function StageCanvas() {
           className={`canvas__frame${loupeActive ? ' canvas__frame--loupe' : ''}${drawToolActive ? ' canvas__frame--path' : ''}`}
           style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
           onPointerDown={onPointerDown}
+          onPointerMove={(e) => {
+            if (!polygonDraft) return;
+            const cursor = toLayerLocal(polygonDraft.state, toStage(e));
+            setPolygonDraft((d) => d && { ...d, cursor });
+          }}
+          onDoubleClick={() => polygonDraft && finishPolygon()}
           onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
           onDrop={onDrop}
         >
@@ -286,6 +350,7 @@ export function StageCanvas() {
             </svg>
           )}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
+          {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
@@ -363,10 +428,20 @@ export function StageCanvas() {
             clearTools();
             setMaskToolActive(next);
           }}
-          title="Masque : dessinez à la souris ou au doigt la boîte de la forme du masque (active/ajuste le masque du calque sélectionné)"
+          title="Masque : dessinez à la souris ou au doigt la boîte de la forme du masque — ou, si la forme est « Polygone personnalisé », cliquez chaque sommet puis double-cliquez/Entrée pour terminer"
         >
           🎭 Masque (tracé)
         </button>
+        {polygonDraft && (
+          <>
+            <button type="button" disabled={polygonDraft.points.length < 3} onClick={finishPolygon} title="Terminer le polygone (Entrée)">
+              ✓ Terminer ({polygonDraft.points.length} pts)
+            </button>
+            <button type="button" onClick={() => setPolygonDraft(null)} title="Annuler le tracé (Échap)">
+              ✕ Annuler le tracé
+            </button>
+          </>
+        )}
         <span className="muted">
           {stageWidth} × {stageHeight}
         </span>
@@ -409,6 +484,32 @@ function ShapeDraftOverlay({ box, zoom }: { box: { state: LayerState; a: Point; 
       }}
     >
       <div className="shape-draft__box" style={{ left, top, width, height }} />
+    </div>
+  );
+}
+
+/**
+ * Polygone personnalisé en cours de tracé (masque « custom ») : les sommets déjà posés, reliés par
+ * une ligne brisée, plus le segment courant jusqu'au curseur (aperçu, pas encore un sommet).
+ */
+function PolygonDraftOverlay({ draft, zoom }: { draft: { state: LayerState; points: Point[]; cursor: Point | null }; zoom: number }) {
+  const { state: s, points, cursor } = draft;
+  const preview = cursor ? [...points, cursor] : points;
+  return (
+    <div
+      className="shape-draft"
+      style={{
+        width: s.width * zoom,
+        height: s.height * zoom,
+        transform: `translate(${s.x * zoom}px, ${s.y * zoom}px) rotate(${s.rotation}deg) scale(${s.scale})`,
+      }}
+    >
+      <svg className="shape-draft__polygon" width={s.width * zoom} height={s.height * zoom} viewBox={`0 0 ${s.width} ${s.height}`} preserveAspectRatio="none">
+        <polyline points={preview.map((p) => `${p.x},${p.y}`).join(' ')} />
+        {points.map((p, i) => (
+          <circle key={i} cx={p.x} cy={p.y} r={4 / zoom} />
+        ))}
+      </svg>
     </div>
   );
 }
