@@ -222,6 +222,17 @@ function LayerInspector({ layer }: { layer: Layer }) {
           <button type="button" className="icon-button" onClick={() => actions.duplicateSelectedLayer()} title="Dupliquer (Ctrl+D)">
             ⧉
           </button>
+          <button type="button" className="icon-button" onClick={() => actions.copySelectedLayerStyle()} title="Copier la mise en page (recadrage, bordure, masque, animations, style de texte… — Ctrl+Alt+C)">
+            📋
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => actions.pasteStyleToSelectedLayer()}
+            title="Coller la mise en page copiée sur ce calque, en remplaçant la sienne (Ctrl+Alt+V)"
+          >
+            📌
+          </button>
           <button type="button" className="icon-button" onClick={() => actions.deleteLayer(layer.id)} title="Supprimer le calque">
             🗑
           </button>

@@ -27,6 +27,8 @@ import {
   toggleKeyframe,
   undoRoughStroke,
   addLayer,
+  copyLayerStyle,
+  pasteLayerStyle,
   setMaskPoints,
   updateAudioEffects,
   updateBorder,
@@ -272,6 +274,47 @@ describe('updateMask / clearMask', () => {
     const withMode = updateMask(baseLayer, (m) => ({ ...m, mode: 'subtract' }));
     const next = setMaskPoints(withMode, [[0, 0], [100, 0], [50, 100]]);
     expect(next.mask?.mode).toBe('subtract');
+  });
+});
+
+describe('copyLayerStyle / pasteLayerStyle', () => {
+  const styled = updateMask(updateBorder(updateCrop(baseLayer, (s) => ({ ...s, kind: 'circle' })), (b) => ({ ...b, color: '#ff00ff' })), (m) => m);
+
+  it('copie recadrage/bordure/masque/props/tracks vers un autre calque, sans toucher à son identité ni à sa place dans la timeline', () => {
+    const target: typeof baseLayer = { ...createLayerForAsset({ id: 'a1', type: 'image', name: 'img', src: 'x.png' }, project.stage, { start: 500, end: 1500 }), id: 'target', name: 'Cible' };
+    const style = copyLayerStyle(styled);
+    const pasted = pasteLayerStyle(target, style);
+
+    expect(pasted.id).toBe('target');
+    expect(pasted.name).toBe('Cible');
+    expect(pasted.start).toBe(500);
+    expect(pasted.end).toBe(1500);
+    expect(pasted.assetId).toBe('a1');
+    expect(pasted.crop?.kind).toBe('circle');
+    expect(pasted.border?.color).toBe('#ff00ff');
+    expect(pasted.mask).toEqual(styled.mask);
+    expect(pasted.props).toEqual(styled.props);
+  });
+
+  it('retire crop/bordure/masque de la cible si la source ne les a pas (remplacement complet, pas une fusion)', () => {
+    const target = pasteLayerStyle(baseLayer, copyLayerStyle(styled)); // cible avec crop/border/mask
+    const bare = pasteLayerStyle(target, copyLayerStyle(baseLayer)); // la source n'en a pas
+    expect(bare.crop).toBeUndefined();
+    expect(bare.border).toBeUndefined();
+    expect(bare.mask).toBeUndefined();
+  });
+
+  it('pour un calque texte : copie le style (police, taille, couleur…) sans écraser le texte de la cible', () => {
+    const source = createTextLayer(project.stage, { start: 0, end: 1000 });
+    source.text = { ...source.text!, fontFamily: 'Bangers, sans-serif', fontSize: 64, color: '#00ffcc' };
+    const target = createTextLayer(project.stage, { start: 0, end: 1000 });
+    target.text = { ...target.text!, text: 'Mon titre' };
+
+    const pasted = pasteLayerStyle(target, copyLayerStyle(source));
+    expect(pasted.text?.text).toBe('Mon titre');
+    expect(pasted.text?.fontFamily).toBe('Bangers, sans-serif');
+    expect(pasted.text?.fontSize).toBe(64);
+    expect(pasted.text?.color).toBe('#00ffcc');
   });
 });
 

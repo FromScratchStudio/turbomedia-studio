@@ -14,7 +14,28 @@ import {
 } from './animation';
 import { createSequence, defaultBorder, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Border, CustomFont, Easing, Layer, Marker, Mask, Project, RoughContent, Sequence, Shape, Stage } from './types';
+import type {
+  AnimatableProp,
+  Asset,
+  AssetReplacement,
+  AudioEffects,
+  Border,
+  CustomFont,
+  Easing,
+  Fit,
+  Layer,
+  LayerProps,
+  Marker,
+  Mask,
+  MotionPath,
+  Project,
+  RoughContent,
+  Sequence,
+  Shape,
+  Stage,
+  TextContent,
+  Tracks,
+} from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -224,6 +245,53 @@ export function duplicateLayer(sequence: Sequence, layerId: string): { sequence:
   const layers = [...sequence.layers];
   layers.splice(index + 1, 0, copy);
   return { sequence: { ...sequence, layers }, layer: copy };
+}
+
+/**
+ * « Mise en page » copiable d'un calque vers un autre : tout ce qui définit son apparence et son
+ * animation (position/taille/rotation/échelle/opacité et leurs images clés/transitions, recadrage,
+ * bordure, masque, effets audio, trajectoire, style de texte) — jamais son identité, son contenu ni
+ * sa place dans la timeline (id, nom, type, asset, texte, début/fin, verrouillage…).
+ */
+export interface LayerStyle {
+  props: LayerProps;
+  tracks: Tracks;
+  fit: Fit;
+  loop: boolean;
+  crop?: Shape;
+  border?: Border;
+  mask?: Mask;
+  audioEffects?: AudioEffects;
+  motionPath?: MotionPath;
+  /** Style du texte (sans le contenu) — absent si le calque source n'est pas un calque texte. */
+  textStyle?: Omit<TextContent, 'text'>;
+}
+
+export function copyLayerStyle(layer: Layer): LayerStyle {
+  const style: LayerStyle = { props: { ...layer.props }, tracks: { ...layer.tracks }, fit: layer.fit, loop: layer.loop };
+  if (layer.crop) style.crop = layer.crop;
+  if (layer.border) style.border = layer.border;
+  if (layer.mask) style.mask = layer.mask;
+  if (layer.audioEffects) style.audioEffects = layer.audioEffects;
+  if (layer.motionPath) style.motionPath = layer.motionPath;
+  if (layer.text) {
+    const { text, ...textStyle } = layer.text;
+    style.textStyle = textStyle;
+  }
+  return style;
+}
+
+/** Applique une mise en page copiée : remplace entièrement (pas de fusion) crop/bordure/masque/effets/trajectoire du calque cible. */
+export function pasteLayerStyle(layer: Layer, style: LayerStyle): Layer {
+  const { crop, border, mask, audioEffects, motionPath, ...rest } = layer;
+  const next: Layer = { ...rest, props: { ...style.props }, tracks: { ...style.tracks }, fit: style.fit, loop: style.loop };
+  if (style.crop) next.crop = style.crop;
+  if (style.border) next.border = style.border;
+  if (style.mask) next.mask = style.mask;
+  if (style.audioEffects) next.audioEffects = style.audioEffects;
+  if (style.motionPath) next.motionPath = style.motionPath;
+  if (layer.text) next.text = { ...layer.text, ...(style.textStyle ?? {}) };
+  return next;
 }
 
 /**
