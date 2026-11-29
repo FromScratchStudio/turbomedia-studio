@@ -1,17 +1,19 @@
 import { parseProject, PROJECT_FILE, type Project } from '@turbomedia/core';
 
-export type StorageMode = 'browser' | 'server';
+/** `indexeddb` : stockage interne du navigateur (IndexedDB), sans dossier sur disque — seul mode
+ *  possible sur un navigateur sans API d'accès aux fichiers (Safari/iPadOS notamment). */
+export type StorageMode = 'browser' | 'server' | 'indexeddb';
 
 export interface ProjectRef {
   id: string;
   title: string;
-  /** Description lisible de l'emplacement (chemin complet ou nom du dossier). */
+  /** Description lisible de l'emplacement (chemin complet, nom du dossier, ou libellé fixe en mode `indexeddb`). */
   location: string;
   updatedAt: string;
 }
 
-/** Dossier cible choisi par l'utilisateur, selon le mode. */
-export type FolderTarget = { kind: 'handle'; handle: FileSystemDirectoryHandle } | { kind: 'path'; path: string };
+/** Dossier cible choisi par l'utilisateur, selon le mode ; `none` pour un mode sans dossier (`indexeddb`). */
+export type FolderTarget = { kind: 'handle'; handle: FileSystemDirectoryHandle } | { kind: 'path'; path: string } | { kind: 'none' };
 
 /** Accès aux fichiers d'un projet ouvert ; chemins relatifs au dossier projet, séparés par `/`. */
 export interface ProjectFiles {

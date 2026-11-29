@@ -34,10 +34,11 @@ export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
   const [busy, setBusy] = useState(false);
 
   const onFolderChange = useCallback((p: string) => setPath(p), []);
-  const hasFolder = backend.mode === 'browser' ? handle !== null : path !== null;
+  const hasFolder = backend.mode === 'indexeddb' ? true : backend.mode === 'browser' ? handle !== null : path !== null;
   const folderName = folderNameFor(title);
 
   const resolveTarget = async (): Promise<FolderTarget> => {
+    if (backend.mode === 'indexeddb') return { kind: 'none' };
     if (backend.mode === 'browser') {
       if (!handle) throw new Error('Choisissez un dossier');
       const dir = subfolder ? await handle.getDirectoryHandle(folderName, { create: true }) : handle;
@@ -91,32 +92,38 @@ export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
         </Field>
       </div>
 
-      <Field label="Répertoire cible">
-        {backend.mode === 'browser' ? (
-          <div className="folder-pick">
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const picked = await pickDirectory();
-                  if (picked) setHandle(picked);
-                } catch (error) {
-                  notifyError(error);
-                }
-              }}
-            >
-              Choisir un dossier…
-            </button>
-            <span className="muted">{handle ? `📁 ${handle.name}` : 'Aucun dossier choisi'}</span>
-          </div>
-        ) : (
-          <FolderBrowser onChange={onFolderChange} />
-        )}
-      </Field>
-      <label className="checkbox">
-        <input type="checkbox" checked={subfolder} onChange={(e) => setSubfolder(e.target.checked)} />
-        Créer un sous-dossier « {folderName} »
-      </label>
+      {backend.mode === 'indexeddb' ? (
+        <p className="hint">Le projet sera stocké dans ce navigateur (IndexedDB), sans dossier sur le disque.</p>
+      ) : (
+        <>
+          <Field label="Répertoire cible">
+            {backend.mode === 'browser' ? (
+              <div className="folder-pick">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const picked = await pickDirectory();
+                      if (picked) setHandle(picked);
+                    } catch (error) {
+                      notifyError(error);
+                    }
+                  }}
+                >
+                  Choisir un dossier…
+                </button>
+                <span className="muted">{handle ? `📁 ${handle.name}` : 'Aucun dossier choisi'}</span>
+              </div>
+            ) : (
+              <FolderBrowser onChange={onFolderChange} />
+            )}
+          </Field>
+          <label className="checkbox">
+            <input type="checkbox" checked={subfolder} onChange={(e) => setSubfolder(e.target.checked)} />
+            Créer un sous-dossier « {folderName} »
+          </label>
+        </>
+      )}
     </Dialog>
   );
 }
