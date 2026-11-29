@@ -5,6 +5,7 @@ import {
   clearCrop,
   clearMask,
   clearRoughStrokes,
+  defaultCover,
   EASINGS,
   findAsset,
   findKeyframe,
@@ -18,6 +19,9 @@ import {
   setKeyframeEase,
   setLayerRange,
   setMotionPath,
+  setProjectCover,
+  setSequenceCover,
+  setSequenceCoversEnabled,
   TEXT_ALIGNS,
   toggleKeyframe,
   TRANSITION_PRESETS,
@@ -29,6 +33,8 @@ import {
   updateMask,
   updateRough,
   type AnimatableProp,
+  type Asset,
+  type Cover,
   type CustomFont,
   type Easing,
   type Layer,
@@ -41,7 +47,7 @@ import { ASSET_ICONS, formatTime } from '../components/format';
 import { StageFormatPicker } from '../components/StageFormatPicker';
 import { notifyError } from '../components/notify';
 import { importFont } from '../services/assetImport';
-import { selectLayer, selectSequence, useClock, useEditor, useSession } from '../state/context';
+import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
 import { BorderSection, CropSection, MaskSection } from './ShapeFields';
 
@@ -110,12 +116,13 @@ export function Inspector() {
 // ─── Projet & séquence ────────────────────────────────────────────────────────
 
 function SequenceInspector() {
-  const { store, actions, clock } = useSession();
+  const { store, actions, clock, assetUrls } = useSession();
   const project = useEditor((s) => s.project);
   const sequence = useEditor(selectSequence);
   const selectedMarkerId = useEditor((s) => s.selectedMarkerId);
   const index = project.sequences.findIndex((s) => s.id === sequence.id);
   const setStage = (patch: Partial<typeof project.stage>) => store.updateProject((p) => ({ ...p, stage: { ...p.stage, ...patch } }));
+  useAssetUrlsVersion();
 
   return (
     <>
@@ -140,6 +147,37 @@ function SequenceInspector() {
             Déplacer après →
           </button>
         </div>
+      </Section>
+
+      {project.sequenceCoversEnabled && (
+        <Section title="Couverture de cette séquence">
+          <CoverPicker
+            assets={project.assets}
+            cover={sequence.cover}
+            assetUrls={assetUrls}
+            onChange={(cover) => store.updateProject((p) => setSequenceCover(p, sequence.id, cover))}
+          />
+          <p className="hint">Utile pour un projet multi-chapitres/épisodes : chaque séquence peut avoir sa propre image de couverture.</p>
+        </Section>
+      )}
+
+      <Section title="Couverture du projet">
+        <CoverPicker
+          assets={project.assets}
+          cover={project.cover}
+          assetUrls={assetUrls}
+          introLabel="Utiliser comme intro de la première séquence (1 s avant la lecture)"
+          onChange={(cover) => store.updateProject((p) => setProjectCover(p, cover))}
+        />
+        <p className="hint">Sert de vignette (éditeur, intégration dans une page HTML) pour l’ensemble du projet.</p>
+        <label className="checkbox" title="Permet de définir en plus une couverture propre à chaque séquence (projets multi-chapitres/épisodes)">
+          <input
+            type="checkbox"
+            checked={project.sequenceCoversEnabled}
+            onChange={(e) => store.updateProject((p) => setSequenceCoversEnabled(p, e.target.checked))}
+          />
+          Activer une couverture par séquence
+        </label>
       </Section>
 
       <Section title="Points d’arrêt (clics du lecteur)">
@@ -187,6 +225,103 @@ function SequenceInspector() {
   );
 }
 
+/** Sélection d'une image comme couverture (projet ou séquence), avec aperçu et option « intro ». */
+function CoverPicker({
+  assets,
+  cover,
+  assetUrls,
+  introLabel = 'Utiliser comme intro (avant la lecture)',
+  onChange,
+}: {
+  assets: Asset[];
+  cover: Cover | undefined;
+  assetUrls: { resolve: (item: { src: string }) => string };
+  introLabel?: string;
+  onChange: (cover: Cover | undefined) => void;
+}) {
+  const images = assets.filter((a) => a.type === 'image');
+  const selected = cover ? images.find((a) => a.id === cover.assetId) : undefined;
+  const thumb = selected ? assetUrls.resolve(selected) : '';
+  const patch = (fn: (c: Cover) => Cover) => cover && onChange(fn(cover));
+
+  return (
+    <>
+      <Field label="Image">
+        <select
+          value={cover?.assetId ?? ''}
+          onChange={(e) => onChange(e.target.value ? { ...defaultCover(e.target.value), useAsIntro: cover?.useAsIntro ?? false } : undefined)}
+        >
+          <option value="">Aucune</option>
+          {images.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {images.length === 0 && <p className="hint">Importez une image dans les ressources pour pouvoir la choisir comme couverture.</p>}
+      {selected && cover && (
+        <>
+          {thumb && <img className="cover-preview" src={thumb} alt="" />}
+          <label className="checkbox">
+            <input type="checkbox" checked={cover.useAsIntro} onChange={(e) => patch((c) => ({ ...c, useAsIntro: e.target.checked }))} />
+            {introLabel}
+          </label>
+          {cover.useAsIntro && (
+            <>
+              <Field label="Durée de l’intro">
+                <NumberField
+                  value={cover.durationMs}
+                  scale={0.001}
+                  precision={2}
+                  step={0.1}
+                  min={100}
+                  max={60000}
+                  suffix="s"
+                  onCommit={(durationMs) =>
+                    patch((c) => ({
+                      ...c,
+                      durationMs: Math.round(durationMs),
+                      fadeInMs: Math.min(c.fadeInMs, Math.round(durationMs)),
+                      fadeOutMs: Math.min(c.fadeOutMs, Math.round(durationMs)),
+                    }))
+                  }
+                />
+              </Field>
+              <div className="field-row">
+                <Field label="Fondu d’entrée">
+                  <NumberField
+                    value={cover.fadeInMs}
+                    scale={0.001}
+                    precision={2}
+                    step={0.1}
+                    min={0}
+                    max={cover.durationMs}
+                    suffix="s"
+                    onCommit={(fadeInMs) => patch((c) => ({ ...c, fadeInMs: Math.round(fadeInMs) }))}
+                  />
+                </Field>
+                <Field label="Fondu de sortie">
+                  <NumberField
+                    value={cover.fadeOutMs}
+                    scale={0.001}
+                    precision={2}
+                    step={0.1}
+                    min={0}
+                    max={cover.durationMs}
+                    suffix="s"
+                    onCommit={(fadeOutMs) => patch((c) => ({ ...c, fadeOutMs: Math.round(fadeOutMs) }))}
+                  />
+                </Field>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 // ─── Calque ───────────────────────────────────────────────────────────────────
 
 function LayerInspector({ layer }: { layer: Layer }) {
@@ -221,6 +356,17 @@ function LayerInspector({ layer }: { layer: Layer }) {
           </button>
           <button type="button" className="icon-button" onClick={() => actions.duplicateSelectedLayer()} title="Dupliquer (Ctrl+D)">
             ⧉
+          </button>
+          <button type="button" className="icon-button" onClick={() => actions.copySelectedLayerStyle()} title="Copier la mise en page (recadrage, bordure, masque, animations, style de texte… — Ctrl+Alt+C)">
+            📋
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => actions.pasteStyleToSelectedLayer()}
+            title="Coller la mise en page copiée sur ce calque, en remplaçant la sienne (Ctrl+Alt+V)"
+          >
+            📌
           </button>
           <button type="button" className="icon-button" onClick={() => actions.deleteLayer(layer.id)} title="Supprimer le calque">
             🗑

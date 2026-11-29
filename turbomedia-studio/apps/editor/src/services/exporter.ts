@@ -48,6 +48,18 @@ export function embedSnippet(options: ExportOptions, basePath = '.'): string {
   ].join('\n');
 }
 
+/** Balises de vignette/aperçu (miniature de partage, intégration dans une page tierce…) depuis la couverture du projet, le cas échéant. */
+function coverMetaTags(project: Project): string {
+  const asset = project.assets.find((a) => a.id === project.cover?.assetId);
+  if (!asset) return '';
+  const href = escapeHtml(asset.src);
+  return `<meta property="og:image" content="${href}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${href}">
+<link rel="icon" href="${href}">
+`;
+}
+
 function demoPage(project: Project, options: ExportOptions): string {
   const title = escapeHtml(project.title);
   return `<!doctype html>
@@ -56,7 +68,7 @@ function demoPage(project: Project, options: ExportOptions): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
-<style>
+${coverMetaTags(project)}<style>
   html, body { margin: 0; height: 100%; background: #111; }
   main { height: 100%; display: flex; align-items: center; justify-content: center; }
   .turbomedia { width: 100%; height: 100%; }
@@ -111,7 +123,13 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
     written.push(path);
   };
 
-  const usedAssetIds = new Set(project.sequences.flatMap((s) => s.layers.map((l) => l.assetId)));
+  const usedAssetIds = new Set(
+    [
+      ...project.sequences.flatMap((s) => s.layers.map((l) => l.assetId)),
+      project.cover?.assetId,
+      ...project.sequences.map((s) => s.cover?.assetId),
+    ].filter((id): id is string => Boolean(id)),
+  );
   const exported: Project = { ...project, assets: project.assets.filter((a) => usedAssetIds.has(a.id)), updatedAt: new Date().toISOString() };
 
   for (const asset of exported.assets) {

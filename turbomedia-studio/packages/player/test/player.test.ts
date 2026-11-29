@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addMarker, createLayerForAsset, createProject, createTextLayer, type Asset, type Project } from '@turbomedia/core';
+import { addMarker, createLayerForAsset, createProject, createSequence, createTextLayer, defaultCover, type Asset, type Project } from '@turbomedia/core';
 import { SceneRenderer, TurboMediaPlayer } from '../src';
 
 /** rAF piloté à la main : `advance(ms)` exécute une image après `ms` millisecondes. */
@@ -146,5 +146,113 @@ describe('TurboMediaPlayer (mode pas-à-pas)', () => {
     expect(player.state.playing).toBe(false);
     container.querySelector<HTMLButtonElement>('.tm-start')!.click();
     expect(player.state.playing).toBe(true);
+  });
+});
+
+describe('TurboMediaPlayer — couverture d’intro', () => {
+  let raf: ReturnType<typeof installFakeRaf>;
+  beforeEach(() => (raf = installFakeRaf()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  function buildProjectWithCover(cover: Partial<ReturnType<typeof defaultCover>> = {}): Project {
+    const project = buildProject();
+    const asset: Asset = { id: 'cov', type: 'image', name: 'Couverture', src: 'cover.png' };
+    project.assets.push(asset);
+    project.cover = { ...defaultCover('cov'), useAsIntro: true, ...cover };
+    return project;
+  }
+
+  it('affiche la couverture 1 s avant de lancer la lecture de la première séquence', () => {
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false });
+    const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
+    expect(coverEl.hidden).toBe(false);
+    expect(coverEl.src).toContain('cover.png');
+    expect(player.state.time).toBe(0);
+
+    for (let i = 0; i < 5; i++) raf.advance(100); // 500 ms (chaque image est bornée à 100 ms, voir `tick`)
+    expect(coverEl.hidden).toBe(false);
+    expect(player.state.time).toBe(0); // la lecture de la séquence n'a pas encore commencé
+
+    for (let i = 0; i < 6; i++) raf.advance(100); // dépasse la seconde de tenue (1100 ms au total)
+    expect(coverEl.hidden).toBe(true);
+    expect(player.state.time).toBeGreaterThan(0);
+  });
+
+  it('un clic (next) pendant la couverture la passe immédiatement, sans avancer dans la séquence', () => {
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false });
+    player.next();
+    expect(container.querySelector<HTMLImageElement>('.tm-cover')!.hidden).toBe(true);
+    expect(player.state.time).toBe(0);
+  });
+
+  it('ignore la couverture si `useAsIntro` est désactivé', () => {
+    const project = buildProjectWithCover();
+    project.cover!.useAsIntro = false;
+    const container = document.createElement('div');
+    new TurboMediaPlayer(container, project, { startOverlay: false });
+    expect(container.querySelector('.tm-cover')).toBeNull();
+  });
+
+  it('la couverture du projet ne s\'applique qu\'à la toute première séquence', () => {
+    const project = buildProjectWithCover();
+    project.sequences.push(createSequence('Séquence 2', 2000));
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, project, { startOverlay: false, mode: 'continuous' });
+    player.goToSequence(1, 0);
+    expect(container.querySelector<HTMLImageElement>('.tm-cover')!.hidden).toBe(true);
+  });
+
+  it('une couverture de séquence reste sans effet tant que `sequenceCoversEnabled` est désactivé', () => {
+    const project = buildProject();
+    const cover: Asset = { id: 'cov', type: 'image', name: 'Couverture', src: 'cover.png' };
+    project.assets.push(cover);
+    project.sequences[0]!.cover = { ...defaultCover('cov'), useAsIntro: true };
+    project.sequenceCoversEnabled = false;
+    const container = document.createElement('div');
+    new TurboMediaPlayer(container, project, { startOverlay: false });
+    expect(container.querySelector('.tm-cover')).toBeNull();
+  });
+
+  it('respecte une durée d\'intro personnalisée', () => {
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 2000 }), { startOverlay: false });
+    const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
+
+    for (let i = 0; i < 11; i++) raf.advance(100); // 1100 ms : aurait suffi pour l'ancienne durée fixe (1 s)
+    expect(coverEl.hidden).toBe(false);
+    expect(player.state.time).toBe(0);
+
+    for (let i = 0; i < 10; i++) raf.advance(100); // 2100 ms au total : dépasse les 2 s configurées
+    expect(coverEl.hidden).toBe(true);
+    expect(player.state.time).toBeGreaterThan(0);
+  });
+
+  it('applique un fondu d\'entrée et de sortie à l\'opacité de la couverture', () => {
+    const container = document.createElement('div');
+    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 1000, fadeInMs: 200, fadeOutMs: 200 }), { startOverlay: false });
+    const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
+    expect(coverEl.style.opacity).toBe('0'); // tout début du fondu d'entrée
+
+    raf.advance(100); // 100 ms : à mi-fondu d'entrée (200 ms)
+    expect(Number(coverEl.style.opacity)).toBeCloseTo(0.5, 1);
+
+    for (let i = 0; i < 7; i++) raf.advance(100); // 800 ms au total : début du fondu de sortie
+    expect(Number(coverEl.style.opacity)).toBeCloseTo(1, 1);
+
+    raf.advance(100); // 900 ms : mi-fondu de sortie
+    expect(Number(coverEl.style.opacity)).toBeCloseTo(0.5, 1);
+  });
+
+  it('borne les fondus demandés à la durée totale de l\'intro', () => {
+    const container = document.createElement('div');
+    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 500, fadeInMs: 5000, fadeOutMs: 5000 }), { startOverlay: false });
+    const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
+    // Fondu d'entrée borné à 500 ms (la durée totale) : opacité 0 au tout début, jamais de division explosive.
+    expect(coverEl.style.opacity).toBe('0');
+    raf.advance(100);
+    expect(Number(coverEl.style.opacity)).toBeGreaterThan(0);
+    expect(Number(coverEl.style.opacity)).toBeLessThan(1);
   });
 });

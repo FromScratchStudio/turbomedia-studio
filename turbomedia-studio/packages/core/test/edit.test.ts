@@ -13,20 +13,27 @@ import {
   createRoughLayer,
   createTextLayer,
   defaultBorder,
+  defaultCover,
   defaultMask,
   defaultShape,
   DEFAULT_AUDIO_EFFECTS,
   moveLayerInTime,
   reorderLayer,
+  removeAsset,
   removeCustomFont,
   replaceAssetRecord,
   setLayerValue,
   setMotionPath,
+  setProjectCover,
+  setSequenceCover,
+  setSequenceCoversEnabled,
   splitLayer,
   stepStops,
   toggleKeyframe,
   undoRoughStroke,
   addLayer,
+  copyLayerStyle,
+  pasteLayerStyle,
   setMaskPoints,
   updateAudioEffects,
   updateBorder,
@@ -175,6 +182,43 @@ describe('addCustomFont / removeCustomFont', () => {
   });
 });
 
+describe('Couverture (projet & séquence)', () => {
+  const cover1: Asset = { id: 'c1', type: 'image', name: 'Couverture', src: 'assets/c1.png' };
+  const cover2: Asset = { id: 'c2', type: 'image', name: 'Couverture 2', src: 'assets/c2.png' };
+  const withCoverAssets = { ...project, assets: [cover1, cover2] };
+
+  it('définit puis retire la couverture du projet', () => {
+    const cover = { ...defaultCover('c1'), useAsIntro: true };
+    const withCover = setProjectCover(withCoverAssets, cover);
+    expect(withCover.cover).toEqual(cover);
+    expect(setProjectCover(withCover, undefined).cover).toBeUndefined();
+  });
+
+  it('active/désactive l’option « couverture par séquence »', () => {
+    expect(setSequenceCoversEnabled(project, true).sequenceCoversEnabled).toBe(true);
+    expect(setSequenceCoversEnabled(project, true).sequenceCoversEnabled).not.toBe(project.sequenceCoversEnabled);
+  });
+
+  it('définit la couverture d’une séquence précise sans toucher aux autres', () => {
+    const seq1 = project.sequences[0]!;
+    const seq2 = { ...project.sequences[0]!, id: 'seq2', name: 'Séquence 2' };
+    const withTwo = { ...withCoverAssets, sequences: [seq1, seq2] };
+    const cover = { ...defaultCover('c1'), useAsIntro: true };
+    const next = setSequenceCover(withTwo, seq1.id, cover);
+    expect(next.sequences[0]!.cover).toEqual(cover);
+    expect(next.sequences[1]!.cover).toBeUndefined();
+  });
+
+  it('retire la couverture du projet et des séquences qui référencent un asset supprimé', () => {
+    const seq1 = { ...project.sequences[0]!, cover: defaultCover('c1') };
+    const withEverything = setProjectCover({ ...withCoverAssets, sequences: [seq1] }, { ...defaultCover('c1'), useAsIntro: true });
+    const next = removeAsset(withEverything, 'c1');
+    expect(next.cover).toBeUndefined();
+    expect(next.sequences[0]!.cover).toBeUndefined();
+    expect(next.assets.map((a) => a.id)).toEqual(['c2']);
+  });
+});
+
 describe('updateAudioEffects', () => {
   it('part des valeurs neutres si le calque n\'a pas encore d\'effets', () => {
     const next = updateAudioEffects(baseLayer, (e) => ({ ...e, eq: { ...e.eq, low: 6 } }));
@@ -272,6 +316,47 @@ describe('updateMask / clearMask', () => {
     const withMode = updateMask(baseLayer, (m) => ({ ...m, mode: 'subtract' }));
     const next = setMaskPoints(withMode, [[0, 0], [100, 0], [50, 100]]);
     expect(next.mask?.mode).toBe('subtract');
+  });
+});
+
+describe('copyLayerStyle / pasteLayerStyle', () => {
+  const styled = updateMask(updateBorder(updateCrop(baseLayer, (s) => ({ ...s, kind: 'circle' })), (b) => ({ ...b, color: '#ff00ff' })), (m) => m);
+
+  it('copie recadrage/bordure/masque/props/tracks vers un autre calque, sans toucher à son identité ni à sa place dans la timeline', () => {
+    const target: typeof baseLayer = { ...createLayerForAsset({ id: 'a1', type: 'image', name: 'img', src: 'x.png' }, project.stage, { start: 500, end: 1500 }), id: 'target', name: 'Cible' };
+    const style = copyLayerStyle(styled);
+    const pasted = pasteLayerStyle(target, style);
+
+    expect(pasted.id).toBe('target');
+    expect(pasted.name).toBe('Cible');
+    expect(pasted.start).toBe(500);
+    expect(pasted.end).toBe(1500);
+    expect(pasted.assetId).toBe('a1');
+    expect(pasted.crop?.kind).toBe('circle');
+    expect(pasted.border?.color).toBe('#ff00ff');
+    expect(pasted.mask).toEqual(styled.mask);
+    expect(pasted.props).toEqual(styled.props);
+  });
+
+  it('retire crop/bordure/masque de la cible si la source ne les a pas (remplacement complet, pas une fusion)', () => {
+    const target = pasteLayerStyle(baseLayer, copyLayerStyle(styled)); // cible avec crop/border/mask
+    const bare = pasteLayerStyle(target, copyLayerStyle(baseLayer)); // la source n'en a pas
+    expect(bare.crop).toBeUndefined();
+    expect(bare.border).toBeUndefined();
+    expect(bare.mask).toBeUndefined();
+  });
+
+  it('pour un calque texte : copie le style (police, taille, couleur…) sans écraser le texte de la cible', () => {
+    const source = createTextLayer(project.stage, { start: 0, end: 1000 });
+    source.text = { ...source.text!, fontFamily: 'Bangers, sans-serif', fontSize: 64, color: '#00ffcc' };
+    const target = createTextLayer(project.stage, { start: 0, end: 1000 });
+    target.text = { ...target.text!, text: 'Mon titre' };
+
+    const pasted = pasteLayerStyle(target, copyLayerStyle(source));
+    expect(pasted.text?.text).toBe('Mon titre');
+    expect(pasted.text?.fontFamily).toBe('Bangers, sans-serif');
+    expect(pasted.text?.fontSize).toBe(64);
+    expect(pasted.text?.color).toBe('#00ffcc');
   });
 });
 

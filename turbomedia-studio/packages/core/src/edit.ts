@@ -14,7 +14,29 @@ import {
 } from './animation';
 import { createSequence, defaultBorder, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Border, CustomFont, Easing, Layer, Marker, Mask, Project, RoughContent, Sequence, Shape, Stage } from './types';
+import type {
+  AnimatableProp,
+  Asset,
+  AssetReplacement,
+  AudioEffects,
+  Border,
+  Cover,
+  CustomFont,
+  Easing,
+  Fit,
+  Layer,
+  LayerProps,
+  Marker,
+  Mask,
+  MotionPath,
+  Project,
+  RoughContent,
+  Sequence,
+  Shape,
+  Stage,
+  TextContent,
+  Tracks,
+} from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -227,6 +249,53 @@ export function duplicateLayer(sequence: Sequence, layerId: string): { sequence:
 }
 
 /**
+ * « Mise en page » copiable d'un calque vers un autre : tout ce qui définit son apparence et son
+ * animation (position/taille/rotation/échelle/opacité et leurs images clés/transitions, recadrage,
+ * bordure, masque, effets audio, trajectoire, style de texte) — jamais son identité, son contenu ni
+ * sa place dans la timeline (id, nom, type, asset, texte, début/fin, verrouillage…).
+ */
+export interface LayerStyle {
+  props: LayerProps;
+  tracks: Tracks;
+  fit: Fit;
+  loop: boolean;
+  crop?: Shape;
+  border?: Border;
+  mask?: Mask;
+  audioEffects?: AudioEffects;
+  motionPath?: MotionPath;
+  /** Style du texte (sans le contenu) — absent si le calque source n'est pas un calque texte. */
+  textStyle?: Omit<TextContent, 'text'>;
+}
+
+export function copyLayerStyle(layer: Layer): LayerStyle {
+  const style: LayerStyle = { props: { ...layer.props }, tracks: { ...layer.tracks }, fit: layer.fit, loop: layer.loop };
+  if (layer.crop) style.crop = layer.crop;
+  if (layer.border) style.border = layer.border;
+  if (layer.mask) style.mask = layer.mask;
+  if (layer.audioEffects) style.audioEffects = layer.audioEffects;
+  if (layer.motionPath) style.motionPath = layer.motionPath;
+  if (layer.text) {
+    const { text, ...textStyle } = layer.text;
+    style.textStyle = textStyle;
+  }
+  return style;
+}
+
+/** Applique une mise en page copiée : remplace entièrement (pas de fusion) crop/bordure/masque/effets/trajectoire du calque cible. */
+export function pasteLayerStyle(layer: Layer, style: LayerStyle): Layer {
+  const { crop, border, mask, audioEffects, motionPath, ...rest } = layer;
+  const next: Layer = { ...rest, props: { ...style.props }, tracks: { ...style.tracks }, fit: style.fit, loop: style.loop };
+  if (style.crop) next.crop = style.crop;
+  if (style.border) next.border = style.border;
+  if (style.mask) next.mask = style.mask;
+  if (style.audioEffects) next.audioEffects = style.audioEffects;
+  if (style.motionPath) next.motionPath = style.motionPath;
+  if (layer.text) next.text = { ...layer.text, ...(style.textStyle ?? {}) };
+  return next;
+}
+
+/**
  * Coupe (lame/razor) le calque en deux à l'instant `t`. Pour une vidéo/audio, le second
  * morceau reprend le média exactement où le premier s'est arrêté (`mediaOffset` décalé d'autant) —
  * comme un vrai outil de montage. Pour les autres types, `mediaOffset` est inutilisé mais le
@@ -261,17 +330,50 @@ export function addAsset(project: Project, asset: Asset): Project {
   return { ...project, assets: [...project.assets, asset] };
 }
 
-/** Retire l'asset et les calques qui l'utilisent (le fichier sur disque n'est pas supprimé). */
+/** Retire l'asset, les calques qui l'utilisent, et sa couverture (projet ou séquence) le cas échéant
+ *  (le fichier sur disque n'est pas supprimé). */
 export function removeAsset(project: Project, assetId: string): Project {
-  return {
+  const next: Project = {
     ...project,
     assets: project.assets.filter((a) => a.id !== assetId),
-    sequences: project.sequences.map((s) => ({ ...s, layers: s.layers.filter((l) => l.assetId !== assetId) })),
+    sequences: project.sequences.map((s) => {
+      const layers = s.layers.filter((l) => l.assetId !== assetId);
+      if (s.cover?.assetId !== assetId) return { ...s, layers };
+      const { cover: _cover, ...rest } = s;
+      return { ...rest, layers };
+    }),
   };
+  if (next.cover?.assetId === assetId) delete next.cover;
+  return next;
 }
 
 export function renameAsset(project: Project, assetId: string, name: string): Project {
   return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
+}
+
+// ─── Couverture ───────────────────────────────────────────────────────────────
+
+/** Couverture du projet : vignette, et éventuellement image d'intro (1 s) de la toute première séquence. */
+export function setProjectCover(project: Project, cover: Cover | undefined): Project {
+  const next = { ...project };
+  if (cover) next.cover = cover;
+  else delete next.cover;
+  return next;
+}
+
+/** Active/désactive la possibilité de définir une couverture propre à chaque séquence (projets multi-chapitres/épisodes). */
+export function setSequenceCoversEnabled(project: Project, enabled: boolean): Project {
+  return { ...project, sequenceCoversEnabled: enabled };
+}
+
+/** Couverture d'une séquence précise ; sans effet tant que `Project.sequenceCoversEnabled` est désactivé. */
+export function setSequenceCover(project: Project, sequenceId: string, cover: Cover | undefined): Project {
+  return mapSequence(project, sequenceId, (s) => {
+    const next = { ...s };
+    if (cover) next.cover = cover;
+    else delete next.cover;
+    return next;
+  });
 }
 
 // ─── Polices importées ──────────────────────────────────────────────────────────

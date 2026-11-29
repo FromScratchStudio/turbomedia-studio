@@ -9,6 +9,7 @@ import {
   type AssetType,
   type AudioEffects,
   type Border,
+  type Cover,
   type Layer,
   type LayerProps,
   type Mask,
@@ -45,6 +46,7 @@ export function createProject(options: NewProjectOptions, now = new Date()): Pro
     },
     assets: [],
     customFonts: [],
+    sequenceCoversEnabled: false,
     sequences: [createSequence('Séquence 1')],
   };
 }
@@ -97,6 +99,11 @@ export function defaultBorder(): Border {
 
 export function defaultMask(): Mask {
   return { kind: 'rect', corner: 0, sides: 6, rotation: 0, mode: 'reveal' };
+}
+
+/** Couverture de départ (1 s, sans fondu) pour une image qui vient d'être choisie comme couverture. */
+export function defaultCover(assetId: string): Cover {
+  return { assetId, useAsIntro: false, durationMs: 1000, fadeInMs: 0, fadeOutMs: 0 };
 }
 
 export const DEFAULT_TEXT: TextContent = {

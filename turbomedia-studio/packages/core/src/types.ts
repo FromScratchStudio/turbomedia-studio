@@ -58,6 +58,25 @@ export interface AssetReplacement {
   replacedAt: string;
 }
 
+/**
+ * Couverture (vignette) d'un projet ou d'une séquence — `assetId` référence un `Asset` de type
+ * `image`. Sert de miniature (éditeur, intégration dans une page HTML via balises `og:image`/`icon`)
+ * et, si `useAsIntro` est actif, est aussi affichée au tout début de la lecture de la séquence
+ * concernée, avant son premier calque (voir `TurboMediaPlayer`). La couverture par séquence
+ * (`Sequence.cover`) n'a d'effet que si `Project.sequenceCoversEnabled` est actif — utile pour les
+ * projets multi-chapitres/épisodes, sans l'imposer aux projets simples.
+ */
+export interface Cover {
+  assetId: string;
+  useAsIntro: boolean;
+  /** Durée totale d'affichage de l'intro (ms), fondus compris. */
+  durationMs: number;
+  /** Fondu d'entrée (ms, 0 = aucun) ; chevauche le début de `durationMs`, ne l'allonge pas. */
+  fadeInMs: number;
+  /** Fondu de sortie (ms, 0 = aucun) ; chevauche la fin de `durationMs`, ne l'allonge pas. */
+  fadeOutMs: number;
+}
+
 /** `rough` : croquis à main levée (positions/composition), sans fichier — comme `text`, le contenu vit sur le calque. */
 export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
@@ -303,6 +322,8 @@ export interface Sequence {
   /** Ordre de rendu : index 0 = arrière-plan. */
   layers: Layer[];
   markers: Marker[];
+  /** Couverture propre à cette séquence ; ignorée tant que `Project.sequenceCoversEnabled` est désactivé. */
+  cover?: Cover;
 }
 
 export interface Stage {
@@ -321,6 +342,10 @@ export interface Project {
   stage: Stage;
   assets: Asset[];
   customFonts: CustomFont[];
+  /** Couverture du projet (vignette, et éventuellement intro de la première séquence). */
+  cover?: Cover;
+  /** Active, pour tout le projet, la possibilité de définir une couverture par séquence (`Sequence.cover`). */
+  sequenceCoversEnabled: boolean;
   sequences: Sequence[];
 }
 

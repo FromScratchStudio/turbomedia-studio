@@ -1,12 +1,14 @@
 import {
   addLayer,
   addMarker,
+  copyLayerStyle,
   createLayerForAsset,
   createRoughLayer,
   createTextLayer,
   duplicateLayer,
   mapLayer,
   mapSequence,
+  pasteLayerStyle,
   removeKeyframeAt,
   removeKeyframesAt,
   removeLayer,
@@ -17,11 +19,16 @@ import {
   type AnimatableProp,
   type Asset,
   type Layer,
+  type LayerStyle,
   type Sequence,
 } from '@turbomedia/core';
+import { notify } from '../components/notify';
 import type { PlaybackClock } from './clock';
 import { selectLayer, selectSequence } from './context';
 import type { EditorStore, UpdateOptions } from './store';
+
+/** Presse-papiers « mise en page » : partagé par tous les calques de la session (pas persisté). */
+let layerStyleClipboard: LayerStyle | null = null;
 
 /** Commandes de haut niveau de l'éditeur, partagées par l'interface et les raccourcis clavier. */
 export function createActions(store: EditorStore, clock: PlaybackClock) {
@@ -102,6 +109,27 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
         return result.sequence;
       });
       if (copyId) store.selectLayer(copyId);
+    },
+
+    /** Copie la « mise en page » (recadrage, bordure, masque, images clés/transitions, effets, style de
+     *  texte…) du calque sélectionné — pas son contenu ni sa place dans la timeline (voir `LayerStyle`). */
+    copySelectedLayerStyle() {
+      const layer = selectLayer(store.getState());
+      if (!layer) return;
+      layerStyleClipboard = copyLayerStyle(layer);
+      notify('Mise en page copiée.');
+    },
+
+    /** Colle la mise en page précédemment copiée sur le calque sélectionné (remplace entièrement la sienne). */
+    pasteStyleToSelectedLayer() {
+      const layer = selectLayer(store.getState());
+      if (!layer) return;
+      if (!layerStyleClipboard) return notify('Copiez d’abord la mise en page d’un calque (bouton « Copier le style »).', 'error');
+      updateLayer(layer.id, (l) => pasteLayerStyle(l, layerStyleClipboard!));
+    },
+
+    hasLayerStyleClipboard(): boolean {
+      return layerStyleClipboard !== null;
     },
 
     addMarkerAtPlayhead() {

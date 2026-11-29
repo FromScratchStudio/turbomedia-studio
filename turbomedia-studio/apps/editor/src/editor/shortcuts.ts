@@ -27,6 +27,8 @@ export function bindShortcuts(session: EditorSession, handlers: { preview: () =>
     if (mod && key === 'z' && !e.shiftKey) store.undo();
     else if (mod && ((key === 'z' && e.shiftKey) || key === 'y')) store.redo();
     else if (mod && key === 'd') actions.duplicateSelectedLayer();
+    else if (mod && e.altKey && key === 'c') actions.copySelectedLayerStyle();
+    else if (mod && e.altKey && key === 'v') actions.pasteStyleToSelectedLayer();
     else if (mod && key === 'enter') handlers.preview();
     else if (mod) handled = false;
     else if (e.key === ' ') clock.toggle();
@@ -58,6 +60,8 @@ export const SHORTCUTS: [string, string][] = [
   ['Ctrl+Z / Ctrl+Maj+Z', 'Annuler / rétablir'],
   ['Ctrl+S', 'Enregistrer'],
   ['Ctrl+D', 'Dupliquer le calque'],
+  ['Ctrl+Alt+C', 'Copier la mise en page du calque sélectionné'],
+  ['Ctrl+Alt+V', 'Coller la mise en page copiée sur le calque sélectionné'],
   ['Ctrl+Entrée', 'Aperçu'],
   ['Suppr', 'Supprimer la sélection'],
   ['Flèches (+Maj)', 'Déplacer le calque de 1 px (10 px)'],
