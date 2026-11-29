@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRoughStroke, createLayerForAsset, createProject, createRoughLayer, defaultCover, detectAssetType, parseProject, ProjectValidationError } from '../src';
+import { addRoughStroke, createAdjustLayer, createLayerForAsset, createProject, createRoughLayer, defaultCover, detectAssetType, parseProject, ProjectValidationError } from '../src';
 
 describe('parseProject', () => {
   it('accepte un projet créé par la fabrique (aller-retour JSON)', () => {
@@ -204,6 +204,37 @@ describe('parseProject', () => {
     });
     const layer = parsed.sequences[0]!.layers[0]!;
     expect(layer.rough).toEqual({ strokes: [], width: 200, height: 100, color: '#ffe066', strokeWidth: 4, background: 'transparent' });
+  });
+
+  it('accepte un calque « adjust » (réglages), plein cadre par défaut, aller-retour JSON', () => {
+    const project = createProject({ title: 'Étalonnage', width: 800, height: 600 });
+    let layer = createAdjustLayer(project.stage, { start: 0, end: 3000 });
+    layer = { ...layer, props: { ...layer.props, hue: 20, saturation: 1.4, lightness: -0.2, contrast: 1.1, exposure: 0.5 } };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.kind).toBe('adjust');
+    expect(parsedLayer.props.width).toBe(800);
+    expect(parsedLayer.props.height).toBe(600);
+    expect(parsedLayer.props.hue).toBe(20);
+    expect(parsedLayer.props.saturation).toBe(1.4);
+    expect(parsedLayer.props.lightness).toBe(-0.2);
+    expect(parsedLayer.props.contrast).toBe(1.1);
+    expect(parsedLayer.props.exposure).toBe(0.5);
+  });
+
+  it('un calque sans valeurs de réglage reçoit les valeurs neutres (aucun effet)', () => {
+    const project = createProject({ title: 'Test' });
+    const layer = createAdjustLayer(project.stage, { start: 0, end: 1000 });
+    expect(layer.props.shakeIntensity).toBe(0);
+    expect(layer.props.blinkAmount).toBe(0);
+    expect(layer.props.chromaAmount).toBe(0);
+    expect(layer.props.hue).toBe(0);
+    expect(layer.props.saturation).toBe(1);
+    expect(layer.props.lightness).toBe(0);
+    expect(layer.props.contrast).toBe(1);
+    expect(layer.props.exposure).toBe(0);
   });
 
   it('accepte un asset « code » (extrait HTML collé, sans fichier)', () => {

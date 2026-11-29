@@ -1,5 +1,6 @@
 import { computeLayerState, findAsset, getAudioEffects, type Border, type CustomFont, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { blinkMultiplier, nativeGradeFilterParts, shakeOffset } from './effects';
 import { roughStrokeGeometry } from './rough';
 import { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 
@@ -38,6 +39,21 @@ interface LayerNode {
    *  chaque image — chaque écriture force la recomposition du masque par le navigateur, coûteux et
    *  source de saccades si elle se répète sans raison sur un masque qui n'est en réalité pas animé). */
   maskGeometryKey?: string;
+  /**
+   * Filtre SVG de réglage (toujours créé, structure statique — voir `createNode`) : décalage additif de
+   * luminosité (`gradeLight`, `feColorMatrix`) puis séparation des canaux rouge/bleu pour l'aberration
+   * chromatique (`gradeOffsetR`/`gradeOffsetB`, `feOffset`). Seules ces trois valeurs changent par image ;
+   * référencé depuis `filter`/`backdrop-filter` (voir `updateGrade`) seulement si l'un des deux effets est
+   * actif, comme le filtre d'adoucissement du masque.
+   */
+  gradeFilter: SVGFilterElement;
+  gradeFilterId: string;
+  gradeLight: SVGFEColorMatrixElement;
+  gradeOffsetR: SVGFEOffsetElement;
+  gradeOffsetB: SVGFEOffsetElement;
+  /** Dernières valeurs appliquées au filtre de réglage / dernière chaîne `filter` CSS écrite (évite les réécritures identiques, même logique que `maskGeometryKey`). */
+  gradeKey?: string;
+  filterKey?: string;
 }
 
 /** Tag SVG natif le plus précis pour tracer cette forme (rect/ellipse natifs ; polygone sinon). */
@@ -244,18 +260,50 @@ export class SceneRenderer {
       style.display = '';
       style.width = `${state.width}px`;
       style.height = `${state.height}px`;
-      style.opacity = String(clamp01(state.opacity));
+      style.opacity = String(clamp01(state.opacity) * blinkMultiplier(node.layer.id, t, state.blinkAmount, state.blinkSpeed, state.blinkChaos));
       const point = node.layer.motionPath ? this.pointOnPath(node, node.layer.motionPath.d, state.progress) : null;
-      const x = point?.x ?? state.x;
-      const y = point?.y ?? state.y;
-      style.transform = `translate(${x}px, ${y}px) rotate(${state.rotation}deg) scale(${state.scale})`;
+      const shake = shakeOffset(node.layer.id, t, state.shakeIntensity, state.shakeSpeed);
+      const x = (point?.x ?? state.x) + shake.dx;
+      const y = (point?.y ?? state.y) + shake.dy;
+      style.transform = `translate(${x}px, ${y}px) rotate(${state.rotation + shake.dr}deg) scale(${state.scale})`;
       // Les bordures (recadrage et masque) sont des overlays SVG distincts (voir `configureBorder`/
       // `configureMaskBorder`) : ils mime exactement la position/taille/transform/opacité du calque.
       this.mirrorOverlayStyle(node.borderSvg, style, Boolean(node.layer.border && node.layer.border.width > 0));
       this.mirrorOverlayStyle(node.maskBorderSvg, style, Boolean(node.layer.mask?.border && node.layer.mask.border.width > 0));
       this.updateMaskGeometry(node, state);
+      this.updateGrade(node, state);
       if (node.media) this.syncMedia(node, t, playing, state);
     }
+  }
+
+  /**
+   * Étalonnage (teinte/saturation/luminosité/contraste/exposition) et aberration chromatique à
+   * l'instant courant. Un calque `adjust` n'a pas de contenu propre : ses réglages s'appliquent via
+   * `backdrop-filter` à ce qui est peint derrière lui (les calques inférieurs), plutôt qu'à lui-même
+   * via `filter` comme pour tout autre calque. N'écrit rien dans le DOM si rien n'a changé depuis la
+   * dernière image (`gradeKey`/`filterKey`), même logique que `updateMaskGeometry`.
+   */
+  private updateGrade(node: LayerNode, state: LayerState): void {
+    const useChroma = state.chromaAmount > 0;
+    const useLight = Math.abs(state.lightness) > 0.001;
+    const geometryKey = `${state.lightness}|${state.chromaAmount}`;
+    if (node.gradeKey !== geometryKey) {
+      node.gradeKey = geometryKey;
+      node.gradeLight.setAttribute('values', `1 0 0 0 ${state.lightness} 0 1 0 0 ${state.lightness} 0 0 1 0 ${state.lightness} 0 0 0 1 0`);
+      node.gradeOffsetR.setAttribute('dx', String(-state.chromaAmount));
+      node.gradeOffsetB.setAttribute('dx', String(state.chromaAmount));
+    }
+
+    const parts = useChroma || useLight ? [`url(#${node.gradeFilterId})`] : [];
+    parts.push(...nativeGradeFilterParts(state.hue, state.saturation, state.contrast, state.exposure));
+    const css = parts.join(' ');
+    const backdrop = node.layer.kind === 'adjust';
+    const filterKey = `${backdrop ? 'backdrop' : 'filter'}|${css}`;
+    if (node.filterKey === filterKey) return;
+    node.filterKey = filterKey;
+    node.el.style.filter = backdrop ? '' : css;
+    node.el.style.backdropFilter = backdrop ? css : '';
+    node.el.style.setProperty('-webkit-backdrop-filter', backdrop ? css : '');
   }
 
   /**
@@ -355,6 +403,7 @@ export class SceneRenderer {
         break;
       }
       case 'text':
+      case 'adjust':
         el = doc.createElement('div');
         break;
       case 'rough': {
@@ -385,7 +434,50 @@ export class SceneRenderer {
     maskEl.setAttribute('maskContentUnits', 'objectBoundingBox');
     this.defs.appendChild(maskEl);
 
-    return { signature, el, media, layer, rough, borderSvg, maskEl, maskBorderSvg };
+    const grade = this.buildGradeFilter(doc, layer.id);
+
+    return { signature, el, media, layer, rough, borderSvg, maskEl, maskBorderSvg, ...grade };
+  }
+
+  /**
+   * Filtre de réglage d'un calque (luminosité HSL additive + aberration chromatique) : structure
+   * statique construite une seule fois (voir `LayerNode.gradeFilter`), recombinée canal par canal
+   * (`feColorMatrix` isole rouge/vert/bleu, `feBlend` « screen » les refusionne) — la technique usuelle
+   * pour une aberration chromatique en SVG pur, sans dépendance externe. Avec un décalage nul (`dx=0`,
+   * cas le plus courant), la séparation/refusion reconstruit l'image inchangée : coût négligeable même
+   * quand l'effet n'est pas référencé par `filter`/`backdrop-filter` (voir `updateGrade`).
+   */
+  private buildGradeFilter(
+    doc: Document,
+    layerId: string,
+  ): Pick<LayerNode, 'gradeFilter' | 'gradeFilterId' | 'gradeLight' | 'gradeOffsetR' | 'gradeOffsetB'> {
+    const id = `tm-grade-${this.instanceId}-${layerId}`;
+    const filter = doc.createElementNS(SVG_NS, 'filter') as SVGFilterElement;
+    filter.id = id;
+    filter.setAttribute('x', '-0.3');
+    filter.setAttribute('y', '-0.3');
+    filter.setAttribute('width', '1.6');
+    filter.setAttribute('height', '1.6');
+    filter.setAttribute('color-interpolation-filters', 'sRGB');
+
+    const fe = <K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string>): SVGElementTagNameMap[K] => {
+      const el = doc.createElementNS(SVG_NS, tag) as SVGElementTagNameMap[K];
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      filter.appendChild(el);
+      return el;
+    };
+
+    const light = fe('feColorMatrix', { in: 'SourceGraphic', type: 'matrix', values: '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0', result: 'lit' });
+    const offsetR = fe('feOffset', { in: 'lit', dx: '0', dy: '0', result: 'rShift' });
+    fe('feColorMatrix', { in: 'rShift', type: 'matrix', values: '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0', result: 'rOnly' });
+    const offsetB = fe('feOffset', { in: 'lit', dx: '0', dy: '0', result: 'bShift' });
+    fe('feColorMatrix', { in: 'bShift', type: 'matrix', values: '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0', result: 'bOnly' });
+    fe('feColorMatrix', { in: 'lit', type: 'matrix', values: '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0', result: 'gOnly' });
+    fe('feBlend', { in: 'rOnly', in2: 'gOnly', mode: 'screen', result: 'rg' });
+    fe('feBlend', { in: 'rg', in2: 'bOnly', mode: 'screen' });
+
+    this.defs.appendChild(filter);
+    return { gradeFilter: filter, gradeFilterId: id, gradeLight: light, gradeOffsetR: offsetR, gradeOffsetB: offsetB };
   }
 
   private configure(node: LayerNode, index: number): void {
@@ -645,6 +737,7 @@ export class SceneRenderer {
     node.borderSvg.remove();
     node.maskBorderSvg.remove();
     node.maskEl.remove();
+    node.gradeFilter.remove();
     node.el.remove();
   }
 

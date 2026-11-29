@@ -73,6 +73,17 @@ export function defaultLayerProps(stage: Stage): LayerProps {
     maskX1: 90,
     maskY1: 90,
     maskFeather: 0,
+    shakeIntensity: 0,
+    shakeSpeed: 8,
+    blinkAmount: 0,
+    blinkSpeed: 500,
+    blinkChaos: 0,
+    chromaAmount: 0,
+    hue: 0,
+    saturation: 1,
+    lightness: 0,
+    contrast: 1,
+    exposure: 0,
   };
 }
 
@@ -176,6 +187,11 @@ export function createRoughLayer(stage: Stage, timing: LayerTiming): Layer {
   const layer = baseLayer('Croquis', 'rough', stage, timing);
   layer.rough = defaultRough(stage);
   return layer;
+}
+
+/** Calque de réglages, plein cadre par défaut (voir `LAYER_KINDS`) : sans contenu propre, juste les propriétés de réglage (`hue`/`saturation`/`lightness`/`contrast`/`exposure`) qu'il applique aux calques inférieurs. */
+export function createAdjustLayer(stage: Stage, timing: LayerTiming): Layer {
+  return baseLayer('Réglages', 'adjust', stage, timing);
 }
 
 /** `embed` (URL) et `code` (extrait HTML collé) n'ont pas de fichier : non détectés par extension. */

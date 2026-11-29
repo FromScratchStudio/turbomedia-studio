@@ -21,4 +21,5 @@ export const ASSET_ICONS = {
   code: '🧩',
   text: '🅣',
   rough: '✏️',
+  adjust: '🎛',
 } as const;

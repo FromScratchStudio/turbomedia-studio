@@ -77,14 +77,33 @@ export interface Cover {
   fadeOutMs: number;
 }
 
-/** `rough` : croquis à main levée (positions/composition), sans fichier — comme `text`, le contenu vit sur le calque. */
-export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough'] as const;
+/**
+ * `rough` : croquis à main levée (positions/composition), sans fichier — comme `text`, le contenu vit sur le calque.
+ * `adjust` : calque de réglages (voir `ANIMATABLE_PROPS` — `hue`/`saturation`/`lightness`/`contrast`/`exposure`),
+ * sans contenu propre ni fichier ; au rendu, applique ces réglages à tous les calques situés en dessous de lui
+ * dans la liste (`backdrop-filter`, voir `renderer.ts`) plutôt qu'à lui-même. Son `opacity` sert d'intensité de
+ * mélange de l'effet (0 = aucun effet, 1 = plein effet), ses autres propriétés (position/taille) délimitent la
+ * zone affectée — plein cadre par défaut (voir `createAdjustLayer`).
+ */
+export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough', 'adjust'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
 /**
  * `mask*` : géométrie du masque (`Mask`), animable comme les autres propriétés — images clés et
  * préréglages de transition (iris, balayage, adoucissement…) ; absentes de sens tant que `Layer.mask`
  * n'est pas défini, mais toujours présentes dans `LayerProps` (comme `volume`/`pan` pour un calque non audio).
+ *
+ * `shake*` : tremblement de caméra (micro-décalages aléatoires position/rotation, voir `shakeOffset` dans
+ * `@turbomedia/player`) — déterministe (graine = id du calque), donc reproductible à l'export comme pendant
+ * le défilement ; `shakeIntensity` 0 = aucun effet. `blink*` : clignotement en boucle (opacité oscillante,
+ * voir `blinkMultiplier`) — `blinkAmount` 0 = aucun effet, `blinkChaos` règle le motif de régulier (0) à
+ * irrégulier (1). `chromaAmount` : aberration chromatique (décalage des canaux rouge/bleu via un filtre
+ * SVG dédié, construit dans `renderer.ts`) — 0 = aucun effet.
+ * `hue`/`saturation`/`contrast`/`exposure` : étalonnage via les fonctions CSS natives (`hue-rotate`/
+ * `saturate`/`contrast`/`brightness`) ; `lightness` (décalage additif, distinct de l'exposition, qui est
+ * multiplicative) passe par le même filtre SVG que l'aberration chromatique. Toutes ces propriétés
+ * s'appliquent à CHAQUE calque visuel (y compris `adjust`, dont elles définissent l'effet appliqué aux
+ * calques inférieurs plutôt qu'à lui-même) ; sans effet sur un calque `audio`.
  */
 export const ANIMATABLE_PROPS = [
   'x',
@@ -102,6 +121,17 @@ export const ANIMATABLE_PROPS = [
   'maskX1',
   'maskY1',
   'maskFeather',
+  'shakeIntensity',
+  'shakeSpeed',
+  'blinkAmount',
+  'blinkSpeed',
+  'blinkChaos',
+  'chromaAmount',
+  'hue',
+  'saturation',
+  'lightness',
+  'contrast',
+  'exposure',
 ] as const;
 export type AnimatableProp = (typeof ANIMATABLE_PROPS)[number];
 export type LayerProps = Record<AnimatableProp, number>;

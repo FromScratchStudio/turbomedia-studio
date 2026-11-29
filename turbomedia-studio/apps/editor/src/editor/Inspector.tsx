@@ -82,6 +82,26 @@ const MASK_PROPS: PropSpec[] = [
   { prop: 'maskY1', label: 'Masque — bas', step: 1, precision: 0, suffix: '%', min: 0, max: 100 },
   { prop: 'maskFeather', label: 'Masque — adoucissement', step: 5, precision: 0, suffix: 'px', min: 0, max: 300 },
 ];
+/** Tremblement de caméra (voir `shakeOffset`) : déterministe, reproductible à l'export comme au défilement. */
+const SHAKE_PROPS: PropSpec[] = [
+  { prop: 'shakeIntensity', label: 'Tremblement — intensité', step: 1, precision: 1, suffix: 'px', min: 0, max: 100 },
+  { prop: 'shakeSpeed', label: 'Tremblement — vitesse', step: 0.5, precision: 1, suffix: 'Hz', min: 0.5, max: 30 },
+];
+/** Clignotement en boucle (voir `blinkMultiplier`) : intensité = profondeur de la phase « arrêt », irrégularité = 0 (régulier) à 100 % (aléatoire). */
+const BLINK_PROPS: PropSpec[] = [
+  { prop: 'blinkAmount', label: 'Clignotement — intensité', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 },
+  { prop: 'blinkSpeed', label: 'Clignotement — vitesse', step: 10, precision: 0, suffix: 'ms', min: 50, max: 5000 },
+  { prop: 'blinkChaos', label: 'Clignotement — irrégularité', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 },
+];
+const CHROMA_PROP: PropSpec = { prop: 'chromaAmount', label: 'Aberration chromatique', step: 1, precision: 1, suffix: 'px', min: 0, max: 30 };
+/** Étalonnage : `lightness` est un décalage additif (distinct de `exposure`, multiplicative) — voir `ANIMATABLE_PROPS`. */
+const GRADE_PROPS: PropSpec[] = [
+  { prop: 'hue', label: 'Teinte', step: 1, precision: 0, suffix: '°', min: -180, max: 180 },
+  { prop: 'saturation', label: 'Saturation', step: 5, precision: 0, suffix: '%', min: 0, max: 2, scale: 100 },
+  { prop: 'lightness', label: 'Luminosité (HSL)', step: 5, precision: 0, suffix: '%', min: -1, max: 1, scale: 100 },
+  { prop: 'contrast', label: 'Contraste', step: 5, precision: 0, suffix: '%', min: 0, max: 2, scale: 100 },
+  { prop: 'exposure', label: 'Exposition', step: 0.1, precision: 1, suffix: ' EV', min: -3, max: 3 },
+];
 
 const TRANSITION_GROUPS: [string, TransitionPreset[]][] = [
   ['Fondus', ['fade-in', 'fade-out', 'cross-fade']],
@@ -332,10 +352,13 @@ function LayerInspector({ layer }: { layer: Layer }) {
   const asset = findAsset(project, layer.assetId);
   const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
   const isMedia = layer.kind === 'video' || layer.kind === 'audio';
+  const hasVisualEffects = layer.kind !== 'audio' && layer.kind !== 'adjust';
   const props = [
     ...(layer.kind === 'audio' ? [VOLUME_PROP, PAN_PROP] : isMedia ? [...TRANSFORM_PROPS, VOLUME_PROP, PAN_PROP] : TRANSFORM_PROPS),
     ...(layer.motionPath ? [PROGRESS_PROP] : []),
     ...(layer.mask ? MASK_PROPS : []),
+    ...(hasVisualEffects ? [...SHAKE_PROPS, ...BLINK_PROPS, CHROMA_PROP] : []),
+    ...(layer.kind !== 'audio' ? GRADE_PROPS : []),
   ];
   const times = keyframeTimes(layer);
   const prevKey = [...times].reverse().find((t) => t < time - 0.5);
@@ -451,6 +474,16 @@ function LayerInspector({ layer }: { layer: Layer }) {
 
       {selectedKeyframe && selectedKeyframe.layerId === layer.id && <KeyframeSection layer={layer} />}
 
+      {layer.kind === 'adjust' && (
+        <Section title="Calque de réglages">
+          <p className="hint">
+            Sans contenu propre : la Teinte/Saturation/Luminosité/Contraste/Exposition ci-dessus (section Animation) s’appliquent à tous les calques situés en dessous
+            de lui dans la liste, tant qu’il est actif — pas à lui-même. Son Opacité sert d’intensité de mélange (0 % = aucun effet, 100 % = plein effet). Sa
+            position/taille délimitent la zone affectée (plein cadre par défaut).
+          </p>
+        </Section>
+      )}
+
       {layer.kind !== 'audio' && (
         <Section title="Trajectoire">
           {layer.motionPath ? (
@@ -531,7 +564,7 @@ function LayerInspector({ layer }: { layer: Layer }) {
             </select>
           </Field>
         )}
-        {layer.kind !== 'audio' && (
+        {layer.kind !== 'audio' && layer.kind !== 'adjust' && (
           <label className="checkbox" title="Le calque reçoit les clics dans le lecteur (iframe, vidéo avec contrôles…) au lieu de faire avancer la séquence">
             <input type="checkbox" checked={layer.interactive} onChange={(e) => update((l) => ({ ...l, interactive: e.target.checked }))} />
             Interactif dans le lecteur
