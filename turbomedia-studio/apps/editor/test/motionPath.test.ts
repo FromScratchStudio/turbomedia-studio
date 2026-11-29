@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decimatePoints, pointsToSmoothPath } from '../src/components/motionPath';
+import { decimatePoints, pointsToSmoothPath, pointsToWidths } from '../src/components/motionPath';
 
 describe('decimatePoints', () => {
   it("garde tous les points d'un tracé déjà espacé", () => {
@@ -56,5 +56,32 @@ describe('pointsToSmoothPath', () => {
     for (const p of points.slice(1)) {
       expect(d).toContain(`${Math.round(p.x * 10) / 10},${Math.round(p.y * 10) / 10}`);
     }
+  });
+});
+
+describe('pointsToWidths', () => {
+  it('sans pression (souris/doigt) : aucun profil d\'épaisseur', () => {
+    expect(pointsToWidths([{ x: 0, y: 0 }, { x: 50, y: 0 }])).toBeUndefined();
+  });
+
+  it('avec pression (stylet) : un facteur par point gardé, plancher à 0.2 pour ne jamais disparaître', () => {
+    const points = [
+      { x: 0, y: 0, pressure: 0.9 },
+      { x: 50, y: 0, pressure: 0 },
+      { x: 100, y: 0, pressure: 0.5 },
+    ];
+    expect(pointsToWidths(points)).toEqual([0.9, 0.2, 0.5]);
+  });
+
+  it('reste aligné sur la décimation (même nombre de facteurs que de points gardés par `pointsToSmoothPath`)', () => {
+    const points = [
+      { x: 0, y: 0, pressure: 1 },
+      { x: 0.5, y: 0, pressure: 0.1 }, // décimé : trop proche du précédent
+      { x: 50, y: 0, pressure: 0.6 },
+    ];
+    const d = pointsToSmoothPath(points);
+    const widths = pointsToWidths(points)!;
+    const anchorCount = 1 + (d.match(/C/g) ?? []).length;
+    expect(widths.length).toBe(anchorCount);
   });
 });

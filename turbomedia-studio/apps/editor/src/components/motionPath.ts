@@ -1,6 +1,8 @@
 export interface StagePoint {
   x: number;
   y: number;
+  /** Pression du stylet (0–1) à ce point ; absente pour un tracé à la souris/au doigt (voir `pointsToWidths`). */
+  pressure?: number;
 }
 
 /** Distance minimale (px, coordonnées de scène) entre deux points gardés d'un tracé brut. */
@@ -47,4 +49,18 @@ export function pointsToSmoothPath(rawPoints: readonly StagePoint[]): string {
     d += ` C${fmt(c1x)},${fmt(c1y)} ${fmt(c2x)},${fmt(c2y)} ${fmt(p2.x)},${fmt(p2.y)}`;
   }
   return d;
+}
+
+/** Plancher sous lequel le trait ne s'amincit plus (une pression nulle/fugitive ne doit pas le faire disparaître). */
+const MIN_PRESSURE_RATIO = 0.2;
+
+/**
+ * Facteur d'épaisseur (0–1) par point du tracé lissé, capté depuis la pression du stylet — même
+ * décimation que `pointsToSmoothPath` (déterministe sur les mêmes points bruts), donc aligné avec
+ * ses points d'ancrage. `undefined` si le tracé n'a pas de pression (souris/doigt).
+ */
+export function pointsToWidths(rawPoints: readonly StagePoint[]): number[] | undefined {
+  const points = decimatePoints(rawPoints);
+  if (points.some((p) => p.pressure === undefined)) return undefined;
+  return points.map((p) => Math.max(MIN_PRESSURE_RATIO, p.pressure!));
 }
