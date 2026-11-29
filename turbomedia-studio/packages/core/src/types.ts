@@ -134,15 +134,34 @@ export interface TextContent {
 }
 
 /**
+ * Un trait de croquis : son tracé (SVG `d`, déjà lissé) et son propre style, figés au moment où il
+ * est dessiné — changer `RoughContent.color`/`strokeWidth` (proposés pour le PROCHAIN trait)
+ * n'affecte donc jamais les traits déjà posés.
+ */
+export interface RoughStroke {
+  d: string;
+  color: string;
+  /** Épaisseur de base (px), modulée point par point par `widths` quand présent. */
+  width: number;
+  /**
+   * Facteur d'épaisseur (0–1) capté à chaque point du tracé depuis la pression du stylet (un par
+   * point source de `d`, donc un de plus que son nombre de segments `C`) ; absent = épaisseur
+   * constante (`width`) — trait dessiné à la souris/au doigt, sans capteur de pression.
+   */
+  widths?: number[];
+}
+
+/**
  * Croquis à main levée : un calque pour poser rapidement positions et composition des éléments
  * d'une scène (storyboard/wireframe), sans fichier. Chaque trait dessiné devient un chemin SVG
  * lissé (même technique que `motionPath`) ; `width`/`height` fixent le plan de travail d'origine
  * du croquis, pour qu'il s'étire proprement si le calque est ensuite redimensionné.
  */
 export interface RoughContent {
-  strokes: string[];
+  strokes: RoughStroke[];
   width: number;
   height: number;
+  /** Couleur/épaisseur proposées pour le PROCHAIN trait (outil croquis) — ne modifient pas les traits déjà dessinés, qui gardent les leurs. */
   color: string;
   strokeWidth: number;
   background: string;

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Poin
 import { addRoughStroke, computeLayerState, findAsset, setMaskPoints, setMotionPath, updateCrop, updateMask, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
 import { SceneRenderer } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
-import { pointsToSmoothPath, type StagePoint } from '../components/motionPath';
+import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
 import { notify } from '../components/notify';
 import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
@@ -130,19 +130,25 @@ export function StageCanvas() {
     draftPathRef.current?.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
   };
 
-  /** Capture un tracé à main levée (souris ou doigt) puis le lisse en courbe, pour l'outil trajectoire comme pour le croquis. */
-  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string) => void) => {
-    const points: StagePoint[] = [toStage(e)];
+  /**
+   * Capture un tracé à main levée (souris, doigt ou stylet) puis le lisse en courbe, pour l'outil
+   * trajectoire comme pour le croquis. Au stylet (`pointerType === 'pen'`), capte aussi la pression
+   * à chaque point ; `onCommit` reçoit alors les facteurs d'épaisseur correspondants (voir
+   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin.
+   */
+  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string, widths?: number[]) => void) => {
+    const pen = e.pointerType === 'pen';
+    const points: StagePoint[] = [{ ...toStage(e), pressure: pen ? e.pressure : undefined }];
     updateDraftPath(points);
     startDrag(
       e,
       (_dx, _dy, ev) => {
-        points.push(toStage(ev));
+        points.push({ ...toStage(ev), pressure: pen ? ev.pressure : undefined });
         updateDraftPath(points);
       },
       (moved) => {
         updateDraftPath([]);
-        if (moved && points.length >= 2) onCommit(pointsToSmoothPath(points));
+        if (moved && points.length >= 2) onCommit(pointsToSmoothPath(points), pen ? pointsToWidths(points) : undefined);
       },
     );
   };
@@ -240,7 +246,7 @@ export function StageCanvas() {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
         }
-        startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d)));
+        startFreehandDraw(e, (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)));
       } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
       } else if (cropToolActive) {

@@ -172,14 +172,26 @@ describe('parseProject', () => {
   it('accepte un calque « rough » (croquis) et ses traits, aller-retour JSON', () => {
     const project = createProject({ title: 'Storyboard' });
     let layer = createRoughLayer(project.stage, { start: 0, end: 3000 });
-    layer = addRoughStroke(layer, project.stage, 'M0,0 L10,10');
+    layer = addRoughStroke(layer, project.stage, 'M0,0 C1,1 2,2 10,10', [0.3, 1]);
     project.sequences[0]!.layers.push(layer);
 
     const parsed = parseProject(JSON.parse(JSON.stringify(project)));
     const parsedLayer = parsed.sequences[0]!.layers[0]!;
     expect(parsedLayer.kind).toBe('rough');
-    expect(parsedLayer.rough?.strokes).toEqual(['M0,0 L10,10']);
+    expect(parsedLayer.rough?.strokes).toEqual([
+      { d: 'M0,0 C1,1 2,2 10,10', color: layer.rough!.color, width: layer.rough!.strokeWidth, widths: [0.3, 1] },
+    ]);
     expect(parsedLayer.rough?.width).toBe(project.stage.width);
+  });
+
+  it('accepte l\'ancien format d\'un croquis (traits en simples chaînes, sans style propre)', () => {
+    const project = createProject({ title: 'Storyboard' });
+    const layer = createRoughLayer(project.stage, { start: 0, end: 3000 });
+    project.sequences[0]!.layers.push({ ...layer, rough: { ...layer.rough!, strokes: ['M0,0 L10,10'] } as unknown as typeof layer.rough });
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedLayer = parsed.sequences[0]!.layers[0]!;
+    expect(parsedLayer.rough?.strokes).toEqual([{ d: 'M0,0 L10,10', color: layer.rough!.color, width: layer.rough!.strokeWidth }]);
   });
 
   it('complète un calque « rough » sans contenu avec un croquis vide calé sur la scène', () => {

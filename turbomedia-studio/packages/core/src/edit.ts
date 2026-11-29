@@ -195,9 +195,16 @@ export function updateRough(layer: Layer, stage: Stage, fn: (rough: RoughContent
   return { ...layer, rough: fn(layer.rough ?? defaultRough(stage)) };
 }
 
-/** Ajoute un trait (chemin SVG déjà lissé) au croquis. */
-export function addRoughStroke(layer: Layer, stage: Stage, d: string): Layer {
-  return updateRough(layer, stage, (r) => ({ ...r, strokes: [...r.strokes, d] }));
+/**
+ * Ajoute un trait (chemin SVG déjà lissé) au croquis, avec la couleur/épaisseur courantes du
+ * croquis (`color`/`strokeWidth`) figées sur ce trait — les changer par la suite n'affectera que
+ * les prochains traits. `widths` : facteurs de pression par point (stylet uniquement).
+ */
+export function addRoughStroke(layer: Layer, stage: Stage, d: string, widths?: number[]): Layer {
+  return updateRough(layer, stage, (r) => ({
+    ...r,
+    strokes: [...r.strokes, { d, color: r.color, width: r.strokeWidth, ...(widths ? { widths } : {}) }],
+  }));
 }
 
 /** Retire le dernier trait dessiné (annulation rapide pendant un croquis). */

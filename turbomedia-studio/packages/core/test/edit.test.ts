@@ -39,6 +39,7 @@ import {
   updateBorder,
   updateCrop,
   updateMask,
+  updateRough,
   type Asset,
   type Sequence,
 } from '../src';
@@ -363,16 +364,31 @@ describe('copyLayerStyle / pasteLayerStyle', () => {
 describe('calques « rough » (croquis)', () => {
   const rough = createRoughLayer(project.stage, { start: 0, end: 4000 });
 
-  it('ajoute des traits, dans l\'ordre, sans toucher au style', () => {
+  it('ajoute des traits, dans l\'ordre, avec la couleur/épaisseur courantes figées sur chacun', () => {
     const once = addRoughStroke(rough, project.stage, 'M0,0 L1,1');
     const twice = addRoughStroke(once, project.stage, 'M2,2 L3,3');
-    expect(twice.rough?.strokes).toEqual(['M0,0 L1,1', 'M2,2 L3,3']);
-    expect(twice.rough?.color).toBe(rough.rough?.color);
+    expect(twice.rough?.strokes).toEqual([
+      { d: 'M0,0 L1,1', color: rough.rough!.color, width: rough.rough!.strokeWidth },
+      { d: 'M2,2 L3,3', color: rough.rough!.color, width: rough.rough!.strokeWidth },
+    ]);
+  });
+
+  it('changer la couleur/épaisseur courantes n\'affecte que les prochains traits, jamais ceux déjà posés', () => {
+    const first = addRoughStroke(rough, project.stage, 'M0,0 L1,1');
+    const recolored = updateRough(first, project.stage, (r) => ({ ...r, color: '#ff0000', strokeWidth: 10 }));
+    const second = addRoughStroke(recolored, project.stage, 'M2,2 L3,3');
+    expect(second.rough?.strokes[0]).toEqual({ d: 'M0,0 L1,1', color: rough.rough!.color, width: rough.rough!.strokeWidth });
+    expect(second.rough?.strokes[1]).toEqual({ d: 'M2,2 L3,3', color: '#ff0000', width: 10 });
+  });
+
+  it('capture les facteurs de pression du stylet par point, quand fournis', () => {
+    const withPressure = addRoughStroke(rough, project.stage, 'M0,0 C1,1 2,2 3,3', [0.2, 0.9]);
+    expect(withPressure.rough?.strokes[0]?.widths).toEqual([0.2, 0.9]);
   });
 
   it('undoRoughStroke retire uniquement le dernier trait', () => {
     const withTwo = addRoughStroke(addRoughStroke(rough, project.stage, 'a'), project.stage, 'b');
-    expect(undoRoughStroke(withTwo).rough?.strokes).toEqual(['a']);
+    expect(undoRoughStroke(withTwo).rough?.strokes.map((s) => s.d)).toEqual(['a']);
     expect(undoRoughStroke(rough)).toBe(rough); // rien à annuler : pas de nouvel objet
   });
 

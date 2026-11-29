@@ -1,5 +1,6 @@
 import { computeLayerState, findAsset, getAudioEffects, type Border, type CustomFont, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { roughStrokeGeometry } from './rough';
 import { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 
 /** Résout le chemin d'un `Asset` ou d'une `CustomFont` (les deux n'ont que `src` en commun) vers une URL utilisable. */
@@ -579,18 +580,24 @@ export class SceneRenderer {
   /** Reconstruit le contenu SVG d'un calque « rough » à partir de ses traits (peu coûteux : quelques traits). */
   private configureRough(svg: SVGSVGElement, rough: NonNullable<Layer['rough']>): void {
     const doc = svg.ownerDocument;
-    const { width, height, strokes, color, strokeWidth, background } = rough;
+    const { width, height, strokes, background } = rough;
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.style.background = background;
     while (svg.lastChild) svg.lastChild.remove();
-    for (const d of strokes) {
+    for (const stroke of strokes) {
+      const { d, fill } = roughStrokeGeometry(stroke);
       const path = doc.createElementNS(SVG_NS, 'path');
       path.setAttribute('d', d);
-      path.setAttribute('fill', 'none');
-      path.setAttribute('stroke', color);
-      path.setAttribute('stroke-width', String(strokeWidth));
-      path.setAttribute('stroke-linecap', 'round');
-      path.setAttribute('stroke-linejoin', 'round');
+      if (fill) {
+        path.setAttribute('fill', stroke.color);
+        path.setAttribute('stroke', 'none');
+      } else {
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', stroke.color);
+        path.setAttribute('stroke-width', String(stroke.width));
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-linejoin', 'round');
+      }
       svg.appendChild(path);
     }
   }

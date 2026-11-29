@@ -25,6 +25,7 @@ import {
   type MotionPath,
   type Project,
   type RoughContent,
+  type RoughStroke,
   type Sequence,
   type Shape,
   type Stage,
@@ -234,18 +235,27 @@ function parseMotionPath(r: Reader | undefined): MotionPath | undefined {
   return d ? { d } : undefined;
 }
 
+/** Accepte aussi l'ancien format (`strokes: string[]`, sans style propre) pour les projets déjà enregistrés. */
+function parseRoughStroke(item: unknown, path: string, fallback: RoughContent): RoughStroke {
+  if (typeof item === 'string') return { d: item, color: fallback.color, width: fallback.strokeWidth };
+  const r = Reader.of(item, path);
+  const stroke: RoughStroke = {
+    d: r.string('d', ''),
+    color: r.string('color', fallback.color),
+    width: Math.max(0.5, r.number('width', fallback.strokeWidth)),
+  };
+  const widths = r.raw('widths');
+  if (Array.isArray(widths) && widths.length > 0 && widths.every((w) => typeof w === 'number' && Number.isFinite(w))) {
+    stroke.widths = widths.map((w) => Math.max(0, Math.min(1, w)));
+  }
+  return stroke;
+}
+
 function parseRough(r: Reader | undefined, stage: Stage): RoughContent {
   const fallback = defaultRough(stage);
   if (!r) return fallback;
   return {
-    strokes: r.array(
-      'strokes',
-      (item, p) => {
-        if (typeof item !== 'string') throw new ProjectValidationError(p, 'chaîne attendue');
-        return item;
-      },
-      fallback.strokes,
-    ),
+    strokes: r.array('strokes', (item, p) => parseRoughStroke(item, p, fallback), fallback.strokes),
     width: r.number('width', fallback.width),
     height: r.number('height', fallback.height),
     color: r.string('color', fallback.color),

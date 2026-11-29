@@ -608,10 +608,10 @@ function RoughSection({
   return (
     <Section title="Croquis">
       <div className="field-row">
-        <Field label="Couleur du trait">
+        <Field label="Couleur du prochain trait">
           <ColorField value={rough.color} onCommit={(color) => onChange({ color })} />
         </Field>
-        <Field label="Épaisseur">
+        <Field label="Épaisseur du prochain trait">
           <NumberField value={rough.strokeWidth} precision={0} min={1} max={40} suffix="px" onCommit={(strokeWidth) => onChange({ strokeWidth })} />
         </Field>
       </div>
@@ -627,7 +627,9 @@ function RoughSection({
         </button>
       </div>
       <p className="hint">
-        Activez l’outil « ✏️ Croquis » dans la barre d’outils de la scène, puis dessinez à la souris ou au doigt. {rough.strokes.length} trait(s).
+        Activez l’outil « ✏️ Croquis » dans la barre d’outils de la scène, puis dessinez à la souris, au doigt ou au stylet. Changer la couleur/l’épaisseur
+        ci-dessus ne modifie que les prochains traits, jamais ceux déjà posés. Au stylet (Apple Pencil…), l’épaisseur varie automatiquement avec la pression.{' '}
+        {rough.strokes.length} trait(s).
       </p>
     </Section>
   );
