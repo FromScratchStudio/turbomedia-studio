@@ -69,6 +69,11 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .button-grid-group__label { margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
 .inline-field { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
 .inline-field .number-field { width: 90px; color: var(--text); }
+.font-field { display: flex; flex-direction: column; gap: 6px; }
+.font-field__preview {
+  margin: 0; padding: 8px 10px; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius);
+  font-size: 20px; line-height: 1.2; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* ─── Dialogues & notifications ──────────────────────────────────────────── */
 .dialog-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; z-index: 100; padding: 20px; }
@@ -121,7 +126,11 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .folder-browser .hint { padding: 0 8px; color: var(--key); }
 
 /* ─── Éditeur : structure ────────────────────────────────────────────────── */
-.editor { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) 6px 280px; }
+/* `grid-template-columns: minmax(0, 1fr)` (pas la colonne implicite par défaut, qui se dimensionne sur
+   le contenu) : sans ça, une timeline très large (longue durée de séquence à un zoom temporel donné,
+   voir `.timeline__grid`) agrandit toute la grille — scène, panneaux d'assets/inspecteur compris —
+   au lieu de rester cantonnée au défilement de la timeline elle-même. */
+.editor { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) 6px 280px; }
 .editor__resize { cursor: row-resize; background: var(--border); touch-action: none; }
 .editor__resize:hover, .editor__resize:active { background: var(--accent); }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--bg-elevated); border-bottom: 1px solid var(--border); }
@@ -213,13 +222,13 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .marker-list li.selected { background: var(--accent-soft); }
 
 /* ─── Timeline ───────────────────────────────────────────────────────────── */
-.timeline { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--bg-panel); }
+.timeline { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-top: 1px solid var(--border); background: var(--bg-panel); }
 .timeline__toolbar { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); }
 .timeline__toolbar button.active { background: var(--accent-soft); color: var(--accent); }
 .timeline__sep { width: 1px; height: 20px; background: var(--border); }
 .timecode { font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .play-button { font-size: 15px; }
-.timeline__scroll { flex: 1; overflow: auto; min-height: 0; position: relative; }
+.timeline__scroll { flex: 1; overflow: auto; min-width: 0; min-height: 0; position: relative; }
 .timeline__grid { position: relative; min-height: 100%; }
 .timeline__empty { padding: 16px 16px 16px 246px; color: var(--text-muted); }
 .tl-row { display: flex; height: var(--tl-row-h, 28px); border-bottom: 1px solid #2a2c33; }

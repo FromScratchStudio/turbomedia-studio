@@ -123,6 +123,16 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
     }
   }
 
+  // Polices importées : toujours exportées (indépendamment de leur usage courant) — fichiers légers,
+  // pas besoin du filtrage « non utilisé » appliqué aux assets média.
+  for (const font of exported.customFonts) {
+    try {
+      await write(font.src, await files.readBlob(font.src));
+    } catch {
+      missing.push(font.name || font.src);
+    }
+  }
+
   await write(PLAYER_FILE, playerScript, 'text/javascript');
   await write(SEQUENCE_FILE, `${JSON.stringify(exported, null, 2)}\n`, 'application/json');
   await write(ASSETS_MANIFEST_FILE, `${JSON.stringify(assetsManifest(exported), null, 2)}\n`, 'application/json');

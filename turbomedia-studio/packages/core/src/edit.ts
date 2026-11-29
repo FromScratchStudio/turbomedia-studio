@@ -14,7 +14,7 @@ import {
 } from './animation';
 import { createSequence, defaultBorder, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
-import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Border, Easing, Layer, Marker, Mask, Project, RoughContent, Sequence, Shape, Stage } from './types';
+import type { AnimatableProp, Asset, AssetReplacement, AudioEffects, Border, CustomFont, Easing, Layer, Marker, Mask, Project, RoughContent, Sequence, Shape, Stage } from './types';
 
 // ─── Accès ────────────────────────────────────────────────────────────────────
 
@@ -272,6 +272,20 @@ export function removeAsset(project: Project, assetId: string): Project {
 
 export function renameAsset(project: Project, assetId: string, name: string): Project {
   return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
+}
+
+// ─── Polices importées ──────────────────────────────────────────────────────────
+
+/** Ajoute une police importée (voir `CustomFont`) ; chargée à la demande, pas tant qu'aucun calque texte ne la référence. */
+export function addCustomFont(project: Project, font: CustomFont): Project {
+  return { ...project, customFonts: [...project.customFonts, font] };
+}
+
+/** Retire une police importée (le fichier sur disque n'est pas supprimé). Les calques qui la référencent
+ *  gardent leur `fontFamily` tel quel — elle redevient alors une police CSS introuvable, repliée sur le
+ *  reste de la pile `font-family` (comme toute police absente du système). */
+export function removeCustomFont(project: Project, fontId: string): Project {
+  return { ...project, customFonts: project.customFonts.filter((f) => f.id !== fontId) };
 }
 
 /** Fichier de substitution déjà écrit sur disque (voir `assetImport`/`replaceAsset` côté éditeur). */

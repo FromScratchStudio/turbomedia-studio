@@ -2,6 +2,7 @@ import { createId } from './ids';
 import {
   ASSETS_DIR,
   BACKUP_DIR,
+  FONTS_DIR,
   FORMAT_ID,
   FORMAT_VERSION,
   type Asset,
@@ -43,6 +44,7 @@ export function createProject(options: NewProjectOptions, now = new Date()): Pro
       background: options.background ?? '#000000',
     },
     assets: [],
+    customFonts: [],
     sequences: [createSequence('Séquence 1')],
   };
 }
@@ -198,6 +200,18 @@ export function detectAssetType(fileName: string, mime = ''): Exclude<AssetType,
 export function assetPathFor(assetId: string, fileName: string): string {
   const ext = fileExtension(fileName);
   return `${ASSETS_DIR}/${assetId}${ext ? `.${ext}` : ''}`;
+}
+
+const FONT_EXTENSIONS = ['ttf', 'otf', 'woff', 'woff2'];
+
+/** Détecte un fichier de police importable (`ttf`/`otf`/`woff`/`woff2`) par son extension. */
+export function isFontFile(fileName: string): boolean {
+  return FONT_EXTENSIONS.includes(fileExtension(fileName));
+}
+
+export function fontPathFor(fontId: string, fileName: string): string {
+  const ext = fileExtension(fileName);
+  return `${FONTS_DIR}/${fontId}${ext ? `.${ext}` : ''}`;
 }
 
 /** Chemin d'archive pour le fichier remplacé, classé par date puis horodaté pour éviter les collisions. */

@@ -53,8 +53,12 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
   const [timelineHeight, setTimelineHeight] = useState(DEFAULT_TIMELINE_HEIGHT);
 
   useEffect(() => {
-    void session.assetUrls.load(session.store.getState().project.assets).then((failed) => {
+    const { project } = session.store.getState();
+    void session.assetUrls.load(project.assets).then((failed) => {
       if (failed.length > 0) notify(`Fichiers introuvables : ${failed.map((a) => a.name).join(', ')}`, 'error');
+    });
+    void session.assetUrls.load(project.customFonts).then((failed) => {
+      if (failed.length > 0) notify(`Polices introuvables : ${failed.map((f) => f.name).join(', ')}`, 'error');
     });
   }, [session]);
 

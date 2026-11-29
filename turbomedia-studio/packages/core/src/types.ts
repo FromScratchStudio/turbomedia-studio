@@ -10,6 +10,8 @@ export const FORMAT_VERSION = 1;
 /** Nom du fichier projet à la racine du dossier projet. */
 export const PROJECT_FILE = 'project.turbomedia.json';
 export const ASSETS_DIR = 'assets';
+/** Dossier des polices importées par l'utilisateur (voir `CustomFont`), distinct de `ASSETS_DIR`. */
+export const FONTS_DIR = 'fonts';
 export const EXPORT_DIR = 'export';
 /** Fichiers archivés lors d'un remplacement d'asset, classés par date (`<BACKUP_DIR>/2026-11-23/…`). */
 export const BACKUP_DIR = `${ASSETS_DIR}/.backup`;
@@ -32,6 +34,19 @@ export interface Asset {
   originalName?: string;
   /** Remplacements de fichier subis par cet asset, du plus ancien au plus récent (même id conservé). */
   history?: AssetReplacement[];
+}
+
+/**
+ * Police importée par l'utilisateur (son propre fichier, sous licence qui lui appartient) — à la
+ * différence du catalogue intégré (voir `comicFonts.ts` du player), chargée à la demande seulement
+ * pour les projets qui la référencent, pas embarquée dans le logiciel. `fontFamily` est le nom déclaré
+ * en CSS (`FontFace`/`@font-face`) ; `src` est un chemin relatif au dossier projet, comme `Asset.src`.
+ */
+export interface CustomFont {
+  id: string;
+  name: string;
+  fontFamily: string;
+  src: string;
 }
 
 /** Une entrée d'historique : le fichier qu'elle décrit a été archivé puis remplacé. */
@@ -305,6 +320,7 @@ export interface Project {
   updatedAt: string;
   stage: Stage;
   assets: Asset[];
+  customFonts: CustomFont[];
   sequences: Sequence[];
 }
 

@@ -1,11 +1,13 @@
-import { isExternalUrl, type Asset } from '@turbomedia/core';
+import { isExternalUrl } from '@turbomedia/core';
 import type { ProjectFiles } from '../storage/types';
 
 type Listener = () => void;
+/** Un `Asset` et une `CustomFont` n'ont que `src` en commun — c'est tout ce dont ce cache a besoin. */
+type Sourced = { src: string };
 
 /**
- * Cache synchrone des URL d'assets : le rendu a besoin d'une URL immédiate,
- * alors qu'en mode navigateur elle est obtenue de façon asynchrone (object URL).
+ * Cache synchrone des URL d'assets (et de polices importées, même mécanisme) : le rendu a besoin d'une
+ * URL immédiate, alors qu'en mode navigateur elle est obtenue de façon asynchrone (object URL).
  */
 export class AssetUrlCache {
   private readonly urls = new Map<string, string>();
@@ -21,7 +23,7 @@ export class AssetUrlCache {
     return () => this.listeners.delete(listener);
   };
 
-  readonly resolve = (asset: Asset): string => (isExternalUrl(asset.src) ? asset.src : (this.urls.get(asset.src) ?? ''));
+  readonly resolve = (item: Sourced): string => (isExternalUrl(item.src) ? item.src : (this.urls.get(item.src) ?? ''));
 
   /** Oublie les URL mises en cache pour ces chemins, pour forcer leur rechargement par `load`. */
   readonly invalidate = (paths: readonly string[]): void => {
@@ -29,16 +31,16 @@ export class AssetUrlCache {
   };
 
   /** Charge les URL manquantes ; les échecs (fichier supprimé…) sont renvoyés sans interrompre les autres. */
-  async load(assets: readonly Asset[]): Promise<Asset[]> {
-    const missing = assets.filter((a) => !isExternalUrl(a.src) && !this.urls.has(a.src));
+  async load<T extends Sourced>(items: readonly T[]): Promise<T[]> {
+    const missing = items.filter((a) => !isExternalUrl(a.src) && !this.urls.has(a.src));
     if (missing.length === 0) return [];
-    const failed: Asset[] = [];
+    const failed: T[] = [];
     await Promise.all(
-      missing.map(async (asset) => {
+      missing.map(async (item) => {
         try {
-          this.urls.set(asset.src, await this.files.fileUrl(asset.src));
+          this.urls.set(item.src, await this.files.fileUrl(item.src));
         } catch {
-          failed.push(asset);
+          failed.push(item);
         }
       }),
     );

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addCustomFont,
   addMarker,
   addRoughStroke,
   applyTransitionPreset,
@@ -17,6 +18,7 @@ import {
   DEFAULT_AUDIO_EFFECTS,
   moveLayerInTime,
   reorderLayer,
+  removeCustomFont,
   replaceAssetRecord,
   setLayerValue,
   setMotionPath,
@@ -154,6 +156,22 @@ describe('replaceAssetRecord', () => {
   it('laisse les autres assets intacts', () => {
     const next = replaceAssetRecord(withAsset, 'nope', { src: 'x', originalName: 'x', backup: 'x' });
     expect(next).toEqual(withAsset);
+  });
+});
+
+describe('addCustomFont / removeCustomFont', () => {
+  const font = { id: 'f1', name: 'Ma police', fontFamily: 'tm-custom-f1', src: 'fonts/f1.ttf' };
+
+  it('ajoute une police importée au projet', () => {
+    const next = addCustomFont(project, font);
+    expect(next.customFonts).toEqual([font]);
+    expect(project.customFonts).toEqual([]); // le projet d'origine n'est pas muté
+  });
+
+  it('retire une police importée (les autres restent)', () => {
+    const font2 = { ...font, id: 'f2', fontFamily: 'tm-custom-f2' };
+    const withFonts = { ...project, customFonts: [font, font2] };
+    expect(removeCustomFont(withFonts, 'f1').customFonts).toEqual([font2]);
   });
 });
 
