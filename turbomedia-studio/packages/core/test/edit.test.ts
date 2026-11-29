@@ -13,15 +13,20 @@ import {
   createRoughLayer,
   createTextLayer,
   defaultBorder,
+  defaultCover,
   defaultMask,
   defaultShape,
   DEFAULT_AUDIO_EFFECTS,
   moveLayerInTime,
   reorderLayer,
+  removeAsset,
   removeCustomFont,
   replaceAssetRecord,
   setLayerValue,
   setMotionPath,
+  setProjectCover,
+  setSequenceCover,
+  setSequenceCoversEnabled,
   splitLayer,
   stepStops,
   toggleKeyframe,
@@ -174,6 +179,43 @@ describe('addCustomFont / removeCustomFont', () => {
     const font2 = { ...font, id: 'f2', fontFamily: 'tm-custom-f2' };
     const withFonts = { ...project, customFonts: [font, font2] };
     expect(removeCustomFont(withFonts, 'f1').customFonts).toEqual([font2]);
+  });
+});
+
+describe('Couverture (projet & séquence)', () => {
+  const cover1: Asset = { id: 'c1', type: 'image', name: 'Couverture', src: 'assets/c1.png' };
+  const cover2: Asset = { id: 'c2', type: 'image', name: 'Couverture 2', src: 'assets/c2.png' };
+  const withCoverAssets = { ...project, assets: [cover1, cover2] };
+
+  it('définit puis retire la couverture du projet', () => {
+    const cover = { ...defaultCover('c1'), useAsIntro: true };
+    const withCover = setProjectCover(withCoverAssets, cover);
+    expect(withCover.cover).toEqual(cover);
+    expect(setProjectCover(withCover, undefined).cover).toBeUndefined();
+  });
+
+  it('active/désactive l’option « couverture par séquence »', () => {
+    expect(setSequenceCoversEnabled(project, true).sequenceCoversEnabled).toBe(true);
+    expect(setSequenceCoversEnabled(project, true).sequenceCoversEnabled).not.toBe(project.sequenceCoversEnabled);
+  });
+
+  it('définit la couverture d’une séquence précise sans toucher aux autres', () => {
+    const seq1 = project.sequences[0]!;
+    const seq2 = { ...project.sequences[0]!, id: 'seq2', name: 'Séquence 2' };
+    const withTwo = { ...withCoverAssets, sequences: [seq1, seq2] };
+    const cover = { ...defaultCover('c1'), useAsIntro: true };
+    const next = setSequenceCover(withTwo, seq1.id, cover);
+    expect(next.sequences[0]!.cover).toEqual(cover);
+    expect(next.sequences[1]!.cover).toBeUndefined();
+  });
+
+  it('retire la couverture du projet et des séquences qui référencent un asset supprimé', () => {
+    const seq1 = { ...project.sequences[0]!, cover: defaultCover('c1') };
+    const withEverything = setProjectCover({ ...withCoverAssets, sequences: [seq1] }, { ...defaultCover('c1'), useAsIntro: true });
+    const next = removeAsset(withEverything, 'c1');
+    expect(next.cover).toBeUndefined();
+    expect(next.sequences[0]!.cover).toBeUndefined();
+    expect(next.assets.map((a) => a.id)).toEqual(['c2']);
   });
 });
 

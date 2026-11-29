@@ -1,4 +1,4 @@
-import { defaultBorder, defaultLayerProps, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
+import { defaultBorder, defaultCover, defaultLayerProps, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
@@ -16,6 +16,7 @@ import {
   type AssetReplacement,
   type AudioEffects,
   type Border,
+  type Cover,
   type CustomFont,
   type Keyframe,
   type Layer,
@@ -150,6 +151,22 @@ function parseAsset(value: unknown, path: string): Asset {
 function parseCustomFont(value: unknown, path: string): CustomFont {
   const r = Reader.of(value, path);
   return { id: r.string('id'), name: r.string('name', ''), fontFamily: r.string('fontFamily'), src: r.string('src') };
+}
+
+/** Tolérant plutôt que strict : une couverture dont l'asset a disparu est simplement ignorée (pas de rejet du projet). */
+function parseCover(r: Reader | undefined, assetIds: Set<string>): Cover | undefined {
+  if (!r) return undefined;
+  const assetId = r.string('assetId', '');
+  if (!assetId || !assetIds.has(assetId)) return undefined;
+  const fallback = defaultCover(assetId);
+  const durationMs = Math.max(1, r.number('durationMs', fallback.durationMs));
+  return {
+    assetId,
+    useAsIntro: r.boolean('useAsIntro', fallback.useAsIntro),
+    durationMs,
+    fadeInMs: Math.min(durationMs, Math.max(0, r.number('fadeInMs', fallback.fadeInMs))),
+    fadeOutMs: Math.min(durationMs, Math.max(0, r.number('fadeOutMs', fallback.fadeOutMs))),
+  };
 }
 
 function parseKeyframe(value: unknown, path: string): Keyframe {
@@ -358,7 +375,7 @@ function parseMarker(value: unknown, path: string): Marker {
 
 function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Sequence {
   const r = Reader.of(value, path);
-  return {
+  const sequence: Sequence = {
     id: r.string('id'),
     name: r.string('name', 'Séquence'),
     duration: Math.max(1, r.number('duration')),
@@ -366,6 +383,9 @@ function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set
     layers: r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds), []),
     markers: r.array('markers', parseMarker, []).sort((a, b) => a.t - b.t),
   };
+  const cover = parseCover(r.child('cover'), assetIds);
+  if (cover) sequence.cover = cover;
+  return sequence;
 }
 
 /**
@@ -390,7 +410,7 @@ export function parseProject(input: unknown): Project {
   if (sequences.length === 0) throw new ProjectValidationError('$.sequences', 'au moins une séquence attendue');
 
   const now = new Date().toISOString();
-  return {
+  const project: Project = {
     format: FORMAT_ID,
     version: FORMAT_VERSION,
     id: r.string('id'),
@@ -400,6 +420,10 @@ export function parseProject(input: unknown): Project {
     stage,
     assets,
     customFonts,
+    sequenceCoversEnabled: r.boolean('sequenceCoversEnabled', false),
     sequences,
   };
+  const cover = parseCover(r.child('cover'), assetIds);
+  if (cover) project.cover = cover;
+  return project;
 }

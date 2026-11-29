@@ -20,6 +20,7 @@ import type {
   AssetReplacement,
   AudioEffects,
   Border,
+  Cover,
   CustomFont,
   Easing,
   Fit,
@@ -329,17 +330,50 @@ export function addAsset(project: Project, asset: Asset): Project {
   return { ...project, assets: [...project.assets, asset] };
 }
 
-/** Retire l'asset et les calques qui l'utilisent (le fichier sur disque n'est pas supprimé). */
+/** Retire l'asset, les calques qui l'utilisent, et sa couverture (projet ou séquence) le cas échéant
+ *  (le fichier sur disque n'est pas supprimé). */
 export function removeAsset(project: Project, assetId: string): Project {
-  return {
+  const next: Project = {
     ...project,
     assets: project.assets.filter((a) => a.id !== assetId),
-    sequences: project.sequences.map((s) => ({ ...s, layers: s.layers.filter((l) => l.assetId !== assetId) })),
+    sequences: project.sequences.map((s) => {
+      const layers = s.layers.filter((l) => l.assetId !== assetId);
+      if (s.cover?.assetId !== assetId) return { ...s, layers };
+      const { cover: _cover, ...rest } = s;
+      return { ...rest, layers };
+    }),
   };
+  if (next.cover?.assetId === assetId) delete next.cover;
+  return next;
 }
 
 export function renameAsset(project: Project, assetId: string, name: string): Project {
   return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
+}
+
+// ─── Couverture ───────────────────────────────────────────────────────────────
+
+/** Couverture du projet : vignette, et éventuellement image d'intro (1 s) de la toute première séquence. */
+export function setProjectCover(project: Project, cover: Cover | undefined): Project {
+  const next = { ...project };
+  if (cover) next.cover = cover;
+  else delete next.cover;
+  return next;
+}
+
+/** Active/désactive la possibilité de définir une couverture propre à chaque séquence (projets multi-chapitres/épisodes). */
+export function setSequenceCoversEnabled(project: Project, enabled: boolean): Project {
+  return { ...project, sequenceCoversEnabled: enabled };
+}
+
+/** Couverture d'une séquence précise ; sans effet tant que `Project.sequenceCoversEnabled` est désactivé. */
+export function setSequenceCover(project: Project, sequenceId: string, cover: Cover | undefined): Project {
+  return mapSequence(project, sequenceId, (s) => {
+    const next = { ...s };
+    if (cover) next.cover = cover;
+    else delete next.cover;
+    return next;
+  });
 }
 
 // ─── Polices importées ──────────────────────────────────────────────────────────

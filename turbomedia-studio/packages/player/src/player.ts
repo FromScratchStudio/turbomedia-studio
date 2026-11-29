@@ -1,4 +1,4 @@
-import { isExternalUrl, parseProject, stepStops, type Project, type Sequence } from '@turbomedia/core';
+import { isExternalUrl, parseProject, stepStops, type Cover, type Project, type Sequence } from '@turbomedia/core';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
 
@@ -52,6 +52,15 @@ export class TurboMediaPlayer {
   private stops: number[] = [];
   private rafId = 0;
   private lastFrame = 0;
+  private readonly resolveUrl: AssetUrlResolver;
+  /** Overlay plein cadre de la couverture d'intro (voir `effectiveCover`), créé à la demande. */
+  private coverEl: HTMLImageElement | null = null;
+  /** Temps restant (ms) avant la fin de la tenue de la couverture d'intro ; 0 = pas en cours. */
+  private coverRemaining = 0;
+  /** Durée totale et fondus (ms) de la couverture en cours, pour calculer son opacité image par image. */
+  private coverDuration = 0;
+  private coverFadeIn = 0;
+  private coverFadeOut = 0;
 
   /** Charge un projet depuis une URL de JSON, un objet déjà parsé ou un JSON brut, puis monte le player. */
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
@@ -81,6 +90,7 @@ export class TurboMediaPlayer {
     };
     const baseUrl = options.baseUrl ?? doc.baseURI;
     const resolveUrl = options.resolveUrl ?? ((asset) => (isExternalUrl(asset.src) ? asset.src : new URL(asset.src, baseUrl).href));
+    this.resolveUrl = resolveUrl;
 
     this.root = doc.createElement('div');
     this.root.className = 'tm-player';
@@ -150,6 +160,7 @@ export class TurboMediaPlayer {
   /** Avance d'une étape : termine la transition en cours ou lance la suivante. */
   next(): void {
     if (!this.started) return this.start();
+    if (this.coverRemaining > 0) return this.hideCover();
     if (this.playing) {
       const target = this.nextStop(this.time);
       if (target !== undefined) this.landOnStop(target);
@@ -181,6 +192,7 @@ export class TurboMediaPlayer {
     this.stops = this.options.mode === 'continuous' ? [this.sequence.duration] : stepStops(this.sequence);
     this.renderer.setScene(this.project, this.sequence);
     this.layout();
+    this.syncCover(time);
     this.seek(time);
     this.emit('sequencechange');
   }
@@ -210,12 +222,78 @@ export class TurboMediaPlayer {
     return this.project.sequences[this.seqIndex]!;
   }
 
+  /** Couverture à utiliser comme intro de la séquence courante, le cas échéant (voir `Cover.useAsIntro`) :
+   *  celle de la séquence si l'option est activée pour le projet, sinon celle du projet mais seulement
+   *  pour la toute première séquence. */
+  private effectiveCover(): Cover | undefined {
+    if (this.project.sequenceCoversEnabled && this.sequence.cover?.useAsIntro) return this.sequence.cover;
+    if (this.seqIndex === 0 && this.project.cover?.useAsIntro) return this.project.cover;
+    return undefined;
+  }
+
+  /** N'affiche la couverture d'intro qu'en entrant au tout début de la séquence (pas en y revenant par la fin, ni en y sautant ailleurs). */
+  private syncCover(time: number): void {
+    const cover = time <= 0 ? this.effectiveCover() : undefined;
+    const asset = cover && this.project.assets.find((a) => a.id === cover.assetId);
+    if (asset && cover) {
+      this.coverDuration = Math.max(1, cover.durationMs);
+      this.coverFadeIn = Math.min(cover.fadeInMs, this.coverDuration);
+      this.coverFadeOut = Math.min(cover.fadeOutMs, this.coverDuration);
+      this.coverRemaining = this.coverDuration;
+      this.showCover(asset);
+    } else {
+      this.coverRemaining = 0;
+      this.hideCover();
+    }
+  }
+
+  private showCover(asset: { src: string }): void {
+    if (!this.coverEl) {
+      this.coverEl = this.root.ownerDocument.createElement('img');
+      this.coverEl.className = 'tm-cover';
+      this.coverEl.alt = '';
+      this.viewport.appendChild(this.coverEl);
+    }
+    const { width, height } = this.project.stage;
+    Object.assign(this.coverEl.style, { width: `${width}px`, height: `${height}px` });
+    this.coverEl.src = this.resolveUrl(asset);
+    this.coverEl.hidden = false;
+    this.updateCoverOpacity();
+  }
+
+  private hideCover(): void {
+    this.coverRemaining = 0;
+    if (this.coverEl) this.coverEl.hidden = true;
+  }
+
+  /** Opacité de la couverture à l'instant `elapsed` (ms) depuis son apparition : rampe de `coverFadeIn` à
+   *  l'entrée, puis de `coverFadeOut` en sortie (les deux chevauchent `coverDuration`, sans l'allonger). */
+  private coverOpacity(elapsed: number): number {
+    if (this.coverFadeIn > 0 && elapsed < this.coverFadeIn) return elapsed / this.coverFadeIn;
+    const fadeOutStart = this.coverDuration - this.coverFadeOut;
+    if (this.coverFadeOut > 0 && elapsed > fadeOutStart) return Math.max(0, (this.coverDuration - elapsed) / this.coverFadeOut);
+    return 1;
+  }
+
+  private updateCoverOpacity(): void {
+    if (!this.coverEl) return;
+    const elapsed = this.coverDuration - this.coverRemaining;
+    this.coverEl.style.opacity = String(this.coverOpacity(elapsed));
+  }
+
   private readonly tick = (now: number): void => {
     if (!this.playing) return;
     // L'horodatage rAF peut précéder le performance.now() pris au lancement : on borne à [0, 100] ms
     // (sinon le temps reculerait sous l'arrêt courant ; la borne haute évite un saut après un onglet masqué).
     const elapsed = Math.min(Math.max(0, now - this.lastFrame), 100);
     this.lastFrame = now;
+    if (this.coverRemaining > 0) {
+      this.coverRemaining -= elapsed;
+      if (this.coverRemaining <= 0) this.hideCover();
+      else this.updateCoverOpacity();
+      this.rafId = requestAnimationFrame(this.tick);
+      return;
+    }
     const target = this.nextStop(this.time);
     const next = this.time + elapsed;
     if (target !== undefined && next >= target) {

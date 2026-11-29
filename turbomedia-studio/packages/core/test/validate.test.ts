@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addRoughStroke, createLayerForAsset, createProject, createRoughLayer, detectAssetType, parseProject, ProjectValidationError } from '../src';
+import { addRoughStroke, createLayerForAsset, createProject, createRoughLayer, defaultCover, detectAssetType, parseProject, ProjectValidationError } from '../src';
 
 describe('parseProject', () => {
   it('accepte un projet créé par la fabrique (aller-retour JSON)', () => {
@@ -41,6 +41,54 @@ describe('parseProject', () => {
         sequences: [{ id: 's', duration: 1000, layers: [] }],
       }),
     ).toThrow(ProjectValidationError);
+  });
+
+  it('accepte la couverture du projet et d’une séquence, fondus compris (aller-retour JSON)', () => {
+    const project = createProject({ title: 'Épisode 1' });
+    const asset = { id: 'c1', type: 'image' as const, name: 'Couverture', src: 'assets/c1.png' };
+    project.assets.push(asset);
+    project.cover = { assetId: 'c1', useAsIntro: true, durationMs: 2500, fadeInMs: 300, fadeOutMs: 400 };
+    project.sequenceCoversEnabled = true;
+    project.sequences[0]!.cover = defaultCover('c1');
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.cover).toEqual({ assetId: 'c1', useAsIntro: true, durationMs: 2500, fadeInMs: 300, fadeOutMs: 400 });
+    expect(parsed.sequenceCoversEnabled).toBe(true);
+    expect(parsed.sequences[0]!.cover).toEqual(defaultCover('c1'));
+  });
+
+  it('borne les fondus à la durée de l’intro (ne peuvent pas la dépasser)', () => {
+    const project = createProject({ title: 'Épisode 1' });
+    const asset = { id: 'c1', type: 'image' as const, name: 'Couverture', src: 'assets/c1.png' };
+    project.assets.push(asset);
+    project.cover = { assetId: 'c1', useAsIntro: true, durationMs: 1000, fadeInMs: 5000, fadeOutMs: 5000 };
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.cover).toEqual({ assetId: 'c1', useAsIntro: true, durationMs: 1000, fadeInMs: 1000, fadeOutMs: 1000 });
+  });
+
+  it('un projet sans couverture (ancien format) retombe sur des valeurs par défaut', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      sequences: [{ id: 's', duration: 1000, layers: [] }],
+    });
+    expect(parsed.cover).toBeUndefined();
+    expect(parsed.sequenceCoversEnabled).toBe(false);
+    expect(parsed.sequences[0]!.cover).toBeUndefined();
+  });
+
+  it('ignore une couverture dont l’asset référencé n’existe pas, sans rejeter le projet', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      stage: { width: 100, height: 100 },
+      cover: { assetId: 'inconnu', useAsIntro: true },
+      sequences: [{ id: 's', duration: 1000, layers: [], cover: { assetId: 'inconnu', useAsIntro: true } }],
+    });
+    expect(parsed.cover).toBeUndefined();
+    expect(parsed.sequences[0]!.cover).toBeUndefined();
   });
 
   it('complète les champs optionnels', () => {
