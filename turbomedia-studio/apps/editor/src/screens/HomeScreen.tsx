@@ -9,6 +9,7 @@ import { NewProjectDialog } from './NewProjectDialog';
 export interface ModeAvailability {
   browser: boolean;
   server: boolean;
+  indexeddb: boolean;
 }
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
 const MODE_LABELS: Record<StorageMode, { title: string; detail: string }> = {
   browser: { title: 'Navigateur', detail: 'File System Access (Chrome, Edge)' },
   server: { title: 'Serveur local', detail: 'Node.js sur 127.0.0.1' },
+  indexeddb: { title: 'Cet appareil', detail: 'Stockage interne du navigateur — iPad/Safari, entre autres' },
 };
 
 export function HomeScreen({ backend, availability, onModeChange, onOpen }: Props) {
@@ -68,6 +70,10 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
   const importExisting = async () => {
     if (!backend) return;
     if (backend.mode === 'server') return setDialog('import');
+    if (backend.mode === 'indexeddb') {
+      notify('Pas de dossier à importer dans ce mode : créez un nouveau projet.', 'error');
+      return;
+    }
     try {
       const handle = await pickDirectory();
       if (!handle) return;
@@ -126,7 +132,12 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
           <div className="home__toolbar">
             <h2>Projets en cours</h2>
             <div className="spacer" />
-            <button type="button" onClick={importExisting}>
+            <button
+              type="button"
+              onClick={importExisting}
+              disabled={backend?.mode === 'indexeddb'}
+              title={backend?.mode === 'indexeddb' ? 'Indisponible dans ce mode (pas de dossier)' : undefined}
+            >
               Ouvrir un dossier existant
             </button>
             <button type="button" className="primary" onClick={() => setDialog('new')}>

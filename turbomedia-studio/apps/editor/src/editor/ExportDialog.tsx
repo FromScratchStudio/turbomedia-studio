@@ -4,12 +4,15 @@ import { Dialog } from '../components/Dialog';
 import { Field } from '../components/fields';
 import { notify, notifyError } from '../components/notify';
 import { exportProject, type ExportOptions, type ExportResult } from '../services/exporter';
+import { createZip } from '../services/zip';
+import { folderNameFor } from '../screens/NewProjectDialog';
 import { useSession } from '../state/context';
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
-  const { store, files, ref, saveNow } = useSession();
+  const { store, files, ref, mode, saveNow } = useSession();
   const [options, setOptions] = useState<ExportOptions>({ mode: 'step', controls: true, startOverlay: true });
   const [busy, setBusy] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
   const set = (patch: Partial<ExportOptions>) => setOptions((o) => ({ ...o, ...patch }));
 
@@ -35,6 +38,32 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       notify('Code d’intégration copié', 'success');
     } catch {
       notify('Copie impossible : sélectionnez le texte manuellement', 'error');
+    }
+  };
+
+  /** Mode `indexeddb` : les fichiers de l'export vivent dans IndexedDB, sans dossier sur le disque —
+   *  seul moyen de les récupérer est de les réempaqueter en zip et de déclencher un téléchargement. */
+  const downloadZip = async () => {
+    if (!result) return;
+    setDownloading(true);
+    try {
+      const entries = await Promise.all(
+        result.files.map(async (path) => ({ path, data: await files.readBlob(`${result.folder}/${path}`) })),
+      );
+      const zip = await createZip(entries);
+      const url = URL.createObjectURL(zip);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${folderNameFor(store.getState().project.title)}.zip`;
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (error) {
+      notifyError(error, 'Téléchargement');
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -87,6 +116,18 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               </li>
             ))}
           </ul>
+          {mode === 'indexeddb' && (
+            <>
+              <p className="hint">
+                Ce projet est stocké dans ce navigateur (IndexedDB) : il n’y a pas de dossier sur le disque. Téléchargez une archive
+                contenant tout le dossier <code>{result.folder}/</code>, à décompresser puis à déposer sur votre hébergeur.
+              </p>
+              <button type="button" className="primary" onClick={downloadZip} disabled={downloading}>
+                {downloading ? 'Préparation du zip…' : '⬇ Télécharger (.zip)'}
+              </button>
+            </>
+          )}
+
           <h4>Intégration dans une page HTML</h4>
           <p className="hint">Copiez le contenu de <code>{result.folder}/</code> sur votre site, puis collez ce code là où la séquence doit apparaître :</p>
           <pre className="snippet">{result.snippet}</pre>

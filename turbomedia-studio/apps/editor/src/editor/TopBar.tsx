@@ -3,6 +3,7 @@ import { addSequence, duplicateSequence, removeSequence } from '@turbomedia/core
 import { TextField } from '../components/fields';
 import { selectSequence, useEditor, useSession } from '../state/context';
 import type { SaveStatus } from '../state/store';
+import type { StorageMode } from '../storage/types';
 import { SHORTCUTS } from './shortcuts';
 
 const SAVE_LABELS: Record<SaveStatus, string> = {
@@ -10,6 +11,12 @@ const SAVE_LABELS: Record<SaveStatus, string> = {
   pending: '● Modifications',
   saving: '… Enregistrement',
   error: '⚠ Échec de sauvegarde',
+};
+
+const MODE_LABELS: Record<StorageMode, string> = {
+  server: 'serveur local',
+  browser: 'navigateur',
+  indexeddb: 'cet appareil',
 };
 
 interface Props {
@@ -60,7 +67,7 @@ export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler }: Pro
       <button type="button" className="icon-button" onClick={onClose} title="Retour à l’accueil">
         ←
       </button>
-      <div className="topbar__title" title={`${ref.location} · mode ${mode === 'server' ? 'serveur local' : 'navigateur'}`}>
+      <div className="topbar__title" title={`${ref.location} · mode ${MODE_LABELS[mode]}`}>
         <TextField value={project.title} onCommit={(title) => store.updateProject((p) => ({ ...p, title: title.trim() || p.title }))} />
       </div>
 
