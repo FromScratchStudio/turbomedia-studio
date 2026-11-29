@@ -370,6 +370,8 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
     layer.text = parseText(r.child('text'));
   } else if (kind === 'rough') {
     layer.rough = parseRough(r.child('rough'), stage);
+  } else if (kind === 'adjust') {
+    // Sans contenu ni fichier, comme « text »/« rough » : ses réglages vivent dans `layer.props` (voir `ANIMATABLE_PROPS`).
   } else {
     const assetId = r.string('assetId');
     if (!assetIds.has(assetId)) throw new ProjectValidationError(`${path}.assetId`, `asset inconnu « ${assetId} »`);

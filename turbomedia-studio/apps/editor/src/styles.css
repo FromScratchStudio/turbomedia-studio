@@ -258,6 +258,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-bar--audio { background: #6b5a2f; border-color: #a0853f; }
 .tl-bar--html, .tl-bar--embed, .tl-bar--code { background: #2f4f6b; border-color: #3f74a0; }
 .tl-bar--text { background: #6b2f3d; border-color: #a03f59; }
+.tl-bar--adjust { background: #4a4a58; border-color: #83839c; }
 .tl-layer--selected .tl-bar { box-shadow: 0 0 0 1.5px var(--accent); }
 .tl-bar__thumb, .tl-bar__waveform { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .tl-bar__thumb { background-repeat: repeat-x; background-position: left center; background-size: auto 100%; opacity: 0.55; }

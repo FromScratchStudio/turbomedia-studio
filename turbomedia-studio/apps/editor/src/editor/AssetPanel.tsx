@@ -145,6 +145,13 @@ export function AssetPanel() {
         <button type="button" onClick={() => actions.addRoughLayer()} title="Nouveau calque croquis : esquissez positions et composition à main levée (R)">
           ✏️ Croquis
         </button>
+        <button
+          type="button"
+          onClick={() => actions.addAdjustLayer()}
+          title="Nouveau calque de réglages : teinte/saturation/luminosité/contraste/exposition appliqués à tous les calques en dessous de lui (G)"
+        >
+          🎛 Réglages
+        </button>
         <input ref={input} type="file" multiple accept={ACCEPT} hidden onChange={(e) => void importList(e.target.files).finally(() => (e.target.value = ''))} />
         <input
           ref={replaceInput}

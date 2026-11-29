@@ -50,6 +50,17 @@ const PROP_LABELS: Record<AnimatableProp, string> = {
   maskX1: 'Masque — droite',
   maskY1: 'Masque — bas',
   maskFeather: 'Masque — adoucissement',
+  shakeIntensity: 'Tremblement — intensité',
+  shakeSpeed: 'Tremblement — vitesse',
+  blinkAmount: 'Clignotement — intensité',
+  blinkSpeed: 'Clignotement — vitesse',
+  blinkChaos: 'Clignotement — irrégularité',
+  chromaAmount: 'Aberration chromatique',
+  hue: 'Teinte',
+  saturation: 'Saturation',
+  lightness: 'Luminosité (HSL)',
+  contrast: 'Contraste',
+  exposure: 'Exposition',
 };
 
 /** Conversion temps ↔ pixels et magnétisme (tête de lecture, points d'arrêt, bornes). Alt désactive le magnétisme. */
