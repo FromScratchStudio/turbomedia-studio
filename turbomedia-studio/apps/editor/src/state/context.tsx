@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react';
-import { findLayer, findSequence, type Layer, type Sequence } from '@turbomedia/core';
+import { findGroup, findLayer, findSequence, type Group, type Layer, type Sequence } from '@turbomedia/core';
 import type { ProjectFiles, ProjectRef, StorageMode } from '../storage/types';
 import type { EditorActions } from './actions';
 import type { AssetUrlCache } from './assetUrls';
@@ -57,3 +57,5 @@ export const selectSequence = (state: EditorState): Sequence =>
   findSequence(state.project, state.sequenceId) ?? state.project.sequences[0]!;
 
 export const selectLayer = (state: EditorState): Layer | undefined => findLayer(selectSequence(state), state.selectedLayerId);
+
+export const selectGroup = (state: EditorState): Group | undefined => findGroup(selectSequence(state), state.selectedGroupId);

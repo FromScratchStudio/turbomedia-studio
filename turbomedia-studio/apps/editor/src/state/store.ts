@@ -15,6 +15,9 @@ export interface EditorState {
   selectedLayerId: string | null;
   selectedKeyframe: KeyframeSelection | null;
   selectedMarkerId: string | null;
+  selectedGroupId: string | null;
+  /** Sélection multiple de calques (Ctrl/Maj+clic dans la timeline), pour l'action « Grouper » — indépendante de `selectedLayerId` (voir `toggleMultiSelect`). */
+  multiSelectedLayerIds: readonly string[];
   canUndo: boolean;
   canRedo: boolean;
   saveStatus: SaveStatus;
@@ -46,6 +49,8 @@ export class EditorStore {
       selectedLayerId: null,
       selectedKeyframe: null,
       selectedMarkerId: null,
+      selectedGroupId: null,
+      multiSelectedLayerIds: [],
       canUndo: false,
       canRedo: false,
       saveStatus: 'saved',
@@ -91,12 +96,20 @@ export class EditorStore {
   }
 
   selectSequence(sequenceId: string): void {
-    this.set({ sequenceId, selectedLayerId: null, selectedKeyframe: null, selectedMarkerId: null });
+    this.set({ sequenceId, selectedLayerId: null, selectedKeyframe: null, selectedMarkerId: null, selectedGroupId: null, multiSelectedLayerIds: [] });
   }
 
   selectLayer(layerId: string | null): void {
-    if (layerId === this.state.selectedLayerId && !this.state.selectedKeyframe && !this.state.selectedMarkerId) return;
-    this.set({ selectedLayerId: layerId, selectedKeyframe: null, selectedMarkerId: null });
+    if (
+      layerId === this.state.selectedLayerId &&
+      !this.state.selectedKeyframe &&
+      !this.state.selectedMarkerId &&
+      !this.state.selectedGroupId &&
+      this.state.multiSelectedLayerIds.length === 0
+    ) {
+      return;
+    }
+    this.set({ selectedLayerId: layerId, selectedKeyframe: null, selectedMarkerId: null, selectedGroupId: null, multiSelectedLayerIds: [] });
   }
 
   selectKeyframe(selection: KeyframeSelection | null): void {
@@ -104,7 +117,23 @@ export class EditorStore {
   }
 
   selectMarker(markerId: string | null): void {
-    this.set({ selectedMarkerId: markerId, selectedKeyframe: null });
+    this.set({ selectedMarkerId: markerId, selectedKeyframe: null, selectedGroupId: null, multiSelectedLayerIds: [] });
+  }
+
+  selectGroup(groupId: string | null): void {
+    this.set({ selectedGroupId: groupId, selectedLayerId: null, selectedKeyframe: null, selectedMarkerId: null, multiSelectedLayerIds: [] });
+  }
+
+  /** Ctrl/Maj+clic sur un calque dans la timeline : ajoute/retire ce calque de la sélection multiple (pour « Grouper »), sans toucher à `selectedLayerId`. */
+  toggleMultiSelect(layerId: string): void {
+    const current = this.state.multiSelectedLayerIds;
+    const next = current.includes(layerId) ? current.filter((id) => id !== layerId) : [...current, layerId];
+    this.set({ multiSelectedLayerIds: next, selectedGroupId: null, selectedMarkerId: null, selectedKeyframe: null });
+  }
+
+  clearMultiSelect(): void {
+    if (this.state.multiSelectedLayerIds.length === 0) return;
+    this.set({ multiSelectedLayerIds: [] });
   }
 
   setSaveStatus(saveStatus: SaveStatus): void {
@@ -119,7 +148,7 @@ export class EditorStore {
 
   /** Après annulation ou suppression, la sélection ne doit pas pointer vers un élément disparu. */
   private ensureValidSelection(): void {
-    const { project, sequenceId, selectedLayerId, selectedMarkerId } = this.state;
+    const { project, sequenceId, selectedLayerId, selectedMarkerId, selectedGroupId, multiSelectedLayerIds } = this.state;
     const sequence = project.sequences.find((s) => s.id === sequenceId) ?? project.sequences[0]!;
     const patch: Partial<EditorState> = {};
     if (sequence.id !== sequenceId) patch.sequenceId = sequence.id;
@@ -128,6 +157,9 @@ export class EditorStore {
       patch.selectedKeyframe = null;
     }
     if (selectedMarkerId && !sequence.markers.some((m) => m.id === selectedMarkerId)) patch.selectedMarkerId = null;
+    if (selectedGroupId && !sequence.groups.some((g) => g.id === selectedGroupId)) patch.selectedGroupId = null;
+    const stillThere = multiSelectedLayerIds.filter((id) => sequence.layers.some((l) => l.id === id));
+    if (stillThere.length !== multiSelectedLayerIds.length) patch.multiSelectedLayerIds = stillThere;
     if (Object.keys(patch).length > 0) this.set(patch);
   }
 

@@ -17,7 +17,13 @@ import {
   defaultMask,
   defaultShape,
   DEFAULT_AUDIO_EFFECTS,
+  duplicateGroup,
+  groupLayers,
   moveLayerInTime,
+  removeGroupAndLayers,
+  removeLayer,
+  removeLayerFromGroup,
+  reorderGroup,
   reorderLayer,
   removeAsset,
   removeCustomFont,
@@ -40,6 +46,10 @@ import {
   updateCrop,
   updateMask,
   updateRough,
+  shiftGroupInTime,
+  ungroupLayers,
+  updateGroup,
+  updateGroupLayers,
   type Asset,
   type Sequence,
 } from '../src';
@@ -468,5 +478,177 @@ describe('transitions prédéfinies', () => {
   it('masque : contour qui s’adoucit — part net, rejoint un adoucissement visible même si feather était à 0', () => {
     const layer = applyTransitionPreset(baseLayer, 'mask-feather-in', project.stage);
     expect(layer.tracks.maskFeather?.map((k) => [k.t, k.v])).toEqual([[0, 0], [600, 40]]);
+  });
+});
+
+describe('groupes de calques', () => {
+  /** 5 calques nommés a..e, dans cet ordre (a = arrière-plan, e = premier plan). */
+  function fiveLayers(): Sequence {
+    let sequence = createProject({ title: 'Groupes', width: 800, height: 600 }).sequences[0]!;
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      const layer = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), name };
+      sequence = addLayer(sequence, layer);
+    }
+    return sequence;
+  }
+  const idOf = (s: Sequence, name: string) => s.layers.find((l) => l.name === name)!.id;
+  const namesOf = (s: Sequence) => s.layers.map((l) => l.name);
+
+  it('regroupe les calques choisis à la place du plus au premier plan, sans toucher à l’ordre des autres', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')], 'Mon groupe');
+    expect(namesOf(grouped)).toEqual(['b', 'a', 'c', 'd', 'e']);
+    expect(group?.name).toBe('Mon groupe');
+    expect(grouped.groups).toEqual([group]);
+    expect(grouped.layers.find((l) => l.name === 'a')?.groupId).toBe(group?.id);
+    expect(grouped.layers.find((l) => l.name === 'c')?.groupId).toBe(group?.id);
+    expect(grouped.layers.find((l) => l.name === 'b')?.groupId).toBeUndefined();
+  });
+
+  it('sans effet avec moins de 2 calques sélectionnés', () => {
+    const sequence = fiveLayers();
+    const { sequence: unchanged, group } = groupLayers(sequence, [idOf(sequence, 'a')]);
+    expect(unchanged).toBe(sequence);
+    expect(group).toBeUndefined();
+  });
+
+  it('un calque déjà dans un groupe en sort pour rejoindre le nouveau ; l’ancien groupe, vidé, disparaît', () => {
+    const sequence = fiveLayers();
+    const first = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'b')]).sequence;
+    const firstGroupId = first.layers.find((l) => l.name === 'a')!.groupId!;
+    const second = groupLayers(first, [idOf(first, 'a'), idOf(first, 'c')]).sequence;
+    expect(second.layers.find((l) => l.name === 'a')?.groupId).not.toBe(firstGroupId);
+    expect(second.groups.some((g) => g.id === firstGroupId)).toBe(false); // ancien groupe vidé (b seul) retiré
+    expect(second.layers.find((l) => l.name === 'b')?.groupId).toBeUndefined(); // reste hors groupe, pas supprimé
+  });
+
+  it('ungroupLayers : détache les calques (gardent leur place), supprime le groupe', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'b'), idOf(sequence, 'd')]);
+    const order = namesOf(grouped);
+    const ungrouped = ungroupLayers(grouped, group!.id);
+    expect(namesOf(ungrouped)).toEqual(order);
+    expect(ungrouped.groups).toEqual([]);
+    expect(ungrouped.layers.every((l) => l.groupId === undefined)).toBe(true);
+  });
+
+  it('removeLayerFromGroup : détache un seul membre, replacé juste après le reste du groupe (qui reste contigu)', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'b'), idOf(sequence, 'c')]);
+    // bloc de groupe : [a, b, c] (voir le test de placement ci-dessus) — on détache le membre du milieu (b).
+    const result = removeLayerFromGroup(grouped, idOf(grouped, 'b'));
+    expect(namesOf(result)).toEqual(['a', 'c', 'b', 'd', 'e']);
+    expect(result.layers.find((l) => l.name === 'b')?.groupId).toBeUndefined();
+    expect(result.layers.find((l) => l.name === 'a')?.groupId).toBe(group?.id);
+    expect(result.layers.find((l) => l.name === 'c')?.groupId).toBe(group?.id);
+    expect(result.groups).toHaveLength(1); // le groupe a toujours 2 membres, il reste
+  });
+
+  it('removeLayer fait tomber un groupe à 1 membre : il est dissous (son dernier membre redevient un calque normal)', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'b'), idOf(sequence, 'c')]);
+    const withoutA = removeLayer(grouped, idOf(grouped, 'a')); // 3 → 2 membres : le groupe survit
+    expect(withoutA.groups).toHaveLength(1);
+    const withoutB = removeLayer(withoutA, idOf(withoutA, 'b')); // 2 → 1 : dissous
+    expect(withoutB.groups).toEqual([]);
+    expect(withoutB.layers.find((l) => l.name === 'c')?.groupId).toBeUndefined();
+  });
+
+  it('removeGroupAndLayers : supprime le groupe ET tous ses calques', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')]);
+    const result = removeGroupAndLayers(grouped, group!.id);
+    expect(namesOf(result)).toEqual(['b', 'd', 'e']);
+    expect(result.groups).toEqual([]);
+  });
+
+  it('duplicateGroup : copie le groupe et ses calques (nouveaux id), juste après le groupe source', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')]);
+    const { sequence: duplicated, group: copyGroup } = duplicateGroup(grouped, group!.id);
+    expect(copyGroup?.id).not.toBe(group?.id);
+    expect(copyGroup?.name).toBe(`${group?.name} (copie)`);
+    expect(duplicated.groups.map((g) => g.id)).toEqual([group?.id, copyGroup?.id]);
+    const copyMembers = duplicated.layers.filter((l) => l.groupId === copyGroup?.id);
+    expect(copyMembers).toHaveLength(2);
+    // Seul le groupe est renommé « (copie) » ; ses calques gardent leur propre nom (déjà distingués par leur groupe).
+    expect(copyMembers.map((l) => l.name)).toEqual(['a', 'c']);
+    // Les copies suivent immédiatement le groupe source, avant les calques déjà présents après lui.
+    expect(namesOf(duplicated)).toEqual(['b', 'a', 'c', 'a', 'c', 'd', 'e']);
+  });
+
+  it('reorderGroup (forward) : échange le bloc entier avec le calque simple immédiatement suivant', () => {
+    const sequence = fiveLayers();
+    // a,b déjà adjacents et déjà dans l’ordre : les regrouper ne déplace rien — bloc [a, b] en tête.
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'b')]);
+    expect(namesOf(grouped)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    const moved = reorderGroup(grouped, group!.id, 'forward');
+    expect(namesOf(moved)).toEqual(['c', 'a', 'b', 'd', 'e']);
+  });
+
+  it('reorderGroup (backward) : échange le bloc entier avec le calque simple immédiatement précédent', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'c'), idOf(sequence, 'd')]);
+    expect(namesOf(grouped)).toEqual(['a', 'b', 'c', 'd', 'e']); // déjà adjacents et dans l’ordre : rien ne change au regroupement
+    const moved = reorderGroup(grouped, group!.id, 'backward');
+    expect(namesOf(moved)).toEqual(['a', 'c', 'd', 'b', 'e']);
+  });
+
+  it('reorderGroup : au contact d’un AUTRE groupe, échange les deux blocs entiers (jamais un calque isolé de l’autre groupe)', () => {
+    const sequence = fiveLayers();
+    const afterFirst = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'b')]).sequence; // bloc [a, b] en tête
+    const afterSecond = groupLayers(afterFirst, [idOf(afterFirst, 'd'), idOf(afterFirst, 'e')]); // bloc [d, e] en queue ; c reste seul entre les deux
+    const groupA = afterFirst.layers.find((l) => l.name === 'a')!.groupId!;
+    expect(namesOf(afterSecond.sequence)).toEqual(['a', 'b', 'c', 'd', 'e']); // les deux regroupements n’ont rien déplacé (déjà bien placés)
+    // avance le groupe A (a,b) : doit sauter directement par-dessus c (calque seul), pas le groupe D.
+    const movedPastSingle = reorderGroup(afterSecond.sequence, groupA, 'forward');
+    expect(namesOf(movedPastSingle)).toEqual(['c', 'a', 'b', 'd', 'e']);
+    // depuis là, avancer encore doit sauter le groupe D (d,e) en entier, pas juste son calque le plus proche.
+    const movedPastGroup = reorderGroup(movedPastSingle, groupA, 'forward');
+    expect(namesOf(movedPastGroup)).toEqual(['c', 'd', 'e', 'a', 'b']);
+  });
+
+  it('reorderGroup : sans effet en butée (premier/dernier plan)', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'd'), idOf(sequence, 'e')]); // déjà au premier plan
+    const unchanged = reorderGroup(grouped, group!.id, 'forward');
+    expect(unchanged).toBe(grouped);
+  });
+
+  it('updateGroupLayers : applique la fonction à chaque membre, laisse les autres calques intacts', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')]);
+    const hidden = updateGroupLayers(grouped, group!.id, (l) => ({ ...l, visible: false }));
+    expect(hidden.layers.find((l) => l.name === 'a')?.visible).toBe(false);
+    expect(hidden.layers.find((l) => l.name === 'c')?.visible).toBe(false);
+    expect(hidden.layers.find((l) => l.name === 'b')?.visible).toBe(true);
+  });
+
+  it('shiftGroupInTime : décale tous les membres du même delta, en préservant leur espacement relatif', () => {
+    const sequence = fiveLayers();
+    let grouped = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')]).sequence;
+    const group = grouped.groups[0]!;
+    grouped = { ...grouped, layers: grouped.layers.map((l) => (l.name === 'c' ? { ...l, start: 500, end: 1500 } : l)) };
+    const shifted = shiftGroupInTime(grouped, group.id, 200);
+    expect(shifted.layers.find((l) => l.name === 'a')?.start).toBe(200);
+    expect(shifted.layers.find((l) => l.name === 'c')?.start).toBe(700);
+  });
+
+  it('shiftGroupInTime : le delta est borné une seule fois sur le membre le plus précoce (pas de compression inégale)', () => {
+    const sequence = fiveLayers();
+    let grouped = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')]).sequence;
+    const group = grouped.groups[0]!;
+    grouped = { ...grouped, layers: grouped.layers.map((l) => (l.name === 'c' ? { ...l, start: 300, end: 1300 } : l)) };
+    // a commence à 0 : un delta de -200 serait négatif pour lui, donc borné à 0 pour TOUS (pas juste `a`).
+    const shifted = shiftGroupInTime(grouped, group.id, -200);
+    expect(shifted.layers.find((l) => l.name === 'a')?.start).toBe(0);
+    expect(shifted.layers.find((l) => l.name === 'c')?.start).toBe(300); // écart préservé (300), pas comprimé à 100
+  });
+
+  it('updateGroup : modifie le groupe (ex. repli, renommage), laisse les calques intacts', () => {
+    const sequence = fiveLayers();
+    const { sequence: grouped, group } = groupLayers(sequence, [idOf(sequence, 'a'), idOf(sequence, 'c')]);
+    const renamed = updateGroup(grouped, group!.id, (g) => ({ ...g, name: 'Nouveau nom', collapsed: true }));
+    expect(renamed.groups[0]).toEqual({ ...group, name: 'Nouveau nom', collapsed: true });
   });
 });

@@ -10,6 +10,7 @@ import {
   type AudioEffects,
   type Border,
   type Cover,
+  type Group,
   type Layer,
   type LayerProps,
   type Mask,
@@ -53,7 +54,14 @@ export function createProject(options: NewProjectOptions, now = new Date()): Pro
 }
 
 export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATION): Sequence {
-  return { id: createId(), name, duration, background: 'transparent', layers: [], markers: [] };
+  return { id: createId(), name, duration, background: 'transparent', layers: [], markers: [], groups: [] };
+}
+
+/** Palette tournante des pastilles de groupe (voir `createGroup`) — pas de signification au-delà de distinguer les groupes entre eux. */
+const GROUP_COLORS = ['#e0b84a', '#4ab7e0', '#8e5ae0', '#e05a7e', '#5ae08e'];
+
+export function createGroup(name: string, existingCount: number): Group {
+  return { id: createId(), name, color: GROUP_COLORS[existingCount % GROUP_COLORS.length]!, collapsed: false };
 }
 
 export function defaultLayerProps(stage: Stage): LayerProps {

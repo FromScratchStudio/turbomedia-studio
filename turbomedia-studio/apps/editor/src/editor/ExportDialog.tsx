@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { EXPORT_DIR } from '@turbomedia/core';
 import { Dialog } from '../components/Dialog';
+import { downloadBlob } from '../components/download';
 import { Field } from '../components/fields';
 import { notify, notifyError } from '../components/notify';
 import { exportProject, type ExportOptions, type ExportResult } from '../services/exporter';
@@ -51,15 +52,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         result.files.map(async (path) => ({ path, data: await files.readBlob(`${result.folder}/${path}`) })),
       );
       const zip = await createZip(entries);
-      const url = URL.createObjectURL(zip);
-      try {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${folderNameFor(store.getState().project.title)}.zip`;
-        link.click();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      downloadBlob(zip, `${folderNameFor(store.getState().project.title)}.zip`);
     } catch (error) {
       notifyError(error, 'Téléchargement');
     } finally {

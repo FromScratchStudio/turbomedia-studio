@@ -250,6 +250,11 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .timeline__playhead::before { content: ''; position: absolute; top: 0; left: -7px; border: 6px solid transparent; border-top: 8px solid var(--accent); }
 .tl-layer--selected .tl-label { background: #2b2420; }
 .tl-layer--hidden { opacity: 0.45; }
+.tl-layer--multi-selected .tl-label { background: var(--accent-soft); }
+.tl-layer--grouped .tl-label { padding-left: 16px; }
+.tl-group--selected .tl-label { background: #2b2420; }
+.tl-group__swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.tl-bar--group { background: rgba(255, 255, 255, 0.06); border: 1.5px dashed #83839c; cursor: grab; }
 .tl-expand { border: 0; background: transparent; padding: 0; width: 16px; color: var(--text-muted); }
 .tl-kind { width: 18px; text-align: center; }
 .tl-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
