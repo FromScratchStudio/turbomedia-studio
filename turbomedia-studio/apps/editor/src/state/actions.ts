@@ -4,6 +4,7 @@ import {
   copyLayerStyle,
   createAdjustLayer,
   createLayerForAsset,
+  createPanelLayer,
   createRoughLayer,
   createTextLayer,
   duplicateLayer,
@@ -87,6 +88,10 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
 
     addRoughLayer() {
       insertLayer(createRoughLayer(store.getState().project.stage, insertionRange()));
+    },
+
+    addPanelLayer() {
+      insertLayer(createPanelLayer(store.getState().project.stage, insertionRange()));
     },
 
     addAdjustLayer() {

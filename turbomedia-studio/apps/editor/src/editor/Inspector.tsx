@@ -31,6 +31,7 @@ import {
   updateCrop,
   updateMarker,
   updateMask,
+  updatePanel,
   updateRough,
   type AnimatableProp,
   type Asset,
@@ -49,7 +50,7 @@ import { notifyError } from '../components/notify';
 import { importFont } from '../services/assetImport';
 import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
-import { BorderSection, CropSection, MaskSection } from './ShapeFields';
+import { BorderSection, CropSection, MaskSection, PanelSection } from './ShapeFields';
 
 interface PropSpec {
   prop: AnimatableProp;
@@ -542,6 +543,8 @@ function LayerInspector({ layer }: { layer: Layer }) {
           }}
         />
       )}
+
+      {layer.kind === 'panel' && layer.panel && <PanelSection panel={layer.panel} onChange={(fn) => update((l) => updatePanel(l, fn))} />}
 
       {layer.kind === 'rough' && layer.rough && (
         <RoughSection

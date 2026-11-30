@@ -145,6 +145,9 @@ export function AssetPanel() {
         <button type="button" onClick={() => actions.addRoughLayer()} title="Nouveau calque croquis : esquissez positions et composition à main levée (R)">
           ✏️ Croquis
         </button>
+        <button type="button" onClick={() => actions.addPanelLayer()} title="Nouveau panneau : surface de couleur uniforme, avec ou sans bord, de forme paramétrable (P)">
+          ▭ Panneau
+        </button>
         <button
           type="button"
           onClick={() => actions.addAdjustLayer()}

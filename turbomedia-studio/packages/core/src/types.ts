@@ -84,8 +84,10 @@ export interface Cover {
  * dans la liste (`backdrop-filter`, voir `renderer.ts`) plutôt qu'à lui-même. Son `opacity` sert d'intensité de
  * mélange de l'effet (0 = aucun effet, 1 = plein effet), ses autres propriétés (position/taille) délimitent la
  * zone affectée — plein cadre par défaut (voir `createAdjustLayer`).
+ * `panel` : panneau, surface de couleur uniforme de forme paramétrable, avec ou sans bord (voir
+ * `PanelContent`) — sans fichier, comme `text`/`rough`.
  */
-export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough', 'adjust'] as const;
+export const LAYER_KINDS = [...ASSET_TYPES, 'text', 'rough', 'adjust', 'panel'] as const;
 export type LayerKind = (typeof LAYER_KINDS)[number];
 
 /**
@@ -248,6 +250,7 @@ export interface Layer {
   assetId?: string;
   text?: TextContent;
   rough?: RoughContent;
+  panel?: PanelContent;
   /** Fenêtre de présence du calque dans la séquence. */
   start: number;
   end: number;
@@ -307,6 +310,35 @@ export interface Shape {
   sides: number;
   rotation: number;
   points?: [number, number][];
+}
+
+/**
+ * Formes d'un panneau : toutes celles des masques (`SHAPE_KINDS`, polygone tracé `custom` compris)
+ * plus `freehand`, un contour tracé à main levée (voir `PanelContent.path`).
+ */
+export const PANEL_SHAPE_KINDS = [...SHAPE_KINDS, 'freehand'] as const;
+export type PanelShapeKind = (typeof PANEL_SHAPE_KINDS)[number];
+
+/**
+ * Panneau (`Layer.kind === 'panel'`) : surface de couleur uniforme qui remplit la boîte du calque
+ * (`width`/`height`) selon sa forme. Comme pour `Mask`, `corner` (rect/square), `sides` (polygon) et
+ * `rotation` (triangle/diamond/polygon) ne valent que pour certains `kind`.
+ * `square`/`circle` gardent leurs proportions, centrés dans la boîte (côté/diamètre = la plus petite
+ * dimension) ; `rect`/`ellipse`/`triangle`… s'étirent avec elle.
+ * `points` (`custom`) : sommets du polygone tracé, en % (0–100) de la boîte du calque.
+ * `path` (`freehand`) : contour fermé à main levée, chemin SVG lissé (`M x,y C …`) dont toutes les
+ * coordonnées sont en % (0–100) de la boîte du calque — il s'étire donc avec elle, comme `points`.
+ * `border` : bord tracé à l'intérieur de la forme (n'en déborde pas) ; absent = pas de bord.
+ */
+export interface PanelContent {
+  fill: string;
+  kind: PanelShapeKind;
+  corner: number;
+  sides: number;
+  rotation: number;
+  points?: [number, number][];
+  path?: string;
+  border?: Border;
 }
 
 export const BORDER_STYLES = ['solid', 'dashed', 'dotted'] as const;

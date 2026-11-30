@@ -1,6 +1,7 @@
 import { computeLayerState, findAsset, getAudioEffects, type Border, type CustomFont, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
 import { blinkMultiplier, nativeGradeFilterParts, shakeOffset } from './effects';
+import { panelGeometry } from './panel';
 import { roughStrokeGeometry } from './rough';
 import { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 
@@ -22,6 +23,10 @@ interface LayerNode {
   path?: { d: string; el: SVGPathElement; length: number } | null;
   /** Racine SVG interne d'un calque « rough » (croquis), synchronisée dans `configure()`. */
   rough?: SVGSVGElement;
+  /** Racine SVG interne d'un calque « panel », redessinée dans `render()` quand sa taille change (voir `updatePanel`). */
+  panel?: SVGSVGElement;
+  /** Taille pour laquelle le panneau a été dessiné ; remis à zéro par `configure()` quand le contenu change. */
+  panelKey?: string;
   /** Overlay de bordure (toujours créé, masqué tant qu'aucune bordure n'est définie) : trace la forme de
    *  recadrage (ou le cadre complet) en SVG plutôt qu'un `border` CSS, pour suivre les formes non rectangulaires. */
   borderSvg: SVGSVGElement;
@@ -271,6 +276,7 @@ export class SceneRenderer {
       this.mirrorOverlayStyle(node.borderSvg, style, Boolean(node.layer.border && node.layer.border.width > 0));
       this.mirrorOverlayStyle(node.maskBorderSvg, style, Boolean(node.layer.mask?.border && node.layer.mask.border.width > 0));
       this.updateMaskGeometry(node, state);
+      this.updatePanel(node, state);
       this.updateGrade(node, state);
       if (node.media) this.syncMedia(node, t, playing, state);
     }
@@ -358,6 +364,7 @@ export class SceneRenderer {
     let el: HTMLElement;
     let media: HTMLMediaElement | null = null;
     let rough: SVGSVGElement | undefined;
+    let panel: SVGSVGElement | undefined;
 
     switch (layer.kind) {
       case 'image': {
@@ -413,6 +420,12 @@ export class SceneRenderer {
         el.appendChild(rough);
         break;
       }
+      case 'panel': {
+        el = doc.createElement('div');
+        panel = doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement;
+        el.appendChild(panel);
+        break;
+      }
     }
 
     el.classList.add('tm-layer', `tm-layer--${layer.kind}`);
@@ -436,7 +449,7 @@ export class SceneRenderer {
 
     const grade = this.buildGradeFilter(doc, layer.id);
 
-    return { signature, el, media, layer, rough, borderSvg, maskEl, maskBorderSvg, ...grade };
+    return { signature, el, media, layer, rough, panel, borderSvg, maskEl, maskBorderSvg, ...grade };
   }
 
   /**
@@ -506,6 +519,7 @@ export class SceneRenderer {
       });
     }
     if (layer.kind === 'rough' && layer.rough && node.rough) this.configureRough(node.rough, layer.rough);
+    node.panelKey = undefined; // contenu du panneau peut-être modifié : redessiné au prochain render()
 
     this.configureCrop(node);
     this.configureBorder(node);
@@ -667,6 +681,37 @@ export class SceneRenderer {
         maskShapeEl.removeAttribute('filter');
       }
     }
+  }
+
+  /**
+   * Dessine le panneau en pixels du calque (pas en `viewBox` étirée) : un carré/cercle reste un
+   * carré/cercle et le bord garde son épaisseur quand la boîte change de proportions. Taille animable,
+   * donc vérifiée à chaque image ; le DOM n'est réécrit que si elle (ou le contenu) a changé.
+   */
+  private updatePanel(node: LayerNode, state: LayerState): void {
+    const { panel: svg, layer } = node;
+    if (!svg || !layer.panel) return;
+    const width = Math.max(0, state.width);
+    const height = Math.max(0, state.height);
+    const key = `${width}|${height}`;
+    if (node.panelKey === key) return;
+    node.panelKey = key;
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    while (svg.lastChild) svg.lastChild.remove();
+    const { tag, attrs } = panelGeometry(layer.panel, width, height);
+    const el = svg.ownerDocument.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+    el.setAttribute('fill', layer.panel.fill);
+    const border = layer.panel.border;
+    if (border && border.width > 0) {
+      el.setAttribute('stroke', border.color);
+      el.setAttribute('stroke-width', String(border.width));
+      el.setAttribute('stroke-linejoin', 'round');
+      el.setAttribute('stroke-linecap', 'round');
+      const dash = dashArrayFor(border.style, border.width);
+      if (dash) el.setAttribute('stroke-dasharray', dash);
+    }
+    svg.appendChild(el);
   }
 
   /** Reconstruit le contenu SVG d'un calque « rough » à partir de ses traits (peu coûteux : quelques traits). */

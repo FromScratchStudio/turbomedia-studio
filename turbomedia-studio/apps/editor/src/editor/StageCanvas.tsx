@@ -1,9 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { addRoughStroke, computeLayerState, findAsset, setMaskPoints, setMotionPath, updateCrop, updateMask, type Layer, type LayerState, type Sequence } from '@turbomedia/core';
-import { SceneRenderer } from '@turbomedia/player';
+import {
+  addRoughStroke,
+  computeLayerState,
+  findAsset,
+  setMaskPoints,
+  setMotionPath,
+  setPanelPath,
+  setPanelPoints,
+  updateCrop,
+  updateMask,
+  type Layer,
+  type LayerState,
+  type Sequence,
+} from '@turbomedia/core';
+import { SceneRenderer, scalePercentPath } from '@turbomedia/player';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
 import { notify } from '../components/notify';
+import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
 import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
 
@@ -12,6 +26,9 @@ type Handle = 'nw' | 'ne' | 'sw' | 'se';
 
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 const FIT_MARGIN = 48;
+/** Bornes du zoom au pincement. */
+const MIN_ZOOM = 0.05;
+const MAX_ZOOM = 4;
 const MIN_SIZE = 4;
 const LOUPE_SIZE = 220;
 const LOUPE_OFFSET = 18;
@@ -68,12 +85,17 @@ export function StageCanvas() {
   const [roughToolActive, setRoughToolActive] = useState(false);
   const [cropToolActive, setCropToolActive] = useState(false);
   const [maskToolActive, setMaskToolActive] = useState(false);
+  const [panelToolActive, setPanelToolActive] = useState(false);
   const draftPathRef = useRef<SVGPathElement>(null);
   /** Boîte en cours de tracé (outil recadrage/masque) : `state` figé au départ du geste, `a`/`b` ses deux coins (coordonnées locales du calque, non mises à l'échelle). */
   const [draftBox, setDraftBox] = useState<{ state: LayerState; a: Point; b: Point } | null>(null);
   /** Polygone personnalisé (masque « custom ») en cours de tracé : un clic par sommet, `cursor` pour l'aperçu du segment courant. */
   const [polygonDraft, setPolygonDraft] = useState<{ state: LayerState; points: Point[]; cursor: Point | null } | null>(null);
   const zoom = zoomChoice === 'fit' ? fitZoom : zoomChoice;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  /** Pincement en cours : le point de scène `stage` doit rester sous le milieu des doigts `client`. */
+  const pinchAnchorRef = useRef<{ stage: Point; client: ClientPoint } | null>(null);
   const { width: stageWidth, height: stageHeight } = project.stage;
   const selectedLayer = useEditor(selectLayer);
 
@@ -108,6 +130,63 @@ export function StageCanvas() {
     return () => observer.disconnect();
   }, [stageWidth, stageHeight]);
 
+  /** Fait défiler la vue pour que le point de scène du pincement reste sous les doigts (zoom centré + panoramique à deux doigts). */
+  const applyPinchAnchor = () => {
+    const anchor = pinchAnchorRef.current;
+    const viewport = viewportRef.current;
+    const frame = frameRef.current;
+    if (!anchor || !viewport || !frame) return;
+    pinchAnchorRef.current = null;
+    const rect = frame.getBoundingClientRect();
+    viewport.scrollLeft += rect.left + anchor.stage.x * zoomRef.current - anchor.client.x;
+    viewport.scrollTop += rect.top + anchor.stage.y * zoomRef.current - anchor.client.y;
+  };
+
+  useLayoutEffect(applyPinchAnchor, [zoom]);
+
+  // Pincement à deux doigts : zoom centré sur les doigts, et glisser à deux doigts pour se déplacer.
+  useEffect(() => {
+    const viewport = viewportRef.current!;
+    let pinch: { distance: number; zoom: number; mid: ClientPoint; stage: Point; started: boolean } | null = null;
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) {
+        pinch = null; // un troisième doigt : tape à trois doigts, pas un pincement
+        return;
+      }
+      const { mid, distance } = twoFingers(e.touches);
+      const rect = frameRef.current!.getBoundingClientRect();
+      const z = zoomRef.current;
+      pinch = { distance, zoom: z, mid, stage: { x: (mid.x - rect.left) / z, y: (mid.y - rect.top) / z }, started: false };
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const { mid, distance } = twoFingers(e.touches);
+      if (!pinch.started) {
+        if (Math.abs(distance - pinch.distance) < PINCH_SLOP && Math.hypot(mid.x - pinch.mid.x, mid.y - pinch.mid.y) < PINCH_SLOP) return;
+        pinch.started = true;
+      }
+      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (pinch.zoom * distance) / pinch.distance));
+      pinchAnchorRef.current = { stage: pinch.stage, client: mid };
+      if (Math.abs(next - zoomRef.current) < 1e-4) applyPinchAnchor();
+      else setZoomChoice(next);
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (e.touches.length !== 2) pinch = null;
+    };
+    viewport.addEventListener('touchstart', onStart, { passive: true });
+    viewport.addEventListener('touchmove', onMove, { passive: false });
+    viewport.addEventListener('touchend', onEnd);
+    viewport.addEventListener('touchcancel', onEnd);
+    return () => {
+      viewport.removeEventListener('touchstart', onStart);
+      viewport.removeEventListener('touchmove', onMove);
+      viewport.removeEventListener('touchend', onEnd);
+      viewport.removeEventListener('touchcancel', onEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const toStage = (e: { clientX: number; clientY: number }): Point => {
     const rect = frameRef.current!.getBoundingClientRect();
     return { x: (e.clientX - rect.left) / zoom, y: (e.clientY - rect.top) / zoom };
@@ -136,7 +215,7 @@ export function StageCanvas() {
    * à chaque point ; `onCommit` reçoit alors les facteurs d'épaisseur correspondants (voir
    * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin.
    */
-  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string, widths?: number[]) => void) => {
+  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string, widths: number[] | undefined, points: StagePoint[]) => void) => {
     const pen = e.pointerType === 'pen';
     const points: StagePoint[] = [{ ...toStage(e), pressure: pen ? e.pressure : undefined }];
     updateDraftPath(points);
@@ -148,7 +227,7 @@ export function StageCanvas() {
       },
       (moved) => {
         updateDraftPath([]);
-        if (moved && points.length >= 2) onCommit(pointsToSmoothPath(points), pen ? pointsToWidths(points) : undefined);
+        if (moved && points.length >= 2) onCommit(pointsToSmoothPath(points), pen ? pointsToWidths(points) : undefined, points);
       },
     );
   };
@@ -197,12 +276,39 @@ export function StageCanvas() {
     });
   };
 
+  /**
+   * Contour à main levée d'un panneau : chaque point est ramené dans le repère du calque (rotation/
+   * échelle annulées, borné à son cadre), lissé en pixels du calque, puis exprimé en % de ce cadre —
+   * le contour suit ainsi les redimensionnements ultérieurs du calque.
+   */
+  const startPanelFreehand = (e: ReactPointerEvent<HTMLDivElement>, layer: Layer) => {
+    const state0 = computeLayerState(layer, clock.time);
+    const width = Math.max(1, state0.width);
+    const height = Math.max(1, state0.height);
+    startFreehandDraw(e, (_d, _widths, points) => {
+      const local = points.map((p) => {
+        const l = toLayerLocal(state0, p);
+        return { x: Math.min(width, Math.max(0, l.x)), y: Math.min(height, Math.max(0, l.y)) };
+      });
+      const d = pointsToSmoothPath(local);
+      if (!d.includes('C')) return;
+      actions.updateLayer(layer.id, (l) => setPanelPath(l, scalePercentPath(d, 0, 0, 10000 / width, 10000 / height)));
+    });
+  };
+
   /** Termine le polygone (≥ 3 sommets) : sommets normalisés (0–100) dans leur propre boîte, posés sur le masque ; `maskX0..maskY1` calés sur cette même boîte. */
   const finishPolygon = () => {
     const draft = polygonDraft;
     setPolygonDraft(null);
     const points = draft && dedupePoints(draft.points);
     if (!points || points.length < 3 || !selectedLayer) return;
+    if (panelToolActive) {
+      // Panneau : sommets en % du cadre du calque (bornés à ce cadre), pas de leur propre boîte.
+      const { width, height } = draft.state;
+      const pct = (v: number, size: number) => Math.round(Math.min(100, Math.max(0, (v / Math.max(1, size)) * 100)) * 100) / 100;
+      actions.updateLayer(selectedLayer.id, (l) => setPanelPoints(l, points.map((p) => [pct(p.x, width), pct(p.y, height)])));
+      return;
+    }
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
     const minX = Math.min(...xs);
@@ -236,12 +342,19 @@ export function StageCanvas() {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || loupeActive) return;
-    if (pathToolActive || roughToolActive || cropToolActive || maskToolActive) {
+    if (pathToolActive || roughToolActive || cropToolActive || maskToolActive || panelToolActive) {
       if (!selectedLayer || selectedLayer.locked) {
         notify('Sélectionnez un calque (non verrouillé) avant de dessiner', 'error');
         return;
       }
-      if (roughToolActive) {
+      if (panelToolActive) {
+        if (selectedLayer.kind !== 'panel') {
+          notify('L’outil « Forme du panneau » ne trace que sur un calque « Panneau »', 'error');
+          return;
+        }
+        if (selectedLayer.panel?.kind === 'custom') addPolygonPoint(e, selectedLayer);
+        else startPanelFreehand(e, selectedLayer);
+      } else if (roughToolActive) {
         if (selectedLayer.kind !== 'rough') {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
@@ -314,9 +427,10 @@ export function StageCanvas() {
     setRoughToolActive(false);
     setCropToolActive(false);
     setMaskToolActive(false);
+    setPanelToolActive(false);
     setPolygonDraft(null);
   };
-  const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive;
+  const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive || panelToolActive;
 
   return (
     <section className="canvas">
@@ -330,6 +444,7 @@ export function StageCanvas() {
           setRoughToolActive(false);
           setCropToolActive(false);
           setMaskToolActive(false);
+          setPanelToolActive(false);
           setPolygonDraft(null);
         }}
       >
@@ -350,7 +465,7 @@ export function StageCanvas() {
           <div ref={hostRef} className="canvas__host" style={{ transform: `scale(${zoom})` }} />
           <SelectionOverlay zoom={zoom} />
           {selectedLayer?.motionPath && <MotionPathOverlay d={selectedLayer.motionPath.d} zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />}
-          {(pathToolActive || roughToolActive) && (
+          {(pathToolActive || roughToolActive || panelToolActive) && (
             <svg className="canvas__path-draft" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
               <path ref={draftPathRef} />
             </svg>
@@ -363,6 +478,7 @@ export function StageCanvas() {
       <div className="canvas__toolbar">
         <select value={String(zoomChoice)} onChange={(e) => setZoomChoice(e.target.value === 'fit' ? 'fit' : Number(e.target.value))} aria-label="Zoom">
           <option value="fit">Ajuster ({Math.round(fitZoom * 100)} %)</option>
+          {zoomChoice !== 'fit' && !ZOOM_LEVELS.includes(zoomChoice) && <option value={String(zoomChoice)}>{Math.round(zoomChoice * 100)} %</option>}
           {ZOOM_LEVELS.map((z) => (
             <option key={z} value={z}>
               {z * 100} %
@@ -437,6 +553,19 @@ export function StageCanvas() {
           title="Masque : dessinez à la souris ou au doigt la boîte de la forme du masque — ou, si la forme est « Polygone personnalisé », cliquez chaque sommet puis double-cliquez/Entrée pour terminer"
         >
           🎭 Masque (tracé)
+        </button>
+        <button
+          type="button"
+          className={panelToolActive ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked || selectedLayer.kind !== 'panel'}
+          onClick={() => {
+            const next = !panelToolActive;
+            clearTools();
+            setPanelToolActive(next);
+          }}
+          title="Forme du panneau : tracez à main levée le contour du panneau sélectionné — ou, si sa forme est « Polygone personnalisé », cliquez chaque sommet puis double-cliquez/Entrée pour terminer"
+        >
+          ▱ Forme du panneau
         </button>
         {polygonDraft && (
           <>

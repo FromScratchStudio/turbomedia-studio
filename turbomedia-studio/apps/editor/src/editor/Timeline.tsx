@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ANIMATABLE_PROPS,
   isAnimated,
@@ -19,6 +19,7 @@ import {
 import { startDrag } from '../components/drag';
 import { NumberField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
+import { PINCH_SLOP, twoFingers } from '../components/touch';
 import { selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession, useThumbnailsVersion, type EditorSession } from '../state/context';
 import type { Thumbnail } from '../state/thumbnails';
 
@@ -134,6 +135,66 @@ export function Timeline() {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const ppsRef = useRef(pps);
+  ppsRef.current = pps;
+  /** Pincement en cours : l'instant `ms` doit rester sous le milieu des doigts (abscisse écran `clientX`). */
+  const pinchAnchorRef = useRef<{ ms: number; clientX: number } | null>(null);
+
+  const applyPinchAnchor = () => {
+    const anchor = pinchAnchorRef.current;
+    const el = scrollRef.current;
+    if (!anchor || !el) return;
+    pinchAnchorRef.current = null;
+    const left = el.getBoundingClientRect().left + el.clientLeft;
+    el.scrollLeft = LABEL_WIDTH + (anchor.ms / 1000) * ppsRef.current - (anchor.clientX - left);
+  };
+
+  useLayoutEffect(applyPinchAnchor, [pps]);
+
+  // Pincement à deux doigts : zoom horizontal centré sur les doigts ; glisser à deux doigts pour défiler.
+  useEffect(() => {
+    const el = scrollRef.current!;
+    let pinch: { distance: number; pps: number; midX: number; midY: number; ms: number; scrollTop: number; started: boolean } | null = null;
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) {
+        pinch = null;
+        return;
+      }
+      const { mid, distance } = twoFingers(e.touches);
+      const left = el.getBoundingClientRect().left + el.clientLeft;
+      const ms = ((mid.x - left + el.scrollLeft - LABEL_WIDTH) / ppsRef.current) * 1000;
+      pinch = { distance, pps: ppsRef.current, midX: mid.x, midY: mid.y, ms, scrollTop: el.scrollTop, started: false };
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const { mid, distance } = twoFingers(e.touches);
+      if (!pinch.started) {
+        if (Math.abs(distance - pinch.distance) < PINCH_SLOP && Math.hypot(mid.x - pinch.midX, mid.y - pinch.midY) < PINCH_SLOP) return;
+        pinch.started = true;
+      }
+      el.scrollTop = pinch.scrollTop - (mid.y - pinch.midY);
+      const next = Math.min(MAX_PPS, Math.max(MIN_PPS, (pinch.pps * distance) / pinch.distance));
+      pinchAnchorRef.current = { ms: pinch.ms, clientX: mid.x };
+      if (Math.abs(next - ppsRef.current) < 1e-3) applyPinchAnchor();
+      else setPps(next);
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (e.touches.length !== 2) pinch = null;
+    };
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const fit = () => {
     const width = (scrollRef.current?.clientWidth ?? 800) - LABEL_WIDTH - 24;
     setPps(Math.min(MAX_PPS, Math.max(MIN_PPS, width / (sequence.duration / 1000))));
@@ -170,7 +231,7 @@ export function Timeline() {
           🪒 Lame
         </button>
         <div className="spacer" />
-        <label className="inline-field" title="Ctrl + molette sur la timeline">
+        <label className="inline-field" title="Ctrl + molette, ou pincement à deux doigts sur la timeline">
           Zoom
           <input type="range" min={MIN_PPS} max={MAX_PPS} value={pps} onChange={(e) => setPps(Number(e.target.value))} />
         </label>

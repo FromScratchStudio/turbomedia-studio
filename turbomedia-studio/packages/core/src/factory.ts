@@ -13,6 +13,7 @@ import {
   type Layer,
   type LayerProps,
   type Mask,
+  type PanelContent,
   type Project,
   type RoughContent,
   type Sequence,
@@ -186,6 +187,21 @@ export function defaultRough(stage: Stage): RoughContent {
 export function createRoughLayer(stage: Stage, timing: LayerTiming): Layer {
   const layer = baseLayer('Croquis', 'rough', stage, timing);
   layer.rough = defaultRough(stage);
+  return layer;
+}
+
+/** Panneau blanc rectangulaire à bord noir : la case de bande dessinée, point de départ le plus courant. */
+export function defaultPanel(): PanelContent {
+  return { fill: '#ffffff', kind: 'rect', corner: 0, sides: 6, rotation: 0, border: { width: 6, color: '#000000', style: 'solid' } };
+}
+
+/** Panneau centré, à 60 % × 60 % de la scène. */
+export function createPanelLayer(stage: Stage, timing: LayerTiming): Layer {
+  const layer = baseLayer('Panneau', 'panel', stage, timing);
+  const width = Math.round(stage.width * 0.6);
+  const height = Math.round(stage.height * 0.6);
+  layer.panel = defaultPanel();
+  layer.props = { ...layer.props, x: Math.round((stage.width - width) / 2), y: Math.round((stage.height - height) / 2), width, height };
   return layer;
 }
 

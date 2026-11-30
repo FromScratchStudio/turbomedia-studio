@@ -1,4 +1,4 @@
-import { defaultBorder, defaultCover, defaultLayerProps, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
+import { defaultBorder, defaultCover, defaultLayerProps, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
@@ -10,6 +10,7 @@ import {
   FORMAT_VERSION,
   LAYER_KINDS,
   MASK_MODES,
+  PANEL_SHAPE_KINDS,
   SHAPE_KINDS,
   TEXT_ALIGNS,
   type Asset,
@@ -23,6 +24,7 @@ import {
   type Marker,
   type Mask,
   type MotionPath,
+  type PanelContent,
   type Project,
   type RoughContent,
   type RoughStroke,
@@ -325,6 +327,31 @@ function parseMask(r: Reader | undefined): Mask | undefined {
   return mask;
 }
 
+/**
+ * Contenu d'un panneau. Une forme tracée sans tracé exploitable (`custom` sans 3 sommets, `freehand`
+ * sans chemin) retombe sur un rectangle plutôt que de faire rejeter le projet.
+ */
+function parsePanel(r: Reader | undefined): PanelContent {
+  const fallback = defaultPanel();
+  if (!r) return fallback;
+  const panel: PanelContent = {
+    fill: r.string('fill', fallback.fill),
+    kind: r.oneOf('kind', PANEL_SHAPE_KINDS, fallback.kind),
+    corner: Math.max(0, r.number('corner', fallback.corner)),
+    sides: Math.min(12, Math.max(3, r.number('sides', fallback.sides))),
+    rotation: r.number('rotation', fallback.rotation),
+  };
+  const points = parsePoints(r.raw('points'), `${r.path}.points`);
+  if (points) panel.points = points;
+  const path = r.string('path', '');
+  if (path) panel.path = path;
+  if ((panel.kind === 'custom' && !panel.points) || (panel.kind === 'freehand' && !panel.path)) panel.kind = 'rect';
+  // Bord absent du fichier = pas de bord (≠ valeur par défaut d'un nouveau panneau, qui en a un).
+  const border = parseBorder(r.child('border'));
+  if (border) panel.border = border;
+  return panel;
+}
+
 function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
   const r = Reader.of(value, path);
   const kind = r.oneOf('kind', LAYER_KINDS);
@@ -370,6 +397,8 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
     layer.text = parseText(r.child('text'));
   } else if (kind === 'rough') {
     layer.rough = parseRough(r.child('rough'), stage);
+  } else if (kind === 'panel') {
+    layer.panel = parsePanel(r.child('panel'));
   } else if (kind === 'adjust') {
     // Sans contenu ni fichier, comme « text »/« rough » : ses réglages vivent dans `layer.props` (voir `ANIMATABLE_PROPS`).
   } else {

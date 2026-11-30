@@ -1,7 +1,22 @@
-import { BORDER_STYLES, defaultBorder, MASK_MODES, SHAPE_KINDS, type Border, type BorderStyle, type Mask, type MaskMode, type Shape, type ShapeKind } from '@turbomedia/core';
+import {
+  BORDER_STYLES,
+  defaultBorder,
+  defaultPanel,
+  MASK_MODES,
+  PANEL_SHAPE_KINDS,
+  SHAPE_KINDS,
+  type Border,
+  type BorderStyle,
+  type Mask,
+  type MaskMode,
+  type PanelContent,
+  type PanelShapeKind,
+  type Shape,
+  type ShapeKind,
+} from '@turbomedia/core';
 import { ColorField, Field, NumberField, Section } from '../components/fields';
 
-const SHAPE_LABELS: Record<ShapeKind, string> = {
+const SHAPE_LABELS: Record<PanelShapeKind, string> = {
   rect: 'Rectangle',
   square: 'Carré',
   circle: 'Cercle',
@@ -10,6 +25,7 @@ const SHAPE_LABELS: Record<ShapeKind, string> = {
   diamond: 'Losange',
   polygon: 'Polygone',
   custom: 'Polygone personnalisé (tracé)',
+  freehand: 'Tracé libre (main levée)',
 };
 /** `custom` n'est proposé que pour le masque — le recadrage n'a pas (encore) d'outil de tracé point par point. */
 const CROP_SHAPE_KINDS = SHAPE_KINDS.filter((k) => k !== 'custom');
@@ -22,7 +38,7 @@ const MASK_MODE_LABELS: Record<MaskMode, string> = {
 };
 
 interface ShapeKindLike {
-  kind: ShapeKind;
+  kind: PanelShapeKind;
   corner: number;
   sides: number;
   rotation: number;
@@ -40,14 +56,14 @@ function ShapeKindFields<T extends ShapeKindLike>({
 }: {
   value: T;
   onChange: (fn: (v: T) => T) => void;
-  kinds?: readonly ShapeKind[];
+  kinds?: readonly T['kind'][];
 }) {
   const roundShaped = value.kind === 'rect' || value.kind === 'square';
   const rotatable = value.kind === 'triangle' || value.kind === 'diamond' || value.kind === 'polygon';
   return (
     <>
       <Field label="Forme">
-        <select value={value.kind} onChange={(e) => onChange((v) => ({ ...v, kind: e.target.value as ShapeKind }))}>
+        <select value={value.kind} onChange={(e) => onChange((v) => ({ ...v, kind: e.target.value as T['kind'] }))}>
           {kinds.map((k) => (
             <option key={k} value={k}>
               {SHAPE_LABELS[k]}
@@ -253,6 +269,56 @@ export function MaskSection({
             ＋ Ajouter un masque
           </button>
         </>
+      )}
+    </Section>
+  );
+}
+
+/**
+ * Panneau : couleur de remplissage, forme (toutes celles des masques + tracé libre) et bord optionnel.
+ * Les formes tracées (`custom`, `freehand`) se dessinent sur la scène avec l'outil « ▱ Forme du panneau ».
+ */
+export function PanelSection({ panel, onChange }: { panel: PanelContent; onChange: (fn: (p: PanelContent) => PanelContent) => void }) {
+  const traced = panel.kind === 'custom' || panel.kind === 'freehand';
+  const hasTrace = panel.kind === 'custom' ? Boolean(panel.points) : panel.kind === 'freehand' ? Boolean(panel.path) : true;
+  return (
+    <Section title="Panneau">
+      <Field label="Couleur de remplissage">
+        <ColorField value={panel.fill} onCommit={(fill) => onChange((p) => ({ ...p, fill }))} />
+      </Field>
+      <ShapeKindFields value={panel} onChange={onChange} kinds={PANEL_SHAPE_KINDS} />
+      {traced && (
+        <p className="hint">
+          {!hasTrace && 'Aucune forme tracée encore : le panneau reste rectangulaire. '}
+          Activez l’outil « ▱ Forme du panneau » de la barre d’outils de la scène, puis tracez à l’intérieur du cadre du calque —{' '}
+          {panel.kind === 'custom'
+            ? 'un clic (ou une touche) par sommet, double-clic ou Entrée pour terminer.'
+            : 'd’un seul geste, à la souris, au doigt ou au stylet ; le contour est refermé automatiquement.'}{' '}
+          La forme suit ensuite la taille du calque.
+        </p>
+      )}
+
+      <h5 className="inspector__subheading">Bord</h5>
+      {panel.border ? (
+        <>
+          <BorderFields border={panel.border} onChange={(fn) => onChange((p) => ({ ...p, border: fn(p.border!) }))} />
+          <p className="hint">Tracé à l’intérieur de la forme : le panneau garde exactement sa taille, bord compris.</p>
+          <button
+            type="button"
+            onClick={() =>
+              onChange((p) => {
+                const { border, ...rest } = p;
+                return rest;
+              })
+            }
+          >
+            Retirer le bord
+          </button>
+        </>
+      ) : (
+        <button type="button" onClick={() => onChange((p) => ({ ...p, border: defaultPanel().border! }))}>
+          ＋ Ajouter un bord
+        </button>
       )}
     </Section>
   );
