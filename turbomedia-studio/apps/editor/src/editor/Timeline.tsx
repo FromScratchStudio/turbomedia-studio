@@ -7,12 +7,20 @@ import {
   moveKeyframesAt,
   moveLayerInTime,
   moveLayerKeyframe,
+  reorderGroup,
   reorderLayer,
+  removeLayerFromGroup,
   setLayerRange,
+  shiftGroupInTime,
+  ungroupLayers,
+  removeGroupAndLayers,
+  updateGroup,
+  updateGroupLayers,
   updateMarker,
   removeMarker,
   type AnimatableProp,
   type Asset,
+  type Group,
   type Layer,
   type Sequence,
 } from '@turbomedia/core';
@@ -109,10 +117,36 @@ function recordedDrag(session: EditorSession, e: ReactPointerEvent, onMove: (dx:
   );
 }
 
+/** Un calque seul, ou un bloc de groupe entier (toujours contigu — voir `Group` dans `@turbomedia/core`), dans l'ordre d'affichage (premier plan en tête). */
+type TimelineRow = { kind: 'layer'; layer: Layer } | { kind: 'group'; group: Group; members: Layer[] };
+
+function buildTimelineRows(layersFrontFirst: readonly Layer[], groups: readonly Group[]): TimelineRow[] {
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const rows: TimelineRow[] = [];
+  let i = 0;
+  while (i < layersFrontFirst.length) {
+    const layer = layersFrontFirst[i]!;
+    const group = layer.groupId ? groupById.get(layer.groupId) : undefined;
+    if (!group) {
+      rows.push({ kind: 'layer', layer });
+      i++;
+      continue;
+    }
+    const members: Layer[] = [];
+    while (i < layersFrontFirst.length && layersFrontFirst[i]!.groupId === group.id) {
+      members.push(layersFrontFirst[i]!);
+      i++;
+    }
+    rows.push({ kind: 'group', group, members });
+  }
+  return rows;
+}
+
 export function Timeline() {
   const session = useSession();
-  const { clock, actions } = session;
+  const { clock, actions, store } = session;
   const sequence = useEditor(selectSequence);
+  const multiSelected = useEditor((s) => s.multiSelectedLayerIds);
   const assets = useEditor((s) => s.project.assets);
   const assetById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [pps, setPps] = useState(100);
@@ -209,6 +243,7 @@ export function Timeline() {
     });
 
   const layersFrontFirst = [...sequence.layers].reverse();
+  const rows = buildTimelineRows(layersFrontFirst, sequence.groups);
 
   return (
     <section className="timeline">
@@ -230,6 +265,16 @@ export function Timeline() {
         >
           🪒 Lame
         </button>
+        {multiSelected.length >= 2 && (
+          <button type="button" onClick={() => actions.groupSelectedLayers()} title="Grouper les calques sélectionnés (Ctrl+G)">
+            🗂 Grouper ({multiSelected.length})
+          </button>
+        )}
+        {multiSelected.length > 0 && (
+          <button type="button" onClick={() => store.clearMultiSelect()} title="Vider la sélection multiple">
+            ✕ ({multiSelected.length})
+          </button>
+        )}
         <div className="spacer" />
         <label className="inline-field" title="Ctrl + molette, ou pincement à deux doigts sur la timeline">
           Zoom
@@ -247,19 +292,34 @@ export function Timeline() {
       <div ref={scrollRef} className="timeline__scroll">
         <div className="timeline__grid" style={{ width: LABEL_WIDTH + trackWidth + 24, '--tl-row-h': `${rowHeight}px` } as GridStyle}>
           <Ruler sequence={sequence} scale={scale} />
-          {layersFrontFirst.map((layer, i) => (
-            <LayerRows
-              key={layer.id}
-              layer={layer}
-              asset={layer.assetId ? assetById.get(layer.assetId) : undefined}
-              scale={scale}
-              expanded={expanded.has(layer.id)}
-              onToggleExpanded={() => toggleExpanded(layer.id)}
-              isFront={i === 0}
-              isBack={i === layersFrontFirst.length - 1}
-              razorActive={razorActive}
-            />
-          ))}
+          {rows.map((row, i) =>
+            row.kind === 'group' ? (
+              <GroupRows
+                key={row.group.id}
+                group={row.group}
+                members={row.members}
+                assetById={assetById}
+                scale={scale}
+                isFront={i === 0}
+                isBack={i === rows.length - 1}
+                razorActive={razorActive}
+                expandedLayerIds={expanded}
+                onToggleLayerExpanded={toggleExpanded}
+              />
+            ) : (
+              <LayerRows
+                key={row.layer.id}
+                layer={row.layer}
+                asset={row.layer.assetId ? assetById.get(row.layer.assetId) : undefined}
+                scale={scale}
+                expanded={expanded.has(row.layer.id)}
+                onToggleExpanded={() => toggleExpanded(row.layer.id)}
+                isFront={i === 0}
+                isBack={i === rows.length - 1}
+                razorActive={razorActive}
+              />
+            ),
+          )}
           {sequence.layers.length === 0 && <div className="timeline__empty">Ajoutez une ressource (double-clic) ou un texte pour créer un calque.</div>}
           {sequence.markers.map((m) => (
             <div key={m.id} className="timeline__marker-line" style={{ left: LABEL_WIDTH + scale.toPx(m.t) }} />
@@ -363,13 +423,16 @@ interface LayerRowsProps {
   isFront: boolean;
   isBack: boolean;
   razorActive: boolean;
+  /** Présent si ce calque appartient à un groupe (voir `GroupRows`) : remplace les boutons d'avancer/reculer — casseraient la contiguïté du groupe — par un retrait du groupe, et teinte le bord de la ligne. */
+  group?: Group;
 }
 
-function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack, razorActive }: LayerRowsProps) {
+function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack, razorActive, group }: LayerRowsProps) {
   const session = useSession();
   const { store, clock, actions } = session;
   const selectedLayerId = useEditor((s) => s.selectedLayerId);
   const selectedKeyframe = useEditor((s) => s.selectedKeyframe);
+  const multiSelected = useEditor((s) => s.multiSelectedLayerIds.includes(layer.id));
   const selected = selectedLayerId === layer.id;
   const animatedProps = ANIMATABLE_PROPS.filter((p) => isAnimated(layer, p));
   const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
@@ -439,10 +502,18 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
     clock.seek(scale.toMs(e.clientX - e.currentTarget.getBoundingClientRect().left));
   };
 
+  const onLabelPointerDown = (e: ReactPointerEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) store.toggleMultiSelect(layer.id);
+    else store.selectLayer(layer.id);
+  };
+
   return (
     <>
-      <div className={`tl-row tl-layer${selected ? ' tl-layer--selected' : ''}${layer.visible ? '' : ' tl-layer--hidden'}`}>
-        <div className="tl-label" onPointerDown={() => store.selectLayer(layer.id)}>
+      <div
+        className={`tl-row tl-layer${selected ? ' tl-layer--selected' : ''}${layer.visible ? '' : ' tl-layer--hidden'}${multiSelected ? ' tl-layer--multi-selected' : ''}${group ? ' tl-layer--grouped' : ''}`}
+        style={group ? { boxShadow: `inset 3px 0 0 ${group.color}` } : undefined}
+      >
+        <div className="tl-label" onPointerDown={onLabelPointerDown} title="Clic : sélectionner — Ctrl/Maj+clic : ajouter à la sélection multiple (pour grouper)">
           <button type="button" className="tl-expand" onClick={onToggleExpanded} disabled={animatedProps.length === 0} title="Afficher les pistes animées">
             {animatedProps.length === 0 ? '' : expanded ? '▾' : '▸'}
           </button>
@@ -457,12 +528,20 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
             <button type="button" onClick={() => update((l) => ({ ...l, locked: !l.locked }))} title={layer.locked ? 'Déverrouiller' : 'Verrouiller'}>
               {layer.locked ? '🔒' : '🔓'}
             </button>
-            <button type="button" disabled={isFront} onClick={() => actions.updateSequence((s) => reorderLayer(s, layer.id, 'forward'))} title="Avancer d’un plan">
-              ▲
-            </button>
-            <button type="button" disabled={isBack} onClick={() => actions.updateSequence((s) => reorderLayer(s, layer.id, 'backward'))} title="Reculer d’un plan">
-              ▼
-            </button>
+            {group ? (
+              <button type="button" onClick={() => actions.updateSequence((s) => removeLayerFromGroup(s, layer.id))} title="Retirer du groupe">
+                ➖
+              </button>
+            ) : (
+              <>
+                <button type="button" disabled={isFront} onClick={() => actions.updateSequence((s) => reorderLayer(s, layer.id, 'forward'))} title="Avancer d’un plan">
+                  ▲
+                </button>
+                <button type="button" disabled={isBack} onClick={() => actions.updateSequence((s) => reorderLayer(s, layer.id, 'backward'))} title="Reculer d’un plan">
+                  ▼
+                </button>
+              </>
+            )}
           </span>
         </div>
         <div className="tl-track" onPointerDown={onTrackPointerDown}>
@@ -518,6 +597,128 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
               ))}
             </div>
           </div>
+        ))}
+    </>
+  );
+}
+
+// ─── Groupes ────────────────────────────────────────────────────────────────────
+
+interface GroupRowsProps {
+  group: Group;
+  members: Layer[];
+  assetById: Map<string, Asset>;
+  scale: Scale;
+  isFront: boolean;
+  isBack: boolean;
+  razorActive: boolean;
+  expandedLayerIds: ReadonlySet<string>;
+  onToggleLayerExpanded: (id: string) => void;
+}
+
+/**
+ * En-tête de groupe (repli, actions en bloc, barre récapitulative glissable) puis, si déplié, chacun
+ * de ses calques via `LayerRows` (leurs boutons d'avancer/reculer sont alors remplacés — voir
+ * `LayerRowsProps.group` — pour ne jamais casser la contiguïté du groupe dans `Sequence.layers`).
+ */
+function GroupRows({ group, members, assetById, scale, isFront, isBack, razorActive, expandedLayerIds, onToggleLayerExpanded }: GroupRowsProps) {
+  const session = useSession();
+  const { store, actions } = session;
+  const selectedGroupId = useEditor((s) => s.selectedGroupId);
+  const selected = selectedGroupId === group.id;
+  const update = (fn: (s: Sequence) => Sequence) => actions.updateSequence(fn);
+
+  const groupStart = Math.min(...members.map((l) => l.start));
+  const groupEnd = Math.max(...members.map((l) => l.end));
+  const allVisible = members.every((l) => l.visible);
+  const allLocked = members.every((l) => l.locked);
+
+  const dragGroupBar = (e: ReactPointerEvent) => {
+    if (razorActive) return; // pas de découpe en bloc : l'outil lame reste réservé à chaque calque pris individuellement
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    store.selectGroup(group.id);
+    recordedDrag(session, e, (dx, ev) => {
+      const delta = scale.snapRange(groupStart + scale.toMs(dx), groupEnd - groupStart, ev.altKey) - groupStart;
+      update((s) => shiftGroupInTime(s, group.id, delta));
+    });
+  };
+
+  return (
+    <>
+      <div className={`tl-row tl-group${selected ? ' tl-group--selected' : ''}`}>
+        <div className="tl-label" onPointerDown={() => store.selectGroup(group.id)}>
+          <button
+            type="button"
+            className="tl-expand"
+            onClick={() => update((s) => updateGroup(s, group.id, (g) => ({ ...g, collapsed: !g.collapsed })))}
+            title={group.collapsed ? 'Déplier le groupe' : 'Replier le groupe'}
+          >
+            {group.collapsed ? '▸' : '▾'}
+          </button>
+          <span className="tl-group__swatch" style={{ background: group.color }} />
+          <span className="tl-name" title={group.name}>
+            {group.name} ({members.length})
+          </span>
+          <span className="tl-buttons">
+            <button
+              type="button"
+              onClick={() => update((s) => updateGroupLayers(s, group.id, (l) => ({ ...l, visible: !allVisible })))}
+              title={allVisible ? 'Masquer le groupe' : 'Afficher le groupe'}
+            >
+              {allVisible ? '👁' : '◌'}
+            </button>
+            <button
+              type="button"
+              onClick={() => update((s) => updateGroupLayers(s, group.id, (l) => ({ ...l, locked: !allLocked })))}
+              title={allLocked ? 'Déverrouiller le groupe' : 'Verrouiller le groupe'}
+            >
+              {allLocked ? '🔒' : '🔓'}
+            </button>
+            <button type="button" disabled={isFront} onClick={() => update((s) => reorderGroup(s, group.id, 'forward'))} title="Avancer le groupe d’un plan">
+              ▲
+            </button>
+            <button type="button" disabled={isBack} onClick={() => update((s) => reorderGroup(s, group.id, 'backward'))} title="Reculer le groupe d’un plan">
+              ▼
+            </button>
+            <button type="button" onClick={() => actions.duplicateGroup(group.id)} title="Dupliquer le groupe et ses calques">
+              ⧉
+            </button>
+            <button type="button" onClick={() => update((s) => ungroupLayers(s, group.id))} title="Dissocier le groupe (garde ses calques)">
+              ✂️
+            </button>
+            <button type="button" onClick={() => update((s) => removeGroupAndLayers(s, group.id))} title="Supprimer le groupe ET ses calques">
+              🗑
+            </button>
+          </span>
+        </div>
+        <div className="tl-track" onPointerDown={() => store.selectGroup(group.id)}>
+          <div
+            className="tl-bar tl-bar--group"
+            style={{ left: scale.toPx(groupStart), width: Math.max(4, scale.toPx(groupEnd - groupStart)), borderColor: group.color }}
+            onPointerDown={dragGroupBar}
+          >
+            <span className="tl-bar__label">
+              🗂 {group.name} ({members.length})
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {!group.collapsed &&
+        members.map((layer) => (
+          <LayerRows
+            key={layer.id}
+            layer={layer}
+            asset={layer.assetId ? assetById.get(layer.assetId) : undefined}
+            scale={scale}
+            expanded={expandedLayerIds.has(layer.id)}
+            onToggleExpanded={() => onToggleLayerExpanded(layer.id)}
+            isFront={false}
+            isBack={false}
+            razorActive={razorActive}
+            group={group}
+          />
         ))}
     </>
   );

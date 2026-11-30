@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { addRoughStroke, createAdjustLayer, createLayerForAsset, createProject, createRoughLayer, defaultCover, detectAssetType, parseProject, ProjectValidationError } from '../src';
+import {
+  addRoughStroke,
+  createAdjustLayer,
+  createLayerForAsset,
+  createProject,
+  createRoughLayer,
+  createTextLayer,
+  defaultCover,
+  detectAssetType,
+  groupLayers,
+  parseProject,
+  ProjectValidationError,
+} from '../src';
 
 describe('parseProject', () => {
   it('accepte un projet créé par la fabrique (aller-retour JSON)', () => {
@@ -235,6 +247,44 @@ describe('parseProject', () => {
     expect(layer.props.lightness).toBe(0);
     expect(layer.props.contrast).toBe(1);
     expect(layer.props.exposure).toBe(0);
+  });
+
+  it('accepte un groupe de calques et ses membres, aller-retour JSON', () => {
+    const project = createProject({ title: 'Groupes', width: 800, height: 600 });
+    const sequence = project.sequences[0]!;
+    sequence.layers.push(createTextLayer(project.stage, { start: 0, end: 1000 }));
+    sequence.layers.push(createTextLayer(project.stage, { start: 0, end: 1000 }));
+    sequence.layers.push(createTextLayer(project.stage, { start: 0, end: 1000 }));
+    const [a, , c] = sequence.layers;
+    const { sequence: grouped, group } = groupLayers(sequence, [a!.id, c!.id], 'Mon groupe');
+    project.sequences[0] = grouped;
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    const parsedSequence = parsed.sequences[0]!;
+    expect(parsedSequence.groups).toEqual([group]);
+    expect(parsedSequence.layers.map((l) => l.groupId)).toEqual([undefined, group!.id, group!.id]);
+  });
+
+  it('ignore un `groupId` qui ne référence plus aucun groupe connu, plutôt que de rejeter le projet', () => {
+    const project = createProject({ title: 'Groupes orphelins' });
+    const layer = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), groupId: 'groupe-inconnu' };
+    project.sequences[0]!.layers.push(layer);
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.sequences[0]!.layers[0]!.groupId).toBeUndefined();
+  });
+
+  it('remet en bloc contigu les calques d’un même groupe, même éclatés dans le fichier', () => {
+    const project = createProject({ title: 'Groupes éclatés' });
+    const sequence = project.sequences[0]!;
+    const a = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'a', name: 'a', groupId: 'g1' };
+    const b = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'b', name: 'b' };
+    const c = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'c', name: 'c', groupId: 'g1' };
+    sequence.layers.push(a, b, c); // a et c, membres du même groupe, séparés par b
+    sequence.groups.push({ id: 'g1', name: 'G1', color: '#e0b84a', collapsed: false });
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project)));
+    expect(parsed.sequences[0]!.layers.map((l) => l.name)).toEqual(['a', 'c', 'b']);
   });
 
   it('accepte un asset « code » (extrait HTML collé, sans fichier)', () => {

@@ -14,7 +14,9 @@ import {
   isAnimated,
   keyframeTimes,
   moveSequence,
+  removeLayerFromGroup,
   removeMarker,
+  removeGroupAndLayers,
   samplePropertyAt,
   setKeyframeEase,
   setLayerRange,
@@ -25,10 +27,13 @@ import {
   TEXT_ALIGNS,
   toggleKeyframe,
   TRANSITION_PRESETS,
+  ungroupLayers,
   undoRoughStroke,
   updateAudioEffects,
   updateBorder,
   updateCrop,
+  updateGroup,
+  updateGroupLayers,
   updateMarker,
   updateMask,
   updatePanel,
@@ -38,6 +43,7 @@ import {
   type Cover,
   type CustomFont,
   type Easing,
+  type Group,
   type Layer,
   type RoughContent,
   type TextContent,
@@ -48,7 +54,7 @@ import { ASSET_ICONS, formatTime } from '../components/format';
 import { StageFormatPicker } from '../components/StageFormatPicker';
 import { notifyError } from '../components/notify';
 import { importFont } from '../services/assetImport';
-import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
+import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
 import { BorderSection, CropSection, MaskSection, PanelSection } from './ShapeFields';
 
@@ -126,11 +132,143 @@ const EASING_LABELS: Record<Easing, string> = {
 
 export function Inspector() {
   const layer = useEditor(selectLayer);
+  const group = useEditor(selectGroup);
+  const multiSelected = useEditor((s) => s.multiSelectedLayerIds);
   // La clé remonte le panneau à chaque changement de sélection (défilement remis en haut).
+  const key = multiSelected.length >= 2 ? 'multi' : (group?.id ?? layer?.id ?? 'sequence');
   return (
-    <aside key={layer?.id ?? 'sequence'} className="panel inspector">
-      {layer ? <LayerInspector layer={layer} /> : <SequenceInspector />}
+    <aside key={key} className="panel inspector">
+      {multiSelected.length >= 2 ? (
+        <MultiSelectInspector layerIds={multiSelected} />
+      ) : group ? (
+        <GroupInspector group={group} />
+      ) : layer ? (
+        <LayerInspector layer={layer} />
+      ) : (
+        <SequenceInspector />
+      )}
     </aside>
+  );
+}
+
+/** Sélection multiple (Ctrl/Maj+clic dans la timeline) : rien à éditer ici, juste l'action qui la justifie. */
+function MultiSelectInspector({ layerIds }: { layerIds: readonly string[] }) {
+  const { actions, store } = useSession();
+  return (
+    <>
+      <header className="panel__header">
+        <h3>🗂 {layerIds.length} calques sélectionnés</h3>
+      </header>
+      <Section title="Groupement">
+        <p className="hint">Regroupez ces calques pour les organiser et les manipuler ensemble dans la timeline.</p>
+        <div className="button-row">
+          <button type="button" className="primary" onClick={() => actions.groupSelectedLayers()} title="Ctrl+G">
+            🗂 Grouper ({layerIds.length})
+          </button>
+          <button type="button" onClick={() => store.clearMultiSelect()}>
+            ✕ Vider la sélection
+          </button>
+        </div>
+      </Section>
+    </>
+  );
+}
+
+// ─── Groupe ───────────────────────────────────────────────────────────────────
+
+function GroupInspector({ group }: { group: Group }) {
+  const { actions, store } = useSession();
+  const sequence = useEditor(selectSequence);
+  const members = sequence.layers.filter((l) => l.groupId === group.id);
+  const update = (fn: (g: Group) => Group) => actions.updateSequence((s) => updateGroup(s, group.id, fn));
+
+  return (
+    <>
+      <header className="panel__header">
+        <h3>🗂 Groupe</h3>
+        <div className="panel__header-actions">
+          <button type="button" className="icon-button" onClick={() => actions.duplicateGroup(group.id)} title="Dupliquer le groupe et ses calques">
+            ⧉
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => actions.updateSequence((s) => ungroupLayers(s, group.id))}
+            title="Dissocier le groupe (garde ses calques)"
+          >
+            ✂️
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => actions.updateSequence((s) => removeGroupAndLayers(s, group.id))}
+            title="Supprimer le groupe ET ses calques"
+          >
+            🗑
+          </button>
+        </div>
+      </header>
+
+      <Section title="Général">
+        <Field label="Nom">
+          <TextField value={group.name} onCommit={(name) => update((g) => ({ ...g, name: name.trim() || g.name }))} />
+        </Field>
+        <Field label="Couleur">
+          <ColorField value={group.color} onCommit={(color) => update((g) => ({ ...g, color }))} />
+        </Field>
+        <label className="checkbox">
+          <input type="checkbox" checked={group.collapsed} onChange={(e) => update((g) => ({ ...g, collapsed: e.target.checked }))} />
+          Replié dans la timeline
+        </label>
+        <p className="hint">{members.length} calque(s) : {members.map((l) => l.name).join(', ')}.</p>
+      </Section>
+
+      <Section title="Actions en bloc">
+        <p className="hint">Ces actions s’appliquent à tous les calques du groupe, en une seule fois.</p>
+        <div className="button-row">
+          <button
+            type="button"
+            onClick={() => {
+              const allVisible = members.every((l) => l.visible);
+              actions.updateSequence((s) => updateGroupLayers(s, group.id, (l) => ({ ...l, visible: !allVisible })));
+            }}
+          >
+            👁 Afficher/masquer
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const allLocked = members.every((l) => l.locked);
+              actions.updateSequence((s) => updateGroupLayers(s, group.id, (l) => ({ ...l, locked: !allLocked })));
+            }}
+          >
+            🔒 (Dé)verrouiller
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const allMuted = members.every((l) => l.muted);
+              actions.updateSequence((s) => updateGroupLayers(s, group.id, (l) => ({ ...l, muted: !allMuted })));
+            }}
+          >
+            🔇 Couper/rétablir le son
+          </button>
+        </div>
+      </Section>
+
+      <Section title="Calques du groupe">
+        {members.map((l) => (
+          <div key={l.id} className="button-row">
+            <button type="button" onClick={() => store.selectLayer(l.id)} title="Sélectionner ce calque">
+              {ASSET_ICONS[l.kind]} {l.name}
+            </button>
+            <button type="button" onClick={() => actions.updateSequence((s) => removeLayerFromGroup(s, l.id))} title="Retirer du groupe">
+              ➖
+            </button>
+          </div>
+        ))}
+      </Section>
+    </>
   );
 }
 

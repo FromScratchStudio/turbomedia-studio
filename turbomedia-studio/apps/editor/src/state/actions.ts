@@ -7,10 +7,13 @@ import {
   createPanelLayer,
   createRoughLayer,
   createTextLayer,
+  duplicateGroup as duplicateGroupLayers,
   duplicateLayer,
+  groupLayers,
   mapLayer,
   mapSequence,
   pasteLayerStyle,
+  removeGroupAndLayers,
   removeKeyframeAt,
   removeKeyframesAt,
   removeLayer,
@@ -18,6 +21,7 @@ import {
   samplePropertyAt,
   setLayerValues,
   splitLayer,
+  ungroupLayers,
   type AnimatableProp,
   type Asset,
   type Layer,
@@ -152,15 +156,17 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
       if (markerId) store.selectMarker(markerId);
     },
 
-    /** Supprime la sélection la plus précise : image clé, puis point d'arrêt, puis calque. */
+    /** Supprime la sélection la plus précise : image clé, puis point d'arrêt, puis groupe (et ses calques), puis calque. */
     deleteSelection() {
       const state = store.getState();
-      const { selectedKeyframe: key, selectedMarkerId, selectedLayerId } = state;
+      const { selectedKeyframe: key, selectedMarkerId, selectedGroupId, selectedLayerId } = state;
       if (key) {
         updateLayer(key.layerId, (l) => (key.prop ? removeKeyframeAt(l, key.prop, key.t) : removeKeyframesAt(l, key.t)));
         store.selectKeyframe(null);
       } else if (selectedMarkerId) {
         updateSequence((s) => removeMarker(s, selectedMarkerId));
+      } else if (selectedGroupId) {
+        updateSequence((s) => removeGroupAndLayers(s, selectedGroupId));
       } else if (selectedLayerId) {
         updateSequence((s) => removeLayer(s, selectedLayerId));
       }
@@ -168,6 +174,37 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
 
     deleteLayer(layerId: string) {
       updateSequence((s) => removeLayer(s, layerId));
+    },
+
+    /** Regroupe la sélection multiple de la timeline (Ctrl/Maj+clic, ≥ 2 calques) et sélectionne le nouveau groupe. */
+    groupSelectedLayers() {
+      const ids = store.getState().multiSelectedLayerIds;
+      if (ids.length < 2) return;
+      let newGroupId: string | undefined;
+      updateSequence((s) => {
+        const result = groupLayers(s, ids);
+        newGroupId = result.group?.id;
+        return result.sequence;
+      });
+      if (newGroupId) store.selectGroup(newGroupId);
+    },
+
+    /** Dissocie le groupe sélectionné (ses calques restent, juste détachés). */
+    ungroupSelectedGroup() {
+      const groupId = store.getState().selectedGroupId;
+      if (!groupId) return;
+      updateSequence((s) => ungroupLayers(s, groupId));
+    },
+
+    /** Duplique le groupe (et tous ses calques) et sélectionne la copie. */
+    duplicateGroup(groupId: string) {
+      let copyId: string | undefined;
+      updateSequence((s) => {
+        const result = duplicateGroupLayers(s, groupId);
+        copyId = result.group?.id;
+        return result.sequence;
+      });
+      if (copyId) store.selectGroup(copyId);
     },
 
     nudgeSelectedLayer(dx: number, dy: number) {

@@ -19,6 +19,7 @@ import {
   type Border,
   type Cover,
   type CustomFont,
+  type Group,
   type Keyframe,
   type Layer,
   type Marker,
@@ -352,7 +353,7 @@ function parsePanel(r: Reader | undefined): PanelContent {
   return panel;
 }
 
-function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Layer {
+function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<string>, groupIds: Set<string>): Layer {
   const r = Reader.of(value, path);
   const kind = r.oneOf('kind', LAYER_KINDS);
   const defaults = defaultLayerProps(stage);
@@ -393,6 +394,10 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
   const mask = parseMask(r.child('mask'));
   if (mask) layer.mask = mask;
 
+  // Tolérant : un `groupId` qui ne référence plus un groupe connu (fichier corrompu/édité à la main) est simplement ignoré, pas rejeté.
+  const groupId = r.optionalString('groupId');
+  if (groupId && groupIds.has(groupId)) layer.groupId = groupId;
+
   if (kind === 'text') {
     layer.text = parseText(r.child('text'));
   } else if (kind === 'rough') {
@@ -414,15 +419,46 @@ function parseMarker(value: unknown, path: string): Marker {
   return { id: r.string('id'), t: Math.max(0, r.number('t')), label: r.string('label', '') };
 }
 
+function parseGroup(value: unknown, path: string): Group {
+  const r = Reader.of(value, path);
+  return { id: r.string('id'), name: r.string('name', 'Groupe'), color: r.string('color', '#e0b84a'), collapsed: r.boolean('collapsed', false) };
+}
+
+/**
+ * Regroupe les calques d'un même `groupId` en un seul bloc contigu, à la position du premier membre
+ * rencontré (ordre stable) — l'éditeur maintient déjà cet invariant lui-même (voir `groupLayers` dans
+ * `edit.ts`), mais un fichier édité à la main ou corrompu pourrait l'avoir rompu ; mieux vaut le
+ * rétablir ici une fois, plutôt que de laisser un groupe apparaître éclaté dans la timeline.
+ */
+function normalizeGroupContiguity(layers: Layer[]): Layer[] {
+  const result: Layer[] = [];
+  const placed = new Set<string>();
+  for (const layer of layers) {
+    if (!layer.groupId) {
+      result.push(layer);
+      continue;
+    }
+    if (placed.has(layer.groupId)) continue;
+    placed.add(layer.groupId);
+    result.push(...layers.filter((l) => l.groupId === layer.groupId));
+  }
+  return result;
+}
+
 function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Sequence {
   const r = Reader.of(value, path);
+  const groups = r.array('groups', parseGroup, []);
+  const groupIds = new Set(groups.map((g) => g.id));
+  const layers = normalizeGroupContiguity(r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds, groupIds), []));
   const sequence: Sequence = {
     id: r.string('id'),
     name: r.string('name', 'Séquence'),
     duration: Math.max(1, r.number('duration')),
     background: r.string('background', 'transparent'),
-    layers: r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds), []),
+    layers,
     markers: r.array('markers', parseMarker, []).sort((a, b) => a.t - b.t),
+    // Pas de groupe orphelin : un groupe dont tous les membres ont été ignorés (tolérance ci-dessus) ne doit pas réapparaître vide.
+    groups: groups.filter((g) => layers.some((l) => l.groupId === g.id)),
   };
   const cover = parseCover(r.child('cover'), assetIds);
   if (cover) sequence.cover = cover;

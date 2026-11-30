@@ -12,7 +12,7 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
+import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
 import type {
   AnimatableProp,
@@ -24,6 +24,7 @@ import type {
   CustomFont,
   Easing,
   Fit,
+  Group,
   Layer,
   LayerProps,
   Marker,
@@ -47,6 +48,10 @@ export function findSequence(project: Project, sequenceId: string): Sequence | u
 
 export function findLayer(sequence: Sequence | undefined, layerId: string | null | undefined): Layer | undefined {
   return layerId ? sequence?.layers.find((l) => l.id === layerId) : undefined;
+}
+
+export function findGroup(sequence: Sequence | undefined, groupId: string | null | undefined): Group | undefined {
+  return groupId ? sequence?.groups.find((g) => g.id === groupId) : undefined;
 }
 
 export function findAsset(project: Project, assetId: string | undefined): Asset | undefined {
@@ -268,7 +273,8 @@ export function addLayer(sequence: Sequence, layer: Layer): Sequence {
 }
 
 export function removeLayer(sequence: Sequence, layerId: string): Sequence {
-  return { ...sequence, layers: sequence.layers.filter((l) => l.id !== layerId) };
+  const layers = sequence.layers.filter((l) => l.id !== layerId);
+  return { ...sequence, ...pruneDegenerateGroups(layers, sequence.groups) };
 }
 
 export function duplicateLayer(sequence: Sequence, layerId: string): { sequence: Sequence; layer?: Layer } {
@@ -347,7 +353,11 @@ export function splitLayer(sequence: Sequence, layerId: string, t: number): { se
   return { sequence: { ...sequence, layers }, layer: second };
 }
 
-/** `forward` rapproche le calque du premier plan. */
+/**
+ * `forward` rapproche le calque du premier plan. Un calque dans un groupe n'est jamais réordonné seul
+ * (casserait la contiguïté du groupe, voir `Group`) — l'appelant doit passer par `reorderGroup` pour
+ * ce cas (l'éditeur ne propose d'ailleurs ce bouton que sur un calque hors groupe).
+ */
 export function reorderLayer(sequence: Sequence, layerId: string, direction: 'forward' | 'backward'): Sequence {
   const index = sequence.layers.findIndex((l) => l.id === layerId);
   const target = direction === 'forward' ? index + 1 : index - 1;
@@ -355,6 +365,151 @@ export function reorderLayer(sequence: Sequence, layerId: string, direction: 'fo
   const layers = [...sequence.layers];
   [layers[index], layers[target]] = [layers[target]!, layers[index]!];
   return { ...sequence, layers };
+}
+
+// ─── Groupes ────────────────────────────────────────────────────────────────────
+
+/**
+ * Un groupe n'a de sens qu'à 2 membres ou plus : s'il en retombe à 0 ou 1 (retrait d'un calque,
+ * transfert vers un autre groupe…), il est dissous — son dernier membre éventuel redevient un calque
+ * normal plutôt que de laisser un « groupe » d'un seul calque traîner sans raison.
+ */
+function pruneDegenerateGroups(layers: Layer[], groups: Group[]): { layers: Layer[]; groups: Group[] } {
+  const counts = new Map<string, number>();
+  for (const l of layers) if (l.groupId) counts.set(l.groupId, (counts.get(l.groupId) ?? 0) + 1);
+  const validIds = new Set(groups.filter((g) => (counts.get(g.id) ?? 0) >= 2).map((g) => g.id));
+  const nextLayers = layers.map((l) => (l.groupId && !validIds.has(l.groupId) ? { ...l, groupId: undefined } : l));
+  return { layers: nextLayers, groups: groups.filter((g) => validIds.has(g.id)) };
+}
+
+/** Plage contiguë `[lo, hi]` occupée par les calques d'un groupe (invariant maintenu par ce module : toujours contigus). `null` si le groupe n'a plus de membre. */
+function groupRange(layers: readonly Layer[], groupId: string): [number, number] | null {
+  let lo = -1;
+  let hi = -1;
+  layers.forEach((l, i) => {
+    if (l.groupId !== groupId) return;
+    if (lo < 0) lo = i;
+    hi = i;
+  });
+  return lo < 0 ? null : [lo, hi];
+}
+
+/**
+ * Regroupe les calques indiqués (≥ 2, sinon sans effet) dans un nouveau groupe, inséré à la place du
+ * plus au premier plan d'entre eux — préserve l'ordre relatif de tous les autres calques. Un calque
+ * déjà membre d'un autre groupe en sort (son ancien groupe est supprimé s'il devient vide).
+ */
+export function groupLayers(sequence: Sequence, layerIds: readonly string[], name = 'Groupe'): { sequence: Sequence; group?: Group } {
+  const ids = new Set(layerIds);
+  const selectedIndices = sequence.layers.reduce<number[]>((acc, l, i) => (ids.has(l.id) ? [...acc, i] : acc), []);
+  if (selectedIndices.length < 2) return { sequence };
+  const anchor = Math.max(...selectedIndices);
+
+  const group = createGroup(name, sequence.groups.length);
+  const members = sequence.layers.filter((l) => ids.has(l.id)).map((l) => ({ ...l, groupId: group.id }));
+  const restBefore = sequence.layers.filter((l, i) => !ids.has(l.id) && i <= anchor);
+  const restAfter = sequence.layers.filter((l, i) => !ids.has(l.id) && i > anchor);
+  const layers = [...restBefore, ...members, ...restAfter];
+  const pruned = pruneDegenerateGroups(layers, [...sequence.groups, group]);
+  return { sequence: { ...sequence, ...pruned }, group };
+}
+
+/** Dissocie le groupe : ses calques restent en place (et dans l'ordre), juste détachés. */
+export function ungroupLayers(sequence: Sequence, groupId: string): Sequence {
+  return {
+    ...sequence,
+    layers: sequence.layers.map((l) => (l.groupId === groupId ? { ...l, groupId: undefined } : l)),
+    groups: sequence.groups.filter((g) => g.id !== groupId),
+  };
+}
+
+/** Détache un seul calque de son groupe (sans le supprimer) : replacé juste après le reste du groupe, pour que celui-ci reste contigu. */
+export function removeLayerFromGroup(sequence: Sequence, layerId: string): Sequence {
+  const layer = sequence.layers.find((l) => l.id === layerId);
+  const groupId = layer?.groupId;
+  if (!layer || !groupId) return sequence;
+  const without = sequence.layers.filter((l) => l.id !== layerId);
+  const range = groupRange(without, groupId);
+  const detached: Layer = { ...layer, groupId: undefined };
+  const layers = range ? [...without.slice(0, range[1] + 1), detached, ...without.slice(range[1] + 1)] : [...without, detached];
+  return { ...sequence, ...pruneDegenerateGroups(layers, sequence.groups) };
+}
+
+/** Supprime le groupe ET tous ses calques (voir `ungroupLayers` pour ne détacher que le groupe). */
+export function removeGroupAndLayers(sequence: Sequence, groupId: string): Sequence {
+  return {
+    ...sequence,
+    layers: sequence.layers.filter((l) => l.groupId !== groupId),
+    groups: sequence.groups.filter((g) => g.id !== groupId),
+  };
+}
+
+/** Duplique le groupe et tous ses calques (nouveaux id), insérés juste après le groupe source. */
+export function duplicateGroup(sequence: Sequence, groupId: string): { sequence: Sequence; group?: Group } {
+  const source = sequence.groups.find((g) => g.id === groupId);
+  const range = groupRange(sequence.layers, groupId);
+  if (!source || !range) return { sequence };
+  const [, hi] = range;
+  const group: Group = { ...source, id: createId(), name: `${source.name} (copie)` };
+  const copies = sequence.layers.filter((l) => l.groupId === groupId).map((l) => ({ ...structuredClone(l), id: createId(), groupId: group.id }));
+  const layers = [...sequence.layers];
+  layers.splice(hi + 1, 0, ...copies);
+  return { sequence: { ...sequence, layers, groups: [...sequence.groups, group] }, group };
+}
+
+/**
+ * Avance/recule le groupe entier d'un plan, en bloc : échange sa plage contiguë avec le calque (ou,
+ * s'il appartient à un autre groupe, le groupe entier) immédiatement voisin — jamais un simple calque
+ * pris isolément à l'intérieur d'un autre groupe, pour ne jamais casser sa propre contiguïté.
+ */
+export function reorderGroup(sequence: Sequence, groupId: string, direction: 'forward' | 'backward'): Sequence {
+  const range = groupRange(sequence.layers, groupId);
+  if (!range) return sequence;
+  const [lo, hi] = range;
+  const layers = [...sequence.layers];
+
+  if (direction === 'forward') {
+    const neighborIndex = hi + 1;
+    if (neighborIndex >= layers.length) return sequence;
+    const neighborGroupId = layers[neighborIndex]!.groupId;
+    const neighborRange: [number, number] = (neighborGroupId ? groupRange(layers, neighborGroupId) : null) ?? [neighborIndex, neighborIndex];
+    const [, nHi] = neighborRange;
+    const block = layers.splice(lo, hi - lo + 1);
+    layers.splice(lo + (nHi - neighborIndex + 1), 0, ...block);
+  } else {
+    const neighborIndex = lo - 1;
+    if (neighborIndex < 0) return sequence;
+    const neighborGroupId = layers[neighborIndex]!.groupId;
+    const neighborRange: [number, number] = (neighborGroupId ? groupRange(layers, neighborGroupId) : null) ?? [neighborIndex, neighborIndex];
+    const [nLo] = neighborRange;
+    const block = layers.splice(lo, hi - lo + 1);
+    layers.splice(nLo, 0, ...block);
+  }
+  return { ...sequence, layers };
+}
+
+/** Applique `fn` à chaque calque du groupe (visibilité/verrouillage/muet en bloc, etc. — voir les actions de l'éditeur). */
+export function updateGroupLayers(sequence: Sequence, groupId: string, fn: (layer: Layer) => Layer): Sequence {
+  return { ...sequence, layers: sequence.layers.map((l) => (l.groupId === groupId ? fn(l) : l)) };
+}
+
+/**
+ * Décale tous les calques du groupe du même delta (glisser la barre récapitulative du groupe dans la
+ * timeline) — le delta effectif est borné une seule fois, sur le membre qui commence le plus tôt,
+ * plutôt que de laisser chaque calque se borner séparément (qui romprait les espacements relatifs du
+ * groupe en le comprimant de façon inégale si on le glisse trop loin vers la gauche).
+ */
+export function shiftGroupInTime(sequence: Sequence, groupId: string, deltaMs: number): Sequence {
+  const members = sequence.layers.filter((l) => l.groupId === groupId);
+  if (members.length === 0 || deltaMs === 0) return sequence;
+  const minStart = Math.min(...members.map((l) => l.start));
+  const clamped = Math.max(deltaMs, -minStart);
+  if (clamped === 0) return sequence;
+  return updateGroupLayers(sequence, groupId, (l) => moveLayerInTime(l, l.start + clamped));
+}
+
+export function updateGroup(sequence: Sequence, groupId: string, fn: (group: Group) => Group): Sequence {
+  return { ...sequence, groups: sequence.groups.map((g) => (g.id === groupId ? fn(g) : g)) };
 }
 
 // ─── Assets ───────────────────────────────────────────────────────────────────

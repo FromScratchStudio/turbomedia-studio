@@ -27,6 +27,8 @@ export function bindShortcuts(session: EditorSession, handlers: { preview: () =>
     if (mod && key === 'z' && !e.shiftKey) store.undo();
     else if (mod && ((key === 'z' && e.shiftKey) || key === 'y')) store.redo();
     else if (mod && key === 'd') actions.duplicateSelectedLayer();
+    else if (mod && !e.shiftKey && key === 'g') actions.groupSelectedLayers();
+    else if (mod && e.shiftKey && key === 'g') actions.ungroupSelectedGroup();
     else if (mod && e.altKey && key === 'c') actions.copySelectedLayerStyle();
     else if (mod && e.altKey && key === 'v') actions.pasteStyleToSelectedLayer();
     else if (mod && key === 'enter') handlers.preview();
@@ -64,6 +66,8 @@ export const SHORTCUTS: [string, string][] = [
   ['Pincer / glisser à 2 doigts', 'Zoomer / se déplacer sur la scène et la timeline (écran tactile)'],
   ['Ctrl+S', 'Enregistrer'],
   ['Ctrl+D', 'Dupliquer le calque'],
+  ['Ctrl+G', 'Grouper les calques sélectionnés (Ctrl/Maj+clic dans la timeline)'],
+  ['Ctrl+Maj+G', 'Dissocier le groupe sélectionné'],
   ['Ctrl+Alt+C', 'Copier la mise en page du calque sélectionné'],
   ['Ctrl+Alt+V', 'Coller la mise en page copiée sur le calque sélectionné'],
   ['Ctrl+Entrée', 'Aperçu'],

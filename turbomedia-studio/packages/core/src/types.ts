@@ -251,6 +251,8 @@ export interface Layer {
   text?: TextContent;
   rough?: RoughContent;
   panel?: PanelContent;
+  /** Référence vers `Sequence.groups` ; absente = calque hors de tout groupe. */
+  groupId?: string;
   /** Fenêtre de présence du calque dans la séquence. */
   start: number;
   end: number;
@@ -395,6 +397,24 @@ export interface Marker {
   label: string;
 }
 
+/**
+ * Groupe de calques : organisation de la timeline (repli, couleur) et actions en bloc (voir
+ * `groupLayers`/`ungroupLayers`/`reorderGroup`/`duplicateGroup`/`removeGroupAndLayers` dans `edit.ts`)
+ * — pas un conteneur de rendu : le player n'a aucune notion de groupe, seul `Layer.groupId` existe à
+ * ses yeux (absent de tout effet). Invariant maintenu par ces fonctions : les calques d'un même groupe
+ * sont toujours contigus dans `Sequence.layers`, pour qu'un groupe reste un seul bloc dans la timeline
+ * (pas un "calque" à lui seul — aucune limite d'imbrication à gérer, un groupe ne contient que des
+ * calques, jamais un autre groupe).
+ */
+export interface Group {
+  id: string;
+  name: string;
+  /** Couleur d'identification dans la timeline (pastille, bordure de la barre récapitulative). */
+  color: string;
+  /** Replié : seule la ligne d'en-tête du groupe reste visible dans la timeline (ses calques restent dans `Sequence.layers`, rendu inchangé). */
+  collapsed: boolean;
+}
+
 export interface Sequence {
   id: string;
   name: string;
@@ -403,6 +423,7 @@ export interface Sequence {
   /** Ordre de rendu : index 0 = arrière-plan. */
   layers: Layer[];
   markers: Marker[];
+  groups: Group[];
   /** Couverture propre à cette séquence ; ignorée tant que `Project.sequenceCoversEnabled` est désactivé. */
   cover?: Cover;
 }
