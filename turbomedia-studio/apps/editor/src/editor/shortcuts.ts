@@ -37,6 +37,7 @@ export function bindShortcuts(session: EditorSession, handlers: { preview: () =>
     else if (key === 'm') actions.addMarkerAtPlayhead();
     else if (key === 't') actions.addTextLayer();
     else if (key === 'r') actions.addRoughLayer();
+    else if (key === 'p') actions.addPanelLayer();
     else if (key === 'g') actions.addAdjustLayer();
     else if (e.key === 'Home') clock.seek(0);
     else if (e.key === 'End') clock.seek(Number.MAX_SAFE_INTEGER);
@@ -59,6 +60,8 @@ export function bindShortcuts(session: EditorSession, handlers: { preview: () =>
 export const SHORTCUTS: [string, string][] = [
   ['Espace', 'Lecture / pause'],
   ['Ctrl+Z / Ctrl+Maj+Z', 'Annuler / rétablir'],
+  ['Double tape à 3 doigts / tape à 3 doigts', 'Annuler / rétablir (écran tactile)'],
+  ['Pincer / glisser à 2 doigts', 'Zoomer / se déplacer sur la scène et la timeline (écran tactile)'],
   ['Ctrl+S', 'Enregistrer'],
   ['Ctrl+D', 'Dupliquer le calque'],
   ['Ctrl+Alt+C', 'Copier la mise en page du calque sélectionné'],
@@ -69,6 +72,7 @@ export const SHORTCUTS: [string, string][] = [
   ['M', 'Point d’arrêt à la tête de lecture'],
   ['T', 'Nouveau calque texte'],
   ['R', 'Nouveau calque croquis'],
+  ['P', 'Nouveau panneau (surface de couleur)'],
   ['G', 'Nouveau calque de réglages'],
   [', / .', 'Image précédente / suivante'],
   ['Début / Fin', 'Aller au début / à la fin'],

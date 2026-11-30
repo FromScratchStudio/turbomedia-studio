@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { startDrag } from '../components/drag';
 import { notify, notifyError } from '../components/notify';
+import { installTouchTracking } from '../components/touch';
 import { createActions } from '../state/actions';
 import { AssetUrlCache } from '../state/assetUrls';
 import { Autosaver } from '../state/autosave';
@@ -16,6 +17,7 @@ import { MixerPanel } from './MixerPanel';
 import { PreviewModal } from './PreviewModal';
 import { SamplerDialog } from './SamplerDialog';
 import { bindShortcuts } from './shortcuts';
+import { bindTouchGestures } from './touchGestures';
 import { StageCanvas } from './StageCanvas';
 import { Timeline } from './Timeline';
 import { TopBar } from './TopBar';
@@ -70,6 +72,8 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
     const unsubscribeDuration = store.subscribe(syncDuration);
     const detachAutosave = autosaver.attach();
     const unbindShortcuts = bindShortcuts(session, { preview: () => setOverlay('preview') });
+    const uninstallTouchTracking = installTouchTracking();
+    const unbindTouchGestures = bindTouchGestures(session);
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (!autosaver.hasPendingChanges) return;
       void autosaver.flush();
@@ -81,6 +85,8 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
       unsubscribeDuration();
       detachAutosave();
       unbindShortcuts();
+      uninstallTouchTracking();
+      unbindTouchGestures();
       window.removeEventListener('beforeunload', onBeforeUnload);
       clock.pause();
     };

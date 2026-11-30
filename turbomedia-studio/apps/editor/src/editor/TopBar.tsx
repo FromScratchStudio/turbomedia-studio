@@ -91,11 +91,11 @@ export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler }: Pro
       </div>
 
       <div className="topbar__group">
-        <button type="button" onClick={() => store.undo()} disabled={!canUndo} title="Annuler (Ctrl+Z)">
-          ↶
+        <button type="button" className="topbar__history" onClick={() => store.undo()} disabled={!canUndo} title="Annuler (Ctrl+Z, ou double tape à 3 doigts)">
+          ↶ Annuler
         </button>
-        <button type="button" onClick={() => store.redo()} disabled={!canRedo} title="Rétablir (Ctrl+Maj+Z)">
-          ↷
+        <button type="button" className="topbar__history" onClick={() => store.redo()} disabled={!canRedo} title="Rétablir (Ctrl+Maj+Z, ou tape à 3 doigts)">
+          ↷ Rétablir
         </button>
       </div>
 

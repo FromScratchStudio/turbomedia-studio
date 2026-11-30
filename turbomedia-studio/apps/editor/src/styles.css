@@ -139,6 +139,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .topbar__title input:hover { border-color: var(--border); }
 .topbar__group { display: flex; gap: 4px; align-items: center; }
 .topbar__group select { width: 200px; }
+.topbar__history { white-space: nowrap; }
+/* Écran tactile : cibles assez grandes pour le doigt (≈ 44 px recommandés). */
+@media (pointer: coarse) { .topbar__history { min-height: 40px; min-width: 44px; padding: 0 14px; font-size: 14px; } }
 .topbar__help { position: relative; }
 .save-status { background: transparent; border-color: transparent; color: var(--text-muted); font-size: 12px; }
 .save-status--pending, .save-status--saving { color: var(--key); }
@@ -170,7 +173,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 
 /* ─── Canvas ─────────────────────────────────────────────────────────────── */
 .canvas { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #0e0f12; }
-.canvas__viewport { flex: 1; overflow: auto; display: flex; min-height: 0;
+.canvas__viewport { flex: 1; overflow: auto; touch-action: pan-x pan-y; display: flex; min-height: 0;
   background-image: linear-gradient(45deg, #121318 25%, transparent 25%), linear-gradient(-45deg, #121318 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, #121318 75%), linear-gradient(-45deg, transparent 75%, #121318 75%);
   background-size: 20px 20px; background-position: 0 0, 0 10px, 10px -10px, -10px 0; }
@@ -229,7 +232,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .timeline__sep { width: 1px; height: 20px; background: var(--border); }
 .timecode { font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .play-button { font-size: 15px; }
-.timeline__scroll { flex: 1; overflow: auto; min-width: 0; min-height: 0; position: relative; }
+.timeline__scroll { flex: 1; overflow: auto; touch-action: pan-x pan-y; min-width: 0; min-height: 0; position: relative; }
 .timeline__grid { position: relative; min-height: 100%; }
 .timeline__empty { padding: 16px 16px 16px 246px; color: var(--text-muted); }
 .tl-row { display: flex; height: var(--tl-row-h, 28px); border-bottom: 1px solid #2a2c33; }

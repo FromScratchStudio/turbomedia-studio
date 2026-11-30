@@ -12,7 +12,7 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { createSequence, defaultBorder, defaultMask, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
+import { createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { createId } from './ids';
 import type {
   AnimatableProp,
@@ -29,6 +29,7 @@ import type {
   Marker,
   Mask,
   MotionPath,
+  PanelContent,
   Project,
   RoughContent,
   Sequence,
@@ -217,6 +218,31 @@ export function undoRoughStroke(layer: Layer): Layer {
 export function clearRoughStrokes(layer: Layer): Layer {
   if (!layer.rough) return layer;
   return { ...layer, rough: { ...layer.rough, strokes: [] } };
+}
+
+// ─── Panneaux (calques « panel ») ──────────────────────────────────────────────
+
+/** Modifie le panneau à partir des valeurs par défaut si le calque n'en a pas encore. */
+export function updatePanel(layer: Layer, fn: (panel: PanelContent) => PanelContent): Layer {
+  return { ...layer, panel: fn(layer.panel ?? defaultPanel()) };
+}
+
+/** Polygone tracé (sommets en % de la boîte du calque) : force `kind: 'custom'`. */
+export function setPanelPoints(layer: Layer, points: [number, number][]): Layer {
+  return updatePanel(layer, (p) => ({ ...p, kind: 'custom', points }));
+}
+
+/** Contour à main levée (chemin lissé, coordonnées en % de la boîte du calque) : force `kind: 'freehand'`. */
+export function setPanelPath(layer: Layer, path: string): Layer {
+  return updatePanel(layer, (p) => ({ ...p, kind: 'freehand', path }));
+}
+
+/** Définit le bord du panneau, ou le retire (`null`). */
+export function setPanelBorder(layer: Layer, border: Border | null): Layer {
+  return updatePanel(layer, (p) => {
+    const { border: _removed, ...rest } = p;
+    return border ? { ...rest, border } : rest;
+  });
 }
 
 // ─── Temporalité des calques ──────────────────────────────────────────────────
