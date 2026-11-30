@@ -1,9 +1,11 @@
 import { computeLayerState, findAsset, getAudioEffects, type Border, type CustomFont, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { isCapturableKind, layerCaptureBounds } from './capture';
 import { blinkMultiplier, nativeGradeFilterParts, shakeOffset } from './effects';
 import { panelGeometry } from './panel';
 import { roughStrokeGeometry } from './rough';
 import { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
+import { PLAYER_CSS } from './styles';
 
 /** Résout le chemin d'un `Asset` ou d'une `CustomFont` (les deux n'ont que `src` en commun) vers une URL utilisable. */
 export type AssetUrlResolver = (item: { src: string }) => string;
@@ -116,6 +118,13 @@ const DRIFT_WHILE_PLAYING = 0.3;
 const DRIFT_WHILE_PAUSED = 0.04;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** `canvas.toBlob` encapsulée en promesse (voir `captureStage`/`captureLayer`). */
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Rendu PNG impossible (toBlob a renvoyé null — image trop grande, ou contexte indisponible)'))), 'image/png');
+  });
+}
 
 function getAudioContextClass(): typeof AudioContext | undefined {
   return window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -349,6 +358,179 @@ export class SceneRenderer {
     for (const node of this.nodes.values()) node.media?.pause();
   }
 
+  /**
+   * Capture toute la scène, telle que rendue à l'instant courant (dernier appel à `render()`), en PNG —
+   * à la résolution native du projet (`project.stage.width/height`), pas celle, éventuellement zoomée,
+   * d'un aperçu éditeur. Voir `rasterizeStage` pour la technique et ses limites (origine croisée,
+   * `<iframe>`).
+   */
+  async captureStage(): Promise<Blob> {
+    const canvas = await this.rasterizeStage();
+    return canvasToBlob(canvas);
+  }
+
+  /**
+   * Capture UN SEUL calque, isolé des autres (masqués dans le clone rasterisé — voir `rasterizeStage`),
+   * cadré sur sa zone visible à l'instant `t` (réduite par son recadrage/masque, voir
+   * `layerCaptureBounds`) plutôt que sur tout son cadre. `null` si le calque est introuvable, inactif
+   * à `t`, ou d'un genre non capturable (`isCapturableKind` — audio, réglages, ou contenu `<iframe>`,
+   * jamais visible dans une capture quelle que soit la technique).
+   */
+  async captureLayer(layerId: string, t: number): Promise<Blob | null> {
+    const node = this.nodes.get(layerId);
+    if (!node || !isCapturableKind(node.layer.kind)) return null;
+    const state = computeLayerState(node.layer, t);
+    if (!state.active) return null;
+    const bounds = layerCaptureBounds(state, node.layer.crop, node.layer.mask);
+    const full = await this.rasterizeStage(layerId);
+    const canvas = this.stage.ownerDocument.createElement('canvas');
+    canvas.width = bounds.width;
+    canvas.height = bounds.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Contexte canevas 2D indisponible');
+    ctx.drawImage(full, bounds.x, bounds.y, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height);
+    return canvasToBlob(canvas);
+  }
+
+  /**
+   * Instantané (image décodée courante) de chaque calque vidéo, en `data:` URL — un clone du DOM
+   * (`cloneNode`) ne préserve pas l'image décodée d'une `<video>` (seule la source, pas l'état de
+   * lecture) : sans ce remplacement, `rasterizeStage` produirait une vidéo vide ou figée sur sa
+   * première image. Capture manquante (vidéo pas encore prête, ou d'une autre origine sans CORS —
+   * canevas « souillé ») : simplement absente de la map, pas d'erreur bloquante.
+   */
+  private snapshotVideoFrames(): Map<string, string> {
+    const doc = this.stage.ownerDocument;
+    const snapshots = new Map<string, string>();
+    for (const node of this.nodes.values()) {
+      if (!(node.media instanceof HTMLVideoElement) || node.media.readyState < 2) continue;
+      const canvas = doc.createElement('canvas');
+      canvas.width = node.media.videoWidth || 1;
+      canvas.height = node.media.videoHeight || 1;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      try {
+        ctx.drawImage(node.media, 0, 0, canvas.width, canvas.height);
+        snapshots.set(node.layer.id, canvas.toDataURL('image/png'));
+      } catch {
+        // Vidéo d'une autre origine sans CORS : canevas « souillé », capture impossible pour ce calque.
+      }
+    }
+    return snapshots;
+  }
+
+  /**
+   * Rasterise la scène (ou un seul calque, si `onlyLayerId`) sur un canevas à sa résolution native —
+   * technique `<foreignObject>` : un clone du DOM de la scène (styles dynamiques déjà en ligne sur
+   * chaque calque, voir `render()`/`configure()` — et les `<defs>` de masque/filtre, déjà inclus dans
+   * le clone puisqu'ils vivent dans `pathHost`, lui-même un enfant de `this.stage`) est sérialisé dans
+   * un document SVG autonome avec son propre `<style>` (`PLAYER_CSS` : les règles de classe, elles,
+   * NE sont PAS en ligne), chargé comme une image, puis dessiné sur un `<canvas>` — le moteur de rendu
+   * du navigateur applique donc lui-même filtres/masques/recadrages/transformations, fidèlement à ce
+   * qui est affiché. Les vidéos sont remplacées par leur image courante (voir `snapshotVideoFrames`) ;
+   * le contenu d'une `<iframe>` (html/embed/code) n'apparaît jamais, capturé ou non — restriction du
+   * navigateur (origine distincte), pas de cette implémentation. Une image/vidéo d'une autre origine
+   * sans CORS fait échouer `canvas.toBlob` (canevas « souillé ») — l'appelant verra l'erreur levée par
+   * `rejected` plutôt qu'un résultat silencieusement incorrect.
+   */
+  private async rasterizeStage(onlyLayerId?: string): Promise<HTMLCanvasElement> {
+    const doc = this.stage.ownerDocument;
+    const width = Math.round(parseFloat(this.stage.style.width)) || 1;
+    const height = Math.round(parseFloat(this.stage.style.height)) || 1;
+    const videoSnapshots = this.snapshotVideoFrames();
+
+    const clone = this.stage.cloneNode(true) as HTMLDivElement;
+    if (onlyLayerId) {
+      clone.querySelectorAll<HTMLElement>('.tm-layer, .tm-border-overlay').forEach((el) => {
+        if (el.dataset['layerId'] !== onlyLayerId) el.remove();
+      });
+    }
+    clone.querySelectorAll<HTMLVideoElement>('video').forEach((videoEl) => {
+      const img = doc.createElement('img');
+      img.className = videoEl.className;
+      img.style.cssText = videoEl.style.cssText;
+      const dataUrl = videoSnapshots.get(videoEl.dataset['layerId'] ?? '');
+      if (dataUrl) img.src = dataUrl;
+      videoEl.replaceWith(img);
+    });
+    // Un navigateur chargeant ce SVG comme une simple IMAGE (voir plus bas) refuse d'y aller chercher
+    // des ressources externes (`blob:`, `http:`…) — restriction de sécurité systématique, quelle que
+    // soit leur origine réelle : sans ceci, chaque `<img>` d'un calque image resterait vide, ne laissant
+    // voir que le fond de la scène (c'était la cause des captures entièrement noires). On les remplace
+    // donc par leur contenu réel encodé en `data:`, la seule forme de source qu'un tel contexte accepte.
+    await this.inlineExternalImages(clone);
+
+    // Posé comme PREMIER ENFANT du clone (même espace de noms XHTML que lui), pas comme enfant direct
+    // de `<foreignObject>` : son contenu doit former un seul arbre XHTML cohérent, pas des enfants
+    // d'espaces de noms mélangés — la plupart des moteurs de rendu l'acceptent mal sinon.
+    const style = doc.createElement('style');
+    style.textContent = PLAYER_CSS;
+    clone.insertBefore(style, clone.firstChild);
+    // Le document XML qui enveloppe ce clone est, lui, dans l'espace de noms SVG : sans cette déclaration
+    // explicite, un sérialiseur strict peut laisser son contenu être interprété comme SVG plutôt que
+    // XHTML (balises HTML non reconnues, donc invisibles) une fois reparsé depuis la chaîne `data:`.
+    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('xmlns', SVG_NS);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    const foreignObject = doc.createElementNS(SVG_NS, 'foreignObject');
+    foreignObject.setAttribute('x', '0');
+    foreignObject.setAttribute('y', '0');
+    foreignObject.setAttribute('width', String(width));
+    foreignObject.setAttribute('height', String(height));
+    foreignObject.appendChild(clone);
+    svg.appendChild(foreignObject);
+
+    const svgText = new XMLSerializer().serializeToString(svg);
+    const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`;
+
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = doc.createElement('img');
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Rendu SVG intermédiaire illisible (balisage ou ressource invalide)'));
+      img.src = svgUrl;
+    });
+
+    const canvas = doc.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Contexte canevas 2D indisponible');
+    ctx.drawImage(image, 0, 0, width, height);
+    return canvas;
+  }
+
+  /**
+   * Remplace la source de chaque `<img>` qui n'est pas déjà une `data:` URI (nos instantanés vidéo en
+   * sont déjà, voir `snapshotVideoFrames`) par son contenu réel encodé en `data:` — `fetch` fonctionne
+   * ici (contrairement au chargement direct dans l'image SVG) puisqu'il s'exécute dans le document
+   * normal, pas dans le contexte restreint d'une image. Une ressource introuvable ou d'une origine
+   * distante sans CORS reste simplement vide dans la capture (celle-là seulement), sans faire échouer
+   * toute l'opération.
+   */
+  private async inlineExternalImages(root: HTMLElement): Promise<void> {
+    const images = Array.from(root.querySelectorAll('img')).filter((img) => !img.getAttribute('src')?.startsWith('data:'));
+    await Promise.all(
+      images.map(async (img) => {
+        try {
+          const response = await fetch(img.src);
+          const blob = await response.blob();
+          img.src = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result as string);
+            reader.onerror = () => reject(reader.error ?? new Error('Lecture du fichier image impossible'));
+            reader.readAsDataURL(blob);
+          });
+        } catch {
+          img.removeAttribute('src');
+        }
+      }),
+    );
+  }
+
   destroy(): void {
     for (const node of this.nodes.values()) this.dispose(node);
     this.nodes.clear();
@@ -437,6 +619,9 @@ export class SceneRenderer {
       svg.setAttribute('viewBox', '0 0 100 100');
       svg.setAttribute('preserveAspectRatio', 'none');
       svg.style.display = 'none';
+      // Identifie le calque propriétaire (comme `el.dataset['layerId']` ci-dessus) : nécessaire pour isoler
+      // un seul calque — lui et ses overlays — dans un clone du DOM, voir `captureLayer`.
+      svg.dataset['layerId'] = layer.id;
       return svg;
     };
     const borderSvg = makeBorderOverlay();

@@ -13,11 +13,14 @@ import {
   type LayerState,
   type Sequence,
 } from '@turbomedia/core';
-import { SceneRenderer, scalePercentPath } from '@turbomedia/player';
+import { isCapturableKind, SceneRenderer, scalePercentPath } from '@turbomedia/player';
+import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
-import { notify } from '../components/notify';
+import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
+import { folderNameFor } from '../screens/NewProjectDialog';
+import { createZip } from '../services/zip';
 import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
 
@@ -86,6 +89,8 @@ export function StageCanvas() {
   const [cropToolActive, setCropToolActive] = useState(false);
   const [maskToolActive, setMaskToolActive] = useState(false);
   const [panelToolActive, setPanelToolActive] = useState(false);
+  /** Capture PNG en cours (voir `captureFrame`/`captureVisibleLayers`) : désactive les deux boutons pendant l'opération. */
+  const [capturing, setCapturing] = useState<'frame' | 'layers' | null>(null);
   const draftPathRef = useRef<SVGPathElement>(null);
   /** Boîte en cours de tracé (outil recadrage/masque) : `state` figé au départ du geste, `a`/`b` ses deux coins (coordonnées locales du calque, non mises à l'échelle). */
   const [draftBox, setDraftBox] = useState<{ state: LayerState; a: Point; b: Point } | null>(null);
@@ -432,6 +437,54 @@ export function StageCanvas() {
   };
   const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive || panelToolActive;
 
+  /** Capture simple : une seule image PNG de toute la zone d'affichage, à l'instant courant de la tête de lecture. */
+  const captureFrame = async () => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    setCapturing('frame');
+    try {
+      const blob = await renderer.captureStage();
+      downloadBlob(blob, `${folderNameFor(project.title)}-${Math.round(clock.time)}ms.png`);
+    } catch (error) {
+      notifyError(error, 'Capture de l’image');
+    } finally {
+      setCapturing(null);
+    }
+  };
+
+  /** Génère un PNG par calque visible à l'instant courant (zone réduite à son recadrage/masque), empaquetés en zip. */
+  const captureVisibleLayers = async () => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    const t = clock.time;
+    const visible = sequence.layers.filter((l) => isCapturableKind(l.kind) && computeLayerState(l, t).active);
+    if (visible.length === 0) return notify('Aucun calque visible à capturer à cet instant.', 'error');
+    setCapturing('layers');
+    try {
+      const usedNames = new Set<string>();
+      const entries: { path: string; data: Blob }[] = [];
+      for (const layer of visible) {
+        const blob = await renderer.captureLayer(layer.id, t);
+        if (!blob) continue;
+        const base = layer.name.trim() || layer.kind;
+        let path = `${base}.png`;
+        for (let n = 2; usedNames.has(path); n++) path = `${base} (${n}).png`;
+        usedNames.add(path);
+        entries.push({ path, data: blob });
+      }
+      if (entries.length === 0) {
+        return notify('Aucun calque n’a pu être capturé (contenu intégré, ou média d’une autre origine sans autorisation CORS).', 'error');
+      }
+      const zip = await createZip(entries);
+      downloadBlob(zip, `${folderNameFor(project.title)}-calques-${Math.round(t)}ms.zip`);
+      if (entries.length < visible.length) notify(`${entries.length}/${visible.length} calque(s) capturé(s) — voir le journal pour les autres.`, 'error');
+    } catch (error) {
+      notifyError(error, 'Capture des calques');
+    } finally {
+      setCapturing(null);
+    }
+  };
+
   return (
     <section className="canvas">
       <div
@@ -577,6 +630,23 @@ export function StageCanvas() {
             </button>
           </>
         )}
+        <span className="timeline__sep" />
+        <button
+          type="button"
+          disabled={capturing !== null}
+          onClick={() => void captureFrame()}
+          title="Capturer toute la zone d'affichage à l'instant courant, en PNG (résolution native du projet)"
+        >
+          {capturing === 'frame' ? 'Capture…' : '📷 Capturer l’image'}
+        </button>
+        <button
+          type="button"
+          disabled={capturing !== null}
+          onClick={() => void captureVisibleLayers()}
+          title="Générer un PNG par calque visible à l'instant courant (cadré sur sa zone visible — recadrage/masque compris), empaquetés en zip"
+        >
+          {capturing === 'layers' ? 'Capture…' : '🖼 Capturer les calques'}
+        </button>
         <span className="muted">
           {stageWidth} × {stageHeight}
         </span>
