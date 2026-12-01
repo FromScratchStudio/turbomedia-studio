@@ -9,6 +9,7 @@ import {
   createTextLayer,
   duplicateGroup as duplicateGroupLayers,
   duplicateLayer,
+  groupHasCollectiveJitter,
   groupLayers,
   mapLayer,
   mapSequence,
@@ -21,9 +22,12 @@ import {
   samplePropertyAt,
   setLayerValues,
   splitLayer,
+  stageDeltaToLayerDelta,
   ungroupLayers,
+  updateGroup,
   type AnimatableProp,
   type Asset,
+  type Group,
   type Layer,
   type LayerStyle,
   type Sequence,
@@ -56,6 +60,19 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
   const insertLayer = (layer: Layer) => {
     updateSequence((s) => addLayer(s, layer));
     store.selectLayer(layer.id);
+  };
+
+  /**
+   * Dissocie un groupe : ses calques restent en place (sa transformation/ses effets sont reportés dans
+   * leurs propres valeurs — voir `bakeGroupIntoLayer`). Seuls son tremblement/clignotement d'ensemble ne
+   * peuvent pas l'être (chaque calque tremblerait pour son compte) : on le signale plutôt que de les
+   * perdre en silence.
+   */
+  const ungroupGroup = (groupId: string) => {
+    const group = currentSequence().groups.find((g) => g.id === groupId);
+    if (!group) return;
+    updateSequence((s) => ungroupLayers(s, groupId));
+    if (groupHasCollectiveJitter(group)) notify('Groupe dissocié : son tremblement/clignotement d’ensemble ne s’applique plus (il était propre au groupe).');
   };
 
   return {
@@ -156,13 +173,16 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
       if (markerId) store.selectMarker(markerId);
     },
 
-    /** Supprime la sélection la plus précise : image clé, puis point d'arrêt, puis groupe (et ses calques), puis calque. */
+    /** Supprime la sélection la plus précise : image clé (de calque ou de groupe), puis point d'arrêt, puis groupe (et ses calques), puis calque. */
     deleteSelection() {
       const state = store.getState();
-      const { selectedKeyframe: key, selectedMarkerId, selectedGroupId, selectedLayerId } = state;
+      const { selectedKeyframe: key, selectedGroupKeyframe: groupKey, selectedMarkerId, selectedGroupId, selectedLayerId } = state;
       if (key) {
         updateLayer(key.layerId, (l) => (key.prop ? removeKeyframeAt(l, key.prop, key.t) : removeKeyframesAt(l, key.t)));
         store.selectKeyframe(null);
+      } else if (groupKey) {
+        updateSequence((s) => updateGroup(s, groupKey.groupId, (g) => (groupKey.prop ? removeKeyframeAt(g, groupKey.prop, groupKey.t) : removeKeyframesAt(g, groupKey.t))));
+        store.selectGroupKeyframe(null);
       } else if (selectedMarkerId) {
         updateSequence((s) => removeMarker(s, selectedMarkerId));
       } else if (selectedGroupId) {
@@ -189,11 +209,22 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
       if (newGroupId) store.selectGroup(newGroupId);
     },
 
-    /** Dissocie le groupe sélectionné (ses calques restent, juste détachés). */
+    /** Dissocie le groupe sélectionné (ses calques restent, sans bouger). */
     ungroupSelectedGroup() {
       const groupId = store.getState().selectedGroupId;
-      if (!groupId) return;
-      updateSequence((s) => ungroupLayers(s, groupId));
+      if (groupId) ungroupGroup(groupId);
+    },
+
+    ungroupGroup,
+
+    /** Valeurs du groupe à la tête de lecture (crée/met à jour les images clés des propriétés déjà animées, comme `setValues` pour un calque). */
+    setGroupValues(groupId: string, values: Partial<Record<AnimatableProp, number>>, options?: UpdateOptions) {
+      updateSequence((s) => updateGroup(s, groupId, (g) => setLayerValues(g, values, clock.time)), options);
+    },
+
+    /** Modifie les propriétés/images clés du groupe (bascule d'image clé, courbe, transition…). */
+    updateGroupAnimation(groupId: string, fn: (g: Group) => Group, options?: UpdateOptions) {
+      updateSequence((s) => updateGroup(s, groupId, fn), options);
     },
 
     /** Duplique le groupe (et tous ses calques) et sélectionne la copie. */
@@ -207,12 +238,19 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
       if (copyId) store.selectGroup(copyId);
     },
 
+    /** Flèches : déplace le groupe sélectionné, sinon le calque sélectionné (déplacement converti dans le repère de son groupe s'il en a un, pour suivre la flèche à l'écran). */
     nudgeSelectedLayer(dx: number, dy: number) {
+      const t = clock.time;
+      const groupId = store.getState().selectedGroupId;
+      if (groupId) {
+        updateSequence((s) => updateGroup(s, groupId, (g) => setLayerValues(g, { x: samplePropertyAt(g, 'x', t) + dx, y: samplePropertyAt(g, 'y', t) + dy }, t)));
+        return;
+      }
       const layer = selectLayer(store.getState());
       if (!layer || layer.locked) return;
-      const t = clock.time;
+      const local = stageDeltaToLayerDelta(currentSequence(), layer, t, dx, dy);
       updateLayer(layer.id, (l) =>
-        setLayerValues(l, { x: samplePropertyAt(l, 'x', t) + dx, y: samplePropertyAt(l, 'y', t) + dy }, t),
+        setLayerValues(l, { x: samplePropertyAt(l, 'x', t) + local.dx, y: samplePropertyAt(l, 'y', t) + local.dy }, t),
       );
     },
   };

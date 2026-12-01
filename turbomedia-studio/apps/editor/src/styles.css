@@ -197,6 +197,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .loupe__crosshair::after { top: 7px; left: 0; width: 16px; height: 2px; }
 .selection { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; outline: 1.5px solid var(--accent); pointer-events: none; }
 .selection--locked { outline-style: dashed; outline-color: var(--text-muted); }
+.selection--group { outline-style: dashed; outline-width: 2px; }
 .selection__handle { position: absolute; width: 10px; height: 10px; background: #fff; border: 1.5px solid var(--accent); border-radius: 2px; pointer-events: auto; }
 .selection__handle--nw { left: -5px; top: -5px; cursor: nwse-resize; }
 .selection__handle--ne { right: -5px; top: -5px; cursor: nesw-resize; }
@@ -279,6 +280,8 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-key { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--key); border: 1px solid #000; transform: rotate(45deg); cursor: ew-resize; z-index: 3; touch-action: none; }
 .tl-key--small { width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; }
 .tl-key--selected { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.tl-key--group { background: #b9b2ff; }
+.tl-key--group.tl-key--selected { background: #fff; }
 
 /* Cibles tactiles élargies (doigt moins précis qu'un pointeur souris), sans changer le rendu à la souris/stylet fin. */
 @media (pointer: coarse) {

@@ -7,6 +7,14 @@ export interface KeyframeSelection {
   t: number;
 }
 
+/** Image clé d'un groupe (voir `Group` — ses propriétés s'animent comme celles d'un calque). */
+export interface GroupKeyframeSelection {
+  groupId: string;
+  /** `null` : toutes les propriétés du groupe portant une clé à cet instant. */
+  prop: AnimatableProp | null;
+  t: number;
+}
+
 export type SaveStatus = 'saved' | 'pending' | 'saving' | 'error';
 
 export interface EditorState {
@@ -16,6 +24,7 @@ export interface EditorState {
   selectedKeyframe: KeyframeSelection | null;
   selectedMarkerId: string | null;
   selectedGroupId: string | null;
+  selectedGroupKeyframe: GroupKeyframeSelection | null;
   /** Sélection multiple de calques (Ctrl/Maj+clic dans la timeline), pour l'action « Grouper » — indépendante de `selectedLayerId` (voir `toggleMultiSelect`). */
   multiSelectedLayerIds: readonly string[];
   canUndo: boolean;
@@ -50,6 +59,7 @@ export class EditorStore {
       selectedKeyframe: null,
       selectedMarkerId: null,
       selectedGroupId: null,
+      selectedGroupKeyframe: null,
       multiSelectedLayerIds: [],
       canUndo: false,
       canRedo: false,
@@ -96,7 +106,15 @@ export class EditorStore {
   }
 
   selectSequence(sequenceId: string): void {
-    this.set({ sequenceId, selectedLayerId: null, selectedKeyframe: null, selectedMarkerId: null, selectedGroupId: null, multiSelectedLayerIds: [] });
+    this.set({
+      sequenceId,
+      selectedLayerId: null,
+      selectedKeyframe: null,
+      selectedMarkerId: null,
+      selectedGroupId: null,
+      selectedGroupKeyframe: null,
+      multiSelectedLayerIds: [],
+    });
   }
 
   selectLayer(layerId: string | null): void {
@@ -105,30 +123,43 @@ export class EditorStore {
       !this.state.selectedKeyframe &&
       !this.state.selectedMarkerId &&
       !this.state.selectedGroupId &&
+      !this.state.selectedGroupKeyframe &&
       this.state.multiSelectedLayerIds.length === 0
     ) {
       return;
     }
-    this.set({ selectedLayerId: layerId, selectedKeyframe: null, selectedMarkerId: null, selectedGroupId: null, multiSelectedLayerIds: [] });
+    this.set({ selectedLayerId: layerId, selectedKeyframe: null, selectedMarkerId: null, selectedGroupId: null, selectedGroupKeyframe: null, multiSelectedLayerIds: [] });
   }
 
   selectKeyframe(selection: KeyframeSelection | null): void {
-    this.set({ selectedKeyframe: selection, selectedLayerId: selection?.layerId ?? this.state.selectedLayerId, selectedMarkerId: null });
+    this.set({ selectedKeyframe: selection, selectedLayerId: selection?.layerId ?? this.state.selectedLayerId, selectedMarkerId: null, selectedGroupKeyframe: null });
   }
 
   selectMarker(markerId: string | null): void {
-    this.set({ selectedMarkerId: markerId, selectedKeyframe: null, selectedGroupId: null, multiSelectedLayerIds: [] });
+    this.set({ selectedMarkerId: markerId, selectedKeyframe: null, selectedGroupId: null, selectedGroupKeyframe: null, multiSelectedLayerIds: [] });
   }
 
   selectGroup(groupId: string | null): void {
-    this.set({ selectedGroupId: groupId, selectedLayerId: null, selectedKeyframe: null, selectedMarkerId: null, multiSelectedLayerIds: [] });
+    this.set({ selectedGroupId: groupId, selectedLayerId: null, selectedKeyframe: null, selectedMarkerId: null, selectedGroupKeyframe: null, multiSelectedLayerIds: [] });
+  }
+
+  /** Image clé d'un GROUPE (même rôle que `selectKeyframe` pour un calque) : sélectionne aussi le groupe. */
+  selectGroupKeyframe(selection: GroupKeyframeSelection | null): void {
+    this.set({
+      selectedGroupKeyframe: selection,
+      selectedGroupId: selection?.groupId ?? this.state.selectedGroupId,
+      selectedLayerId: null,
+      selectedKeyframe: null,
+      selectedMarkerId: null,
+      multiSelectedLayerIds: [],
+    });
   }
 
   /** Ctrl/Maj+clic sur un calque dans la timeline : ajoute/retire ce calque de la sélection multiple (pour « Grouper »), sans toucher à `selectedLayerId`. */
   toggleMultiSelect(layerId: string): void {
     const current = this.state.multiSelectedLayerIds;
     const next = current.includes(layerId) ? current.filter((id) => id !== layerId) : [...current, layerId];
-    this.set({ multiSelectedLayerIds: next, selectedGroupId: null, selectedMarkerId: null, selectedKeyframe: null });
+    this.set({ multiSelectedLayerIds: next, selectedGroupId: null, selectedGroupKeyframe: null, selectedMarkerId: null, selectedKeyframe: null });
   }
 
   clearMultiSelect(): void {
@@ -157,7 +188,10 @@ export class EditorStore {
       patch.selectedKeyframe = null;
     }
     if (selectedMarkerId && !sequence.markers.some((m) => m.id === selectedMarkerId)) patch.selectedMarkerId = null;
-    if (selectedGroupId && !sequence.groups.some((g) => g.id === selectedGroupId)) patch.selectedGroupId = null;
+    if (selectedGroupId && !sequence.groups.some((g) => g.id === selectedGroupId)) {
+      patch.selectedGroupId = null;
+      patch.selectedGroupKeyframe = null;
+    }
     const stillThere = multiSelectedLayerIds.filter((id) => sequence.layers.some((l) => l.id === id));
     if (stillThere.length !== multiSelectedLayerIds.length) patch.multiSelectedLayerIds = stillThere;
     if (Object.keys(patch).length > 0) this.set(patch);

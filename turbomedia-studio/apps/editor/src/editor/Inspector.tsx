@@ -1,5 +1,6 @@
 import {
   addCustomFont,
+  applyGroupTransitionPreset,
   applyTransitionPreset,
   clearBorder,
   clearCrop,
@@ -27,18 +28,17 @@ import {
   TEXT_ALIGNS,
   toggleKeyframe,
   TRANSITION_PRESETS,
-  ungroupLayers,
   undoRoughStroke,
   updateAudioEffects,
   updateBorder,
   updateCrop,
-  updateGroup,
   updateGroupLayers,
   updateMarker,
   updateMask,
   updatePanel,
   updateRough,
   type AnimatableProp,
+  type Animated,
   type Asset,
   type Cover,
   type CustomFont,
@@ -176,11 +176,26 @@ function MultiSelectInspector({ layerIds }: { layerIds: readonly string[] }) {
 
 // ─── Groupe ───────────────────────────────────────────────────────────────────
 
+/**
+ * Propriétés animables d'un groupe : celles d'un calque, sauf la taille (son cadre est la boîte de ses
+ * membres, voir `Group` — l'agrandir passe par l'échelle, uniforme, qui préserve leurs proportions), le
+ * son et la géométrie de masque (sans objet pour un groupe).
+ */
+const GROUP_PROPS: PropSpec[] = [
+  ...TRANSFORM_PROPS.filter((spec) => spec.prop !== 'width' && spec.prop !== 'height'),
+  ...SHAKE_PROPS,
+  ...BLINK_PROPS,
+  CHROMA_PROP,
+  ...GRADE_PROPS,
+];
+
 function GroupInspector({ group }: { group: Group }) {
-  const { actions, store } = useSession();
+  const { actions, store, clock } = useSession();
+  const project = useEditor((s) => s.project);
   const sequence = useEditor(selectSequence);
+  const selectedGroupKeyframe = useEditor((s) => s.selectedGroupKeyframe);
   const members = sequence.layers.filter((l) => l.groupId === group.id);
-  const update = (fn: (g: Group) => Group) => actions.updateSequence((s) => updateGroup(s, group.id, fn));
+  const update = (fn: (g: Group) => Group) => actions.updateGroupAnimation(group.id, fn);
 
   return (
     <>
@@ -190,12 +205,7 @@ function GroupInspector({ group }: { group: Group }) {
           <button type="button" className="icon-button" onClick={() => actions.duplicateGroup(group.id)} title="Dupliquer le groupe et ses calques">
             ⧉
           </button>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => actions.updateSequence((s) => ungroupLayers(s, group.id))}
-            title="Dissocier le groupe (garde ses calques)"
-          >
+          <button type="button" className="icon-button" onClick={() => actions.ungroupGroup(group.id)} title="Dissocier le groupe (ses calques restent en place)">
             ✂️
           </button>
           <button
@@ -221,6 +231,40 @@ function GroupInspector({ group }: { group: Group }) {
           Replié dans la timeline
         </label>
         <p className="hint">{members.length} calque(s) : {members.map((l) => l.name).join(', ')}.</p>
+      </Section>
+
+      <AnimationSection
+        target={group}
+        specs={GROUP_PROPS}
+        onSetValue={(prop, v) => actions.setGroupValues(group.id, { [prop]: v })}
+        onToggleKey={(prop) => update((g) => toggleKeyframe(g, prop, clock.time))}
+        hint="Ces valeurs s’appliquent au groupe comme un tout : ses calques gardent les leurs (relatives au groupe), donc leurs alignements respectifs. Rotation et échelle pivotent autour du centre du groupe. Dès qu’une propriété a une image clé (◆), chaque modification crée ou met à jour la clé à la tête de lecture."
+      />
+
+      {selectedGroupKeyframe && selectedGroupKeyframe.groupId === group.id && (
+        <KeyframeSection
+          target={group}
+          t={selectedGroupKeyframe.t}
+          prop={selectedGroupKeyframe.prop}
+          onSetEase={(props, ease) => update((g) => props.reduce((acc, p) => setKeyframeEase(acc, p, selectedGroupKeyframe.t, ease), g))}
+          onDeselect={() => store.selectGroupKeyframe(null)}
+        />
+      )}
+
+      <Section title="Transitions rapides">
+        {TRANSITION_GROUPS.map(([groupLabel, presets]) => (
+          <div key={groupLabel} className="button-grid-group">
+            <p className="button-grid-group__label">{groupLabel}</p>
+            <div className="button-grid">
+              {presets.map((preset) => (
+                <button key={preset} type="button" onClick={() => actions.updateSequence((s) => applyGroupTransitionPreset(s, group.id, preset, project.stage))}>
+                  {TRANSITION_PRESETS[preset]}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <p className="hint">Calées sur le début/la fin de l’ensemble des calques du groupe.</p>
       </Section>
 
       <Section title="Actions en bloc">
@@ -487,7 +531,6 @@ function LayerInspector({ layer }: { layer: Layer }) {
   const { actions, clock, store, files, assetUrls } = useSession();
   const project = useEditor((s) => s.project);
   const selectedKeyframe = useEditor((s) => s.selectedKeyframe);
-  const { time } = useClock();
   const asset = findAsset(project, layer.assetId);
   const update = (fn: (l: Layer) => Layer) => actions.updateLayer(layer.id, fn);
   const isMedia = layer.kind === 'video' || layer.kind === 'audio';
@@ -499,10 +542,6 @@ function LayerInspector({ layer }: { layer: Layer }) {
     ...(hasVisualEffects ? [...SHAKE_PROPS, ...BLINK_PROPS, CHROMA_PROP] : []),
     ...(layer.kind !== 'audio' ? GRADE_PROPS : []),
   ];
-  const times = keyframeTimes(layer);
-  const prevKey = [...times].reverse().find((t) => t < time - 0.5);
-  const nextKey = times.find((t) => t > time + 0.5);
-
   return (
     <>
       <header className="panel__header">
@@ -563,55 +602,22 @@ function LayerInspector({ layer }: { layer: Layer }) {
         </div>
       </Section>
 
-      <Section title={`Animation à ${formatTime(time)}`}>
-        <div className="keyframe-nav">
-          <button type="button" disabled={prevKey === undefined} onClick={() => prevKey !== undefined && clock.seek(prevKey)} title="Image clé précédente">
-            ◀◆
-          </button>
-          <span className="muted">{times.length} instant(s) clé</span>
-          <button type="button" disabled={nextKey === undefined} onClick={() => nextKey !== undefined && clock.seek(nextKey)} title="Image clé suivante">
-            ◆▶
-          </button>
-        </div>
-        <table className="props-table">
-          <tbody>
-            {props.map((spec) => {
-              const animated = isAnimated(layer, spec.prop);
-              const hasKey = Boolean(findKeyframe(layer.tracks[spec.prop], time));
-              return (
-                <tr key={spec.prop}>
-                  <th>{spec.label}</th>
-                  <td>
-                    <NumberField
-                      value={samplePropertyAt(layer, spec.prop, time)}
-                      step={spec.step}
-                      precision={spec.precision}
-                      min={spec.min}
-                      max={spec.max}
-                      scale={spec.scale}
-                      suffix={spec.suffix}
-                      onCommit={(v) => actions.setValues(layer.id, { [spec.prop]: v })}
-                    />
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className={`key-toggle${hasKey ? ' key-toggle--on' : animated ? ' key-toggle--animated' : ''}`}
-                      onClick={() => update((l) => toggleKeyframe(l, spec.prop, clock.time))}
-                      title={hasKey ? 'Supprimer l’image clé' : 'Ajouter une image clé à la tête de lecture'}
-                    >
-                      {hasKey ? '◆' : '◇'}
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <p className="hint">Dès qu’une propriété a une image clé (◆), chaque modification crée ou met à jour la clé à la tête de lecture.</p>
-      </Section>
+      <AnimationSection
+        target={layer}
+        specs={props}
+        onSetValue={(prop, v) => actions.setValues(layer.id, { [prop]: v })}
+        onToggleKey={(prop) => update((l) => toggleKeyframe(l, prop, clock.time))}
+      />
 
-      {selectedKeyframe && selectedKeyframe.layerId === layer.id && <KeyframeSection layer={layer} />}
+      {selectedKeyframe && selectedKeyframe.layerId === layer.id && (
+        <KeyframeSection
+          target={layer}
+          t={selectedKeyframe.t}
+          prop={selectedKeyframe.prop}
+          onSetEase={(props, ease) => update((l) => props.reduce((acc, p) => setKeyframeEase(acc, p, selectedKeyframe.t, ease), l))}
+          onDeselect={() => store.selectKeyframe(null)}
+        />
+      )}
 
       {layer.kind === 'adjust' && (
         <Section title="Calque de réglages">
@@ -735,20 +741,102 @@ function LayerInspector({ layer }: { layer: Layer }) {
   );
 }
 
-function KeyframeSection({ layer }: { layer: Layer }) {
-  const { store, actions } = useSession();
-  const selection = useEditor((s) => s.selectedKeyframe)!;
-  const props = selection.prop ? [selection.prop] : (Object.keys(layer.tracks) as AnimatableProp[]).filter((p) => findKeyframe(layer.tracks[p], selection.t));
-  const first = props.map((p) => findKeyframe(layer.tracks[p], selection.t)).find(Boolean);
+/**
+ * Tableau des propriétés animables à la tête de lecture, avec bascule d'image clé et navigation entre
+ * instants clés — partagé par un calque et un groupe (même modèle `Animated`, mêmes règles).
+ */
+function AnimationSection({
+  target,
+  specs,
+  onSetValue,
+  onToggleKey,
+  hint,
+}: {
+  target: Animated;
+  specs: PropSpec[];
+  onSetValue: (prop: AnimatableProp, value: number) => void;
+  onToggleKey: (prop: AnimatableProp) => void;
+  hint?: string;
+}) {
+  const { clock } = useSession();
+  const { time } = useClock();
+  const times = keyframeTimes(target);
+  const prevKey = [...times].reverse().find((t) => t < time - 0.5);
+  const nextKey = times.find((t) => t > time + 0.5);
+  return (
+    <Section title={`Animation à ${formatTime(time)}`}>
+      <div className="keyframe-nav">
+        <button type="button" disabled={prevKey === undefined} onClick={() => prevKey !== undefined && clock.seek(prevKey)} title="Image clé précédente">
+          ◀◆
+        </button>
+        <span className="muted">{times.length} instant(s) clé</span>
+        <button type="button" disabled={nextKey === undefined} onClick={() => nextKey !== undefined && clock.seek(nextKey)} title="Image clé suivante">
+          ◆▶
+        </button>
+      </div>
+      <table className="props-table">
+        <tbody>
+          {specs.map((spec) => {
+            const animated = isAnimated(target, spec.prop);
+            const hasKey = Boolean(findKeyframe(target.tracks[spec.prop], time));
+            return (
+              <tr key={spec.prop}>
+                <th>{spec.label}</th>
+                <td>
+                  <NumberField
+                    value={samplePropertyAt(target, spec.prop, time)}
+                    step={spec.step}
+                    precision={spec.precision}
+                    min={spec.min}
+                    max={spec.max}
+                    scale={spec.scale}
+                    suffix={spec.suffix}
+                    onCommit={(v) => onSetValue(spec.prop, v)}
+                  />
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    className={`key-toggle${hasKey ? ' key-toggle--on' : animated ? ' key-toggle--animated' : ''}`}
+                    onClick={() => onToggleKey(spec.prop)}
+                    title={hasKey ? 'Supprimer l’image clé' : 'Ajouter une image clé à la tête de lecture'}
+                  >
+                    {hasKey ? '◆' : '◇'}
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="hint">{hint ?? 'Dès qu’une propriété a une image clé (◆), chaque modification crée ou met à jour la clé à la tête de lecture.'}</p>
+    </Section>
+  );
+}
+
+/** Courbe d'une image clé sélectionnée (de calque ou de groupe) : `prop` null = toutes les propriétés ayant une clé à `t`. */
+function KeyframeSection({
+  target,
+  t,
+  prop,
+  onSetEase,
+  onDeselect,
+}: {
+  target: Animated;
+  t: number;
+  prop: AnimatableProp | null;
+  onSetEase: (props: AnimatableProp[], ease: Easing) => void;
+  onDeselect: () => void;
+}) {
+  const { actions } = useSession();
+  const props = prop ? [prop] : (Object.keys(target.tracks) as AnimatableProp[]).filter((p) => findKeyframe(target.tracks[p], t));
+  const first = props.map((p) => findKeyframe(target.tracks[p], t)).find(Boolean);
   if (!first) return null;
 
-  const setEase = (ease: Easing) =>
-    actions.updateLayer(layer.id, (l) => props.reduce((acc, p) => setKeyframeEase(acc, p, selection.t, ease), l));
-
   return (
-    <Section title={`Image clé ${formatTime(selection.t)}${selection.prop ? ` · ${selection.prop}` : ` · ${props.length} propriété(s)`}`}>
+    <Section title={`Image clé ${formatTime(t)}${prop ? ` · ${prop}` : ` · ${props.length} propriété(s)`}`}>
       <Field label="Courbe vers la clé suivante">
-        <select value={first.ease} onChange={(e) => setEase(e.target.value as Easing)}>
+        <select value={first.ease} onChange={(e) => onSetEase(props, e.target.value as Easing)}>
           {EASINGS.map((e) => (
             <option key={e} value={e}>
               {EASING_LABELS[e]}
@@ -760,7 +848,7 @@ function KeyframeSection({ layer }: { layer: Layer }) {
         <button type="button" onClick={() => actions.deleteSelection()}>
           Supprimer
         </button>
-        <button type="button" onClick={() => store.selectKeyframe(null)}>
+        <button type="button" onClick={onDeselect}>
           Désélectionner
         </button>
       </div>

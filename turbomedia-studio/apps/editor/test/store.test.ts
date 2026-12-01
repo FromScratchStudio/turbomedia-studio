@@ -87,3 +87,47 @@ describe('EditorStore — sélection de groupe et sélection multiple', () => {
     expect(store.getState().multiSelectedLayerIds).toEqual([ids[1]]);
   });
 });
+
+describe('EditorStore — image clé de groupe', () => {
+  function withGroup() {
+    const { store, ids } = makeStore();
+    let groupId = '';
+    store.updateProject((p) =>
+      mapSequence(p, store.getState().sequenceId, (s) => {
+        const result = groupLayers(s, [ids[0], ids[1]]);
+        groupId = result.group!.id;
+        return result.sequence;
+      }),
+    );
+    return { store, ids, groupId };
+  }
+
+  it('sélectionner une image clé de groupe sélectionne le groupe et désélectionne le calque/l’image clé de calque', () => {
+    const { store, ids, groupId } = withGroup();
+    store.selectKeyframe({ layerId: ids[2], prop: null, t: 0 });
+    store.selectGroupKeyframe({ groupId, prop: null, t: 500 });
+    const state = store.getState();
+    expect(state.selectedGroupId).toBe(groupId);
+    expect(state.selectedGroupKeyframe).toEqual({ groupId, prop: null, t: 500 });
+    expect(state.selectedLayerId).toBeNull();
+    expect(state.selectedKeyframe).toBeNull();
+  });
+
+  it('sélectionner un calque ou une image clé de calque désélectionne l’image clé de groupe', () => {
+    const { store, ids, groupId } = withGroup();
+    store.selectGroupKeyframe({ groupId, prop: null, t: 500 });
+    store.selectLayer(ids[2]);
+    expect(store.getState().selectedGroupKeyframe).toBeNull();
+    store.selectGroupKeyframe({ groupId, prop: null, t: 500 });
+    store.selectKeyframe({ layerId: ids[2], prop: null, t: 0 });
+    expect(store.getState().selectedGroupKeyframe).toBeNull();
+  });
+
+  it('l’image clé de groupe est oubliée si le groupe disparaît (annulation)', () => {
+    const { store, groupId } = withGroup();
+    store.selectGroupKeyframe({ groupId, prop: null, t: 500 });
+    store.undo();
+    expect(store.getState().selectedGroupKeyframe).toBeNull();
+    expect(store.getState().selectedGroupId).toBeNull();
+  });
+});

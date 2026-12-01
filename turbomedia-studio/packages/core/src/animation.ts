@@ -2,6 +2,7 @@ import { applyEasing } from './easing';
 import {
   ANIMATABLE_PROPS,
   type AnimatableProp,
+  type Animated,
   type Easing,
   type Keyframe,
   type Layer,
@@ -38,8 +39,8 @@ export function isLayerActive(layer: Layer, t: number): boolean {
   return layer.visible && t >= layer.start && t < layer.end;
 }
 
-export function samplePropertyAt(layer: Layer, prop: AnimatableProp, t: number): number {
-  return sampleTrack(layer.tracks[prop], t, layer.props[prop]);
+export function samplePropertyAt(item: Animated, prop: AnimatableProp, t: number): number {
+  return sampleTrack(item.tracks[prop], t, item.props[prop]);
 }
 
 export function computeLayerState(layer: Layer, t: number): LayerState {
@@ -48,8 +49,8 @@ export function computeLayerState(layer: Layer, t: number): LayerState {
   return state;
 }
 
-export function isAnimated(layer: Layer, prop: AnimatableProp): boolean {
-  return (layer.tracks[prop]?.length ?? 0) > 0;
+export function isAnimated(item: Animated, prop: AnimatableProp): boolean {
+  return (item.tracks[prop]?.length ?? 0) > 0;
 }
 
 export function findKeyframe(keys: readonly Keyframe[] | undefined, t: number): Keyframe | undefined {
@@ -90,10 +91,10 @@ export function shiftTracks(tracks: Tracks, delta: number): Tracks {
 }
 
 /** Instants (triés, uniques) portant au moins une clé, toutes propriétés confondues. */
-export function keyframeTimes(layer: Layer): number[] {
+export function keyframeTimes(item: Animated): number[] {
   const times: number[] = [];
   for (const prop of ANIMATABLE_PROPS) {
-    for (const k of layer.tracks[prop] ?? []) {
+    for (const k of item.tracks[prop] ?? []) {
       if (!times.some((t) => Math.abs(t - k.t) < KEYFRAME_EPSILON)) times.push(k.t);
     }
   }

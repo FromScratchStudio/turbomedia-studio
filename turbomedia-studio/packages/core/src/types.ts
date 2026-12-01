@@ -397,22 +397,38 @@ export interface Marker {
   label: string;
 }
 
+/** Tout ce qui porte des propriétés animables avec images clés : un calque, ou un groupe (voir `Group`). */
+export interface Animated {
+  props: LayerProps;
+  tracks: Tracks;
+}
+
 /**
- * Groupe de calques : organisation de la timeline (repli, couleur) et actions en bloc (voir
- * `groupLayers`/`ungroupLayers`/`reorderGroup`/`duplicateGroup`/`removeGroupAndLayers` dans `edit.ts`)
- * — pas un conteneur de rendu : le player n'a aucune notion de groupe, seul `Layer.groupId` existe à
- * ses yeux (absent de tout effet). Invariant maintenu par ces fonctions : les calques d'un même groupe
- * sont toujours contigus dans `Sequence.layers`, pour qu'un groupe reste un seul bloc dans la timeline
- * (pas un "calque" à lui seul — aucune limite d'imbrication à gérer, un groupe ne contient que des
- * calques, jamais un autre groupe).
+ * Groupe de calques : organisation de la timeline (repli, couleur), actions en bloc, et une
+ * transformation/des effets PROPRES, animables comme ceux d'un calque (`props`/`tracks`), appliqués à
+ * tous ses membres comme un tout (voir `composeGroupState`) : chaque calque garde ses propres valeurs,
+ * exprimées dans le repère du groupe, si bien que leurs alignements respectifs sont préservés quelle
+ * que soit la position/rotation/échelle du groupe.
+ *
+ * Le groupe se comporte comme un calque dont le cadre serait la boîte englobante de ses membres au
+ * moment du regroupement : `originX`/`originY` en fixent la position « au repos », `props.width`/
+ * `props.height` la taille (non éditables — seule l'échelle, uniforme, est proposée), `props.x`/`props.y`
+ * sa position courante. Les membres sont donc décalés de `(x − originX, y − originY)`, puis pivotés/mis à
+ * l'échelle autour du centre de ce cadre — exactement comme un calque autour de son propre centre.
+ *
+ * Invariant maintenu par les fonctions de `edit.ts` : les calques d'un même groupe sont toujours
+ * contigus dans `Sequence.layers`, pour qu'un groupe reste un seul bloc dans la timeline. Pas
+ * d'imbrication : un groupe ne contient que des calques, jamais un autre groupe.
  */
-export interface Group {
+export interface Group extends Animated {
   id: string;
   name: string;
   /** Couleur d'identification dans la timeline (pastille, bordure de la barre récapitulative). */
   color: string;
   /** Replié : seule la ligne d'en-tête du groupe reste visible dans la timeline (ses calques restent dans `Sequence.layers`, rendu inchangé). */
   collapsed: boolean;
+  originX: number;
+  originY: number;
 }
 
 export interface Sequence {

@@ -1,4 +1,20 @@
-import { computeLayerState, findAsset, getAudioEffects, type Border, type CustomFont, type Layer, type LayerState, type Project, type Sequence, type Shape } from '@turbomedia/core';
+import {
+  composeGroupState,
+  computeGroupProps,
+  computeLayerState,
+  findAsset,
+  getAudioEffects,
+  type Border,
+  type CustomFont,
+  type Group,
+  type GroupJitter,
+  type Layer,
+  type LayerProps,
+  type LayerState,
+  type Project,
+  type Sequence,
+  type Shape,
+} from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
 import { isCapturableKind, layerCaptureBounds } from './capture';
 import { blinkMultiplier, nativeGradeFilterParts, shakeOffset } from './effects';
@@ -61,6 +77,12 @@ interface LayerNode {
   /** Dernières valeurs appliquées au filtre de réglage / dernière chaîne `filter` CSS écrite (évite les réécritures identiques, même logique que `maskGeometryKey`). */
   gradeKey?: string;
   filterKey?: string;
+}
+
+/** Valeurs d'un groupe à l'image courante, partagées par tous ses membres (voir `SceneRenderer.withGroup`). */
+interface GroupFrame {
+  g: LayerProps;
+  jitter: GroupJitter;
 }
 
 /** Tag SVG natif le plus précis pour tracer cette forme (rect/ellipse natifs ; polygone sinon). */
@@ -160,6 +182,8 @@ iframe, embed, object, video { display: block; width: 100% !important; height: 1
 export class SceneRenderer {
   readonly stage: HTMLDivElement;
   private readonly nodes = new Map<string, LayerNode>();
+  /** Groupes de la séquence courante (voir `withGroup`), remplacés à chaque `setScene()`. */
+  private groups = new Map<string, Group>();
   private readonly audioChains = new Map<string, LayerAudioChain>();
   private readonly pathHost: SVGSVGElement;
   /** Définitions `<mask>`/`<filter>` des calques masqués, logées dans `pathHost` (jamais peintes, juste référencées par `mask-image: url(#...)`). */
@@ -200,6 +224,7 @@ export class SceneRenderer {
     });
 
     this.syncCustomFonts(project.customFonts);
+    this.groups = new Map(sequence.groups.map((g) => [g.id, g]));
 
     const seen = new Set<string>();
     sequence.layers.forEach((layer, index) => {
@@ -261,24 +286,29 @@ export class SceneRenderer {
 
   render(t: number, playing: boolean): void {
     if (playing && this.audioContext?.state === 'suspended') void this.audioContext.resume().catch(() => undefined);
+    const groupFrames = new Map<string, GroupFrame>();
     for (const node of this.nodes.values()) {
-      const state = computeLayerState(node.layer, t);
+      const local = computeLayerState(node.layer, t);
       const { style } = node.el;
-      if (!state.active) {
+      if (!local.active) {
         style.display = 'none';
         node.borderSvg.style.display = 'none';
         node.maskBorderSvg.style.display = 'none';
         if (node.media && !node.media.paused) node.media.pause();
         continue;
       }
+      // La trajectoire place le calque dans SON repère (celui du groupe s'il en a un) : elle est donc
+      // appliquée avant la composition avec le groupe, pas après.
+      const point = node.layer.motionPath ? this.pointOnPath(node, node.layer.motionPath.d, local.progress) : null;
+      const positioned = point ? { ...local, x: point.x, y: point.y } : local;
+      const state = this.withGroup(node.layer, positioned, t, groupFrames, true);
       style.display = '';
       style.width = `${state.width}px`;
       style.height = `${state.height}px`;
       style.opacity = String(clamp01(state.opacity) * blinkMultiplier(node.layer.id, t, state.blinkAmount, state.blinkSpeed, state.blinkChaos));
-      const point = node.layer.motionPath ? this.pointOnPath(node, node.layer.motionPath.d, state.progress) : null;
       const shake = shakeOffset(node.layer.id, t, state.shakeIntensity, state.shakeSpeed);
-      const x = (point?.x ?? state.x) + shake.dx;
-      const y = (point?.y ?? state.y) + shake.dy;
+      const x = state.x + shake.dx;
+      const y = state.y + shake.dy;
       style.transform = `translate(${x}px, ${y}px) rotate(${state.rotation + shake.dr}deg) scale(${state.scale})`;
       // Les bordures (recadrage et masque) sont des overlays SVG distincts (voir `configureBorder`/
       // `configureMaskBorder`) : ils mime exactement la position/taille/transform/opacité du calque.
@@ -289,6 +319,26 @@ export class SceneRenderer {
       this.updateGrade(node, state);
       if (node.media) this.syncMedia(node, t, playing, state);
     }
+  }
+
+  /**
+   * État effectif d'un calque membre d'un groupe (voir `composeGroupState`) ; inchangé hors groupe.
+   * Les valeurs du groupe et, si `withJitter`, son tremblement/clignotement d'ensemble (graine = id du
+   * GROUPE, pour que tous ses membres tremblent et clignotent à l'unisson plutôt que chacun pour son
+   * compte) sont calculés une seule fois par image et par groupe (`frames`).
+   */
+  private withGroup(layer: Layer, local: LayerState, t: number, frames: Map<string, GroupFrame>, withJitter: boolean): LayerState {
+    const group = layer.groupId ? this.groups.get(layer.groupId) : undefined;
+    if (!group) return local;
+    let frame = frames.get(group.id);
+    if (!frame) {
+      const g = computeGroupProps(group, t);
+      const shake = withJitter ? shakeOffset(group.id, t, g.shakeIntensity, g.shakeSpeed) : { dx: 0, dy: 0, dr: 0 };
+      const blink = withJitter ? blinkMultiplier(group.id, t, g.blinkAmount, g.blinkSpeed, g.blinkChaos) : 1;
+      frame = { g, jitter: { ...shake, opacity: blink } };
+      frames.set(group.id, frame);
+    }
+    return composeGroupState(local, group, frame.g, frame.jitter);
   }
 
   /**
@@ -379,8 +429,10 @@ export class SceneRenderer {
   async captureLayer(layerId: string, t: number): Promise<Blob | null> {
     const node = this.nodes.get(layerId);
     if (!node || !isCapturableKind(node.layer.kind)) return null;
-    const state = computeLayerState(node.layer, t);
-    if (!state.active) return null;
+    const local = computeLayerState(node.layer, t);
+    if (!local.active) return null;
+    // Position réelle à l'écran (composée avec le groupe, sans son tremblement — un cadrage n'a pas à trembler).
+    const state = this.withGroup(node.layer, local, t, new Map(), false);
     const bounds = layerCaptureBounds(state, node.layer.crop, node.layer.mask);
     const full = await this.rasterizeStage(layerId);
     const canvas = this.stage.ownerDocument.createElement('canvas');

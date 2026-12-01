@@ -12,7 +12,6 @@ import {
   removeLayerFromGroup,
   setLayerRange,
   shiftGroupInTime,
-  ungroupLayers,
   removeGroupAndLayers,
   updateGroup,
   updateGroupLayers,
@@ -623,8 +622,9 @@ interface GroupRowsProps {
  */
 function GroupRows({ group, members, assetById, scale, isFront, isBack, razorActive, expandedLayerIds, onToggleLayerExpanded }: GroupRowsProps) {
   const session = useSession();
-  const { store, actions } = session;
+  const { store, actions, clock } = session;
   const selectedGroupId = useEditor((s) => s.selectedGroupId);
+  const selectedGroupKeyframe = useEditor((s) => s.selectedGroupKeyframe);
   const selected = selectedGroupId === group.id;
   const update = (fn: (s: Sequence) => Sequence) => actions.updateSequence(fn);
 
@@ -642,6 +642,38 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
       const delta = scale.snapRange(groupStart + scale.toMs(dx), groupEnd - groupStart, ev.altKey) - groupStart;
       update((s) => shiftGroupInTime(s, group.id, delta));
     });
+  };
+
+  /** Image clé du GROUPE (toutes ses propriétés à cet instant) : sélection + glisser dans le temps, comme celles d'un calque. */
+  const dragGroupKey = (e: ReactPointerEvent, t0: number) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    clock.pause();
+    clock.seek(t0);
+    store.selectGroupKeyframe({ groupId: group.id, prop: null, t: t0 });
+    const original = group;
+    let current = t0;
+    recordedDrag(
+      session,
+      e,
+      (dx, ev) => {
+        current = scale.snap(t0 + scale.toMs(dx), ev.altKey);
+        const moved = moveKeyframesAt(original, t0, current);
+        actions.updateGroupAnimation(group.id, () => moved, { record: false });
+        clock.seek(current);
+      },
+      (moved) => moved && store.selectGroupKeyframe({ groupId: group.id, prop: null, t: current }),
+    );
+  };
+
+  const isKeySelected = (t: number) =>
+    selectedGroupKeyframe?.groupId === group.id && selectedGroupKeyframe.prop === null && Math.abs(selectedGroupKeyframe.t - t) < KEYFRAME_EPSILON;
+
+  const onTrackPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    store.selectGroup(group.id);
+    clock.pause();
+    clock.seek(scale.toMs(e.clientX - e.currentTarget.getBoundingClientRect().left));
   };
 
   return (
@@ -684,7 +716,7 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
             <button type="button" onClick={() => actions.duplicateGroup(group.id)} title="Dupliquer le groupe et ses calques">
               ⧉
             </button>
-            <button type="button" onClick={() => update((s) => ungroupLayers(s, group.id))} title="Dissocier le groupe (garde ses calques)">
+            <button type="button" onClick={() => actions.ungroupGroup(group.id)} title="Dissocier le groupe (ses calques restent en place)">
               ✂️
             </button>
             <button type="button" onClick={() => update((s) => removeGroupAndLayers(s, group.id))} title="Supprimer le groupe ET ses calques">
@@ -692,7 +724,7 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
             </button>
           </span>
         </div>
-        <div className="tl-track" onPointerDown={() => store.selectGroup(group.id)}>
+        <div className="tl-track" onPointerDown={onTrackPointerDown}>
           <div
             className="tl-bar tl-bar--group"
             style={{ left: scale.toPx(groupStart), width: Math.max(4, scale.toPx(groupEnd - groupStart)), borderColor: group.color }}
@@ -702,6 +734,15 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
               🗂 {group.name} ({members.length})
             </span>
           </div>
+          {keyframeTimes(group).map((t) => (
+            <span
+              key={t}
+              className={`tl-key tl-key--group${isKeySelected(t) ? ' tl-key--selected' : ''}`}
+              style={{ left: scale.toPx(t) }}
+              onPointerDown={(e) => dragGroupKey(e, t)}
+              title={`${formatTime(t)} — image clé du groupe (toutes ses propriétés)`}
+            />
+          ))}
         </div>
       </div>
 
