@@ -1,14 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   addRoughStroke,
+  computeGroupProps,
   computeLayerState,
+  computeLayerStateInSequence,
   findAsset,
   setMaskPoints,
   setMotionPath,
   setPanelPath,
   setPanelPoints,
+  stageDeltaToLayerDelta,
   updateCrop,
   updateMask,
+  type Group,
   type Layer,
   type LayerState,
   type Sequence,
@@ -21,7 +25,7 @@ import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
 import { folderNameFor } from '../screens/NewProjectDialog';
 import { createZip } from '../services/zip';
-import { selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
+import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
 
 type Point = { x: number; y: number };
@@ -39,8 +43,10 @@ const LOUPE_REFRESH_MS = 150;
 
 const toRadians = (deg: number) => (deg * Math.PI) / 180;
 
-/** Le point (coordonnées de scène) est-il dans le rectangle transformé du calque ? */
-function containsPoint(s: LayerState, p: Point): boolean {
+type Frame = Pick<LayerState, 'x' | 'y' | 'width' | 'height' | 'rotation' | 'scale'>;
+
+/** Le point (coordonnées de scène) est-il dans le rectangle transformé du calque (ou du cadre d'un groupe) ? */
+function containsPoint(s: Frame, p: Point): boolean {
   const angle = -toRadians(s.rotation);
   const dx = p.x - (s.x + s.width / 2);
   const dy = p.y - (s.y + s.height / 2);
@@ -61,15 +67,20 @@ export function toLayerLocal(s: LayerState, p: Point): Point {
   return { x: lx + s.width / 2, y: ly + s.height / 2 };
 }
 
-/** Calque visible le plus en avant sous le point. */
+/** Calque visible le plus en avant sous le point (à sa position réelle, groupe compris). */
 function hitTest(sequence: Sequence, p: Point, t: number): Layer | undefined {
   for (let i = sequence.layers.length - 1; i >= 0; i--) {
     const layer = sequence.layers[i]!;
     if (layer.kind === 'audio' || layer.locked) continue;
-    const state = computeLayerState(layer, t);
+    const state = computeLayerStateInSequence(sequence, layer, t);
     if (state.active && containsPoint(state, p)) return layer;
   }
   return undefined;
+}
+
+/** Le point est-il dans le cadre du groupe (sa boîte de référence, transformée comme un calque — voir `Group`) ? */
+function groupContainsPoint(group: Group, p: Point, t: number): boolean {
+  return containsPoint(computeGroupProps(group, t), p);
 }
 
 export function StageCanvas() {
@@ -197,6 +208,9 @@ export function StageCanvas() {
     return { x: (e.clientX - rect.left) / zoom, y: (e.clientY - rect.top) / zoom };
   };
 
+  /** État effectif du calque (composé avec son groupe s'il en a un) : sa position réelle à l'écran, celle que voient les outils de tracé et la sélection. */
+  const effectiveState = (layer: Layer, t = clock.time) => computeLayerStateInSequence(selectSequence(store.getState()), layer, t);
+
   /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
   const gesture = (e: ReactPointerEvent, apply: (dx: number, dy: number, ev: PointerEvent) => void) => {
     let recorded = false;
@@ -244,7 +258,7 @@ export function StageCanvas() {
    * (0–100) de la taille du calque, prête pour `Shape`/`maskX0..maskY1`.
    */
   const startShapeDraw = (e: ReactPointerEvent<HTMLDivElement>, layer: Layer, onCommit: (box: { x0: number; y0: number; x1: number; y1: number }) => void) => {
-    const state0 = computeLayerState(layer, clock.time);
+    const state0 = effectiveState(layer);
     const start = toLayerLocal(state0, toStage(e));
     setDraftBox({ state: state0, a: start, b: start });
     startDrag(
@@ -275,7 +289,7 @@ export function StageCanvas() {
   /** Ajoute un sommet au polygone personnalisé en cours de tracé (un clic = un sommet, pas de glisser). */
   const addPolygonPoint = (e: ReactPointerEvent<HTMLDivElement>, layer: Layer) => {
     setPolygonDraft((draft) => {
-      const state = draft?.state ?? computeLayerState(layer, clock.time);
+      const state = draft?.state ?? effectiveState(layer);
       const point = toLayerLocal(state, toStage(e));
       return { state, points: [...(draft?.points ?? []), point], cursor: null };
     });
@@ -287,7 +301,7 @@ export function StageCanvas() {
    * le contour suit ainsi les redimensionnements ultérieurs du calque.
    */
   const startPanelFreehand = (e: ReactPointerEvent<HTMLDivElement>, layer: Layer) => {
-    const state0 = computeLayerState(layer, clock.time);
+    const state0 = effectiveState(layer);
     const width = Math.max(1, state0.width);
     const height = Math.max(1, state0.height);
     startFreehandDraw(e, (_d, _widths, points) => {
@@ -385,13 +399,16 @@ export function StageCanvas() {
     const selected = selectLayer(store.getState());
 
     if (handle && selected && !selected.locked) {
+      // Orientation/échelle EFFECTIVES (groupe compris) pour lire le geste dans le repère du calque ;
+      // position/taille PROPRES (relatives au groupe) comme base des nouvelles valeurs.
+      const effective = effectiveState(selected, t);
       const s0 = computeLayerState(selected, t);
-      const angle = -toRadians(s0.rotation);
+      const angle = -toRadians(effective.rotation);
       const sx = handle.endsWith('e') ? 1 : -1;
       const sy = handle.startsWith('s') ? 1 : -1;
       gesture(e, (dx, dy, ev) => {
         // Déplacement exprimé dans le repère local du calque (rotation et échelle annulées)
-        const factor = zoom * (s0.scale || 1);
+        const factor = zoom * (effective.scale || 1);
         const ldx = (dx * Math.cos(angle) - dy * Math.sin(angle)) / factor;
         const ldy = (dx * Math.sin(angle) + dy * Math.cos(angle)) / factor;
         let width = Math.max(MIN_SIZE, s0.width + sx * ldx);
@@ -408,12 +425,24 @@ export function StageCanvas() {
       return;
     }
 
+    // Groupe sélectionné et clic dans son cadre : on déplace le groupe entier (ses calques suivent, alignements conservés).
+    const selectedGroup = selectGroup(store.getState());
+    if (selectedGroup && groupContainsPoint(selectedGroup, toStage(e), t)) {
+      const g0 = computeGroupProps(selectedGroup, t);
+      gesture(e, (dx, dy) => {
+        actions.setGroupValues(selectedGroup.id, { x: Math.round(g0.x + dx / zoom), y: Math.round(g0.y + dy / zoom) }, { record: false });
+      });
+      return;
+    }
+
     const hit = hitTest(sequence, toStage(e), t);
     store.selectLayer(hit?.id ?? null);
     if (!hit) return;
     const s0 = computeLayerState(hit, t);
     gesture(e, (dx, dy) => {
-      actions.setValues(hit.id, { x: Math.round(s0.x + dx / zoom), y: Math.round(s0.y + dy / zoom) }, { record: false });
+      // Converti dans le repère du groupe du calque : glisser un membre d'un groupe pivoté/agrandi suit le pointeur.
+      const local = stageDeltaToLayerDelta(sequence, hit, t, dx / zoom, dy / zoom);
+      actions.setValues(hit.id, { x: Math.round(s0.x + local.dx), y: Math.round(s0.y + local.dy) }, { record: false });
     });
   };
 
@@ -719,12 +748,32 @@ function PolygonDraftOverlay({ draft, zoom }: { draft: { state: LayerState; poin
   );
 }
 
-/** Cadre de sélection : suit la tête de lecture (re-rendu à chaque image, composant isolé). */
+/**
+ * Cadre de sélection : suit la tête de lecture (re-rendu à chaque image, composant isolé). Pour un
+ * calque, à sa position réelle (groupe compris) ; pour un groupe sélectionné, son cadre transformé
+ * (déplaçable à la souris, voir `onPointerDown`).
+ */
 function SelectionOverlay({ zoom }: { zoom: number }) {
   const layer = useEditor(selectLayer);
+  const group = useEditor(selectGroup);
+  const sequence = useEditor(selectSequence);
   const { time } = useClock();
+  if (group && !layer) {
+    const g = computeGroupProps(group, time);
+    return (
+      <div
+        className="selection selection--group"
+        style={{
+          width: g.width * zoom,
+          height: g.height * zoom,
+          transform: `translate(${g.x * zoom}px, ${g.y * zoom}px) rotate(${g.rotation}deg) scale(${g.scale})`,
+          outlineColor: group.color,
+        }}
+      />
+    );
+  }
   if (!layer || layer.kind === 'audio') return null;
-  const s = computeLayerState(layer, time);
+  const s = computeLayerStateInSequence(sequence, layer, time);
   if (!s.active) return null;
   return (
     <div

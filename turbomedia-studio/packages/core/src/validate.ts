@@ -1,4 +1,16 @@
-import { defaultBorder, defaultCover, defaultLayerProps, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, DEFAULT_TEXT } from './factory';
+import {
+  defaultBorder,
+  defaultCover,
+  defaultGroupProps,
+  defaultLayerProps,
+  defaultMask,
+  defaultPanel,
+  defaultRough,
+  defaultShape,
+  DEFAULT_AUDIO_EFFECTS,
+  DEFAULT_TEXT,
+} from './factory';
+import { layersBox } from './group';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
@@ -419,9 +431,30 @@ function parseMarker(value: unknown, path: string): Marker {
   return { id: r.string('id'), t: Math.max(0, r.number('t')), label: r.string('label', '') };
 }
 
-function parseGroup(value: unknown, path: string): Group {
-  const r = Reader.of(value, path);
-  return { id: r.string('id'), name: r.string('name', 'Groupe'), color: r.string('color', '#e0b84a'), collapsed: r.boolean('collapsed', false) };
+/**
+ * `members` : ses calques, déjà lus — un groupe enregistré avant que les groupes ne soient animables
+ * n'a ni cadre ni propriétés : il reçoit alors la boîte englobante de ses membres et des valeurs
+ * neutres, ce qui le rend sans effet sur leur rendu (identique à avant).
+ */
+function parseGroup(r: Reader, members: readonly Layer[]): Group {
+  const box = layersBox(members);
+  const defaults = defaultGroupProps(box);
+  const propsReader = r.child('props');
+  const props = { ...defaults };
+  for (const prop of ANIMATABLE_PROPS) props[prop] = propsReader?.number(prop, defaults[prop]) ?? defaults[prop];
+  // Taille du cadre : jamais éditée (seule l'échelle, uniforme, l'est) — une valeur nulle/négative ferait diverger le pivot.
+  props.width = Math.max(1, props.width);
+  props.height = Math.max(1, props.height);
+  return {
+    id: r.string('id'),
+    name: r.string('name', 'Groupe'),
+    color: r.string('color', '#e0b84a'),
+    collapsed: r.boolean('collapsed', false),
+    originX: r.number('originX', box.x),
+    originY: r.number('originY', box.y),
+    props,
+    tracks: parseTracks(r.child('tracks')),
+  };
 }
 
 /**
@@ -447,9 +480,12 @@ function normalizeGroupContiguity(layers: Layer[]): Layer[] {
 
 function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set<string>): Sequence {
   const r = Reader.of(value, path);
-  const groups = r.array('groups', parseGroup, []);
-  const groupIds = new Set(groups.map((g) => g.id));
+  // Deux passes : les calques ont besoin des id de groupe connus (tolérance sur `groupId`), et les
+  // groupes de leurs calques (cadre par défaut d'un groupe enregistré avant qu'ils ne soient animables).
+  const groupReaders = r.array('groups', (item, p) => Reader.of(item, p), []);
+  const groupIds = new Set(groupReaders.map((g) => g.string('id')));
   const layers = normalizeGroupContiguity(r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds, groupIds), []));
+  const groups = groupReaders.map((g) => parseGroup(g, layers.filter((l) => l.groupId === g.string('id'))));
   const sequence: Sequence = {
     id: r.string('id'),
     name: r.string('name', 'Séquence'),

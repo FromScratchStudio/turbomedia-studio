@@ -13,9 +13,11 @@ import {
   upsertKeyframe,
 } from './animation';
 import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
+import { bakeGroupIntoLayer, groupTimeRange, layersBox } from './group';
 import { createId } from './ids';
 import type {
   AnimatableProp,
+  Animated,
   Asset,
   AssetReplacement,
   AudioEffects,
@@ -75,18 +77,23 @@ export function touch(project: Project, now = new Date()): Project {
 
 // ─── Propriétés & images clés ─────────────────────────────────────────────────
 
+/*
+ * Les fonctions d'images clés ci-dessous ne touchent qu'à `props`/`tracks` : génériques sur `Animated`,
+ * elles servent aussi bien à un calque qu'à un groupe (voir `Group`), sans duplication.
+ */
+
 /**
  * Modifie une propriété à l'instant `t` : si elle est animée, crée/met à jour la clé à `t`,
  * sinon modifie la valeur de base.
  */
-export function setLayerValue(layer: Layer, prop: AnimatableProp, value: number, t: number): Layer {
+export function setLayerValue<T extends Animated>(layer: T, prop: AnimatableProp, value: number, t: number): T {
   if (isAnimated(layer, prop)) {
     return { ...layer, tracks: { ...layer.tracks, [prop]: upsertKeyframe(layer.tracks[prop], t, value) } };
   }
   return { ...layer, props: { ...layer.props, [prop]: value } };
 }
 
-export function setLayerValues(layer: Layer, values: Partial<Record<AnimatableProp, number>>, t: number): Layer {
+export function setLayerValues<T extends Animated>(layer: T, values: Partial<Record<AnimatableProp, number>>, t: number): T {
   let next = layer;
   for (const [prop, value] of Object.entries(values) as [AnimatableProp, number][]) {
     next = setLayerValue(next, prop, value, t);
@@ -95,7 +102,7 @@ export function setLayerValues(layer: Layer, values: Partial<Record<AnimatablePr
 }
 
 /** Ajoute une clé à `t` avec la valeur courante, ou la supprime si elle existe déjà. */
-export function toggleKeyframe(layer: Layer, prop: AnimatableProp, t: number): Layer {
+export function toggleKeyframe<T extends Animated>(layer: T, prop: AnimatableProp, t: number): T {
   const keys = layer.tracks[prop];
   if (findKeyframe(keys, t)) {
     const remaining = removeKeyframe(keys, t);
@@ -112,30 +119,30 @@ export function toggleKeyframe(layer: Layer, prop: AnimatableProp, t: number): L
   return { ...layer, tracks: { ...layer.tracks, [prop]: upsertKeyframe(keys, t, value) } };
 }
 
-export function removeKeyframeAt(layer: Layer, prop: AnimatableProp, t: number): Layer {
+export function removeKeyframeAt<T extends Animated>(layer: T, prop: AnimatableProp, t: number): T {
   return findKeyframe(layer.tracks[prop], t) ? toggleKeyframe(layer, prop, t) : layer;
 }
 
 /** Supprime toutes les clés situées à `t`, toutes propriétés confondues. */
-export function removeKeyframesAt(layer: Layer, t: number): Layer {
+export function removeKeyframesAt<T extends Animated>(layer: T, t: number): T {
   let next = layer;
   for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) next = removeKeyframeAt(next, prop, t);
   return next;
 }
 
-export function setKeyframeEase(layer: Layer, prop: AnimatableProp, t: number, ease: Easing): Layer {
+export function setKeyframeEase<T extends Animated>(layer: T, prop: AnimatableProp, t: number, ease: Easing): T {
   const keys = layer.tracks[prop];
   if (!findKeyframe(keys, t)) return layer;
   const updated = (keys ?? []).map((k) => (Math.abs(k.t - t) < KEYFRAME_EPSILON ? { ...k, ease } : k));
   return { ...layer, tracks: { ...layer.tracks, [prop]: updated } };
 }
 
-export function moveLayerKeyframe(layer: Layer, prop: AnimatableProp, from: number, to: number): Layer {
+export function moveLayerKeyframe<T extends Animated>(layer: T, prop: AnimatableProp, from: number, to: number): T {
   return { ...layer, tracks: { ...layer.tracks, [prop]: moveKeyframe(layer.tracks[prop], from, to) } };
 }
 
 /** Déplace les clés de toutes les propriétés situées à `from`. */
-export function moveKeyframesAt(layer: Layer, from: number, to: number): Layer {
+export function moveKeyframesAt<T extends Animated>(layer: T, from: number, to: number): T {
   let next = layer;
   for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) {
     if (findKeyframe(layer.tracks[prop], from)) next = moveLayerKeyframe(next, prop, from, to);
@@ -370,15 +377,24 @@ export function reorderLayer(sequence: Sequence, layerId: string, direction: 'fo
 // ─── Groupes ────────────────────────────────────────────────────────────────────
 
 /**
+ * Sort un calque de son groupe sans qu'il bouge : la transformation/les effets du groupe sont reportés
+ * dans ses propres valeurs (voir `bakeGroupIntoLayer`) avant de le détacher.
+ */
+function detachFromGroup(layer: Layer, groups: readonly Group[]): Layer {
+  const group = layer.groupId ? groups.find((g) => g.id === layer.groupId) : undefined;
+  return { ...(group ? bakeGroupIntoLayer(layer, group) : layer), groupId: undefined };
+}
+
+/**
  * Un groupe n'a de sens qu'à 2 membres ou plus : s'il en retombe à 0 ou 1 (retrait d'un calque,
  * transfert vers un autre groupe…), il est dissous — son dernier membre éventuel redevient un calque
- * normal plutôt que de laisser un « groupe » d'un seul calque traîner sans raison.
+ * normal (sans bouger, voir `detachFromGroup`) plutôt que de laisser un « groupe » d'un seul calque.
  */
 function pruneDegenerateGroups(layers: Layer[], groups: Group[]): { layers: Layer[]; groups: Group[] } {
   const counts = new Map<string, number>();
   for (const l of layers) if (l.groupId) counts.set(l.groupId, (counts.get(l.groupId) ?? 0) + 1);
   const validIds = new Set(groups.filter((g) => (counts.get(g.id) ?? 0) >= 2).map((g) => g.id));
-  const nextLayers = layers.map((l) => (l.groupId && !validIds.has(l.groupId) ? { ...l, groupId: undefined } : l));
+  const nextLayers = layers.map((l) => (l.groupId && !validIds.has(l.groupId) ? detachFromGroup(l, groups) : l));
   return { layers: nextLayers, groups: groups.filter((g) => validIds.has(g.id)) };
 }
 
@@ -397,7 +413,8 @@ function groupRange(layers: readonly Layer[], groupId: string): [number, number]
 /**
  * Regroupe les calques indiqués (≥ 2, sinon sans effet) dans un nouveau groupe, inséré à la place du
  * plus au premier plan d'entre eux — préserve l'ordre relatif de tous les autres calques. Un calque
- * déjà membre d'un autre groupe en sort (son ancien groupe est supprimé s'il devient vide).
+ * déjà membre d'un autre groupe en sort sans bouger (son ancien groupe est dissous s'il devient
+ * dégénéré). Le cadre « au repos » du nouveau groupe est la boîte englobante de ses membres.
  */
 export function groupLayers(sequence: Sequence, layerIds: readonly string[], name = 'Groupe'): { sequence: Sequence; group?: Group } {
   const ids = new Set(layerIds);
@@ -405,8 +422,9 @@ export function groupLayers(sequence: Sequence, layerIds: readonly string[], nam
   if (selectedIndices.length < 2) return { sequence };
   const anchor = Math.max(...selectedIndices);
 
-  const group = createGroup(name, sequence.groups.length);
-  const members = sequence.layers.filter((l) => ids.has(l.id)).map((l) => ({ ...l, groupId: group.id }));
+  const detached = sequence.layers.filter((l) => ids.has(l.id)).map((l) => detachFromGroup(l, sequence.groups));
+  const group = createGroup(name, sequence.groups.length, layersBox(detached));
+  const members = detached.map((l) => ({ ...l, groupId: group.id }));
   const restBefore = sequence.layers.filter((l, i) => !ids.has(l.id) && i <= anchor);
   const restAfter = sequence.layers.filter((l, i) => !ids.has(l.id) && i > anchor);
   const layers = [...restBefore, ...members, ...restAfter];
@@ -414,23 +432,23 @@ export function groupLayers(sequence: Sequence, layerIds: readonly string[], nam
   return { sequence: { ...sequence, ...pruned }, group };
 }
 
-/** Dissocie le groupe : ses calques restent en place (et dans l'ordre), juste détachés. */
+/** Dissocie le groupe : ses calques restent en place (et dans l'ordre), détachés sans bouger (voir `detachFromGroup`). */
 export function ungroupLayers(sequence: Sequence, groupId: string): Sequence {
   return {
     ...sequence,
-    layers: sequence.layers.map((l) => (l.groupId === groupId ? { ...l, groupId: undefined } : l)),
+    layers: sequence.layers.map((l) => (l.groupId === groupId ? detachFromGroup(l, sequence.groups) : l)),
     groups: sequence.groups.filter((g) => g.id !== groupId),
   };
 }
 
-/** Détache un seul calque de son groupe (sans le supprimer) : replacé juste après le reste du groupe, pour que celui-ci reste contigu. */
+/** Détache un seul calque de son groupe (sans le supprimer ni le faire bouger) : replacé juste après le reste du groupe, pour que celui-ci reste contigu. */
 export function removeLayerFromGroup(sequence: Sequence, layerId: string): Sequence {
   const layer = sequence.layers.find((l) => l.id === layerId);
   const groupId = layer?.groupId;
   if (!layer || !groupId) return sequence;
   const without = sequence.layers.filter((l) => l.id !== layerId);
   const range = groupRange(without, groupId);
-  const detached: Layer = { ...layer, groupId: undefined };
+  const detached = detachFromGroup(layer, sequence.groups);
   const layers = range ? [...without.slice(0, range[1] + 1), detached, ...without.slice(range[1] + 1)] : [...without, detached];
   return { ...sequence, ...pruneDegenerateGroups(layers, sequence.groups) };
 }
@@ -505,11 +523,26 @@ export function shiftGroupInTime(sequence: Sequence, groupId: string, deltaMs: n
   const minStart = Math.min(...members.map((l) => l.start));
   const clamped = Math.max(deltaMs, -minStart);
   if (clamped === 0) return sequence;
-  return updateGroupLayers(sequence, groupId, (l) => moveLayerInTime(l, l.start + clamped));
+  // Les images clés du groupe suivent ses calques, comme celles d'un calque suivent son déplacement (`moveLayerInTime`).
+  const shifted = updateGroup(sequence, groupId, (g) => ({ ...g, tracks: shiftTracks(g.tracks, clamped) }));
+  return updateGroupLayers(shifted, groupId, (l) => moveLayerInTime(l, l.start + clamped));
 }
 
 export function updateGroup(sequence: Sequence, groupId: string, fn: (group: Group) => Group): Sequence {
   return { ...sequence, groups: sequence.groups.map((g) => (g.id === groupId ? fn(g) : g)) };
+}
+
+/**
+ * Transition rapide appliquée au groupe comme un tout, calée sur la fenêtre couverte par ses membres
+ * (`groupTimeRange`) — mêmes préréglages qu'un calque, hors préréglages de masque (sans objet ici).
+ */
+export function applyGroupTransitionPreset(sequence: Sequence, groupId: string, preset: TransitionPreset, stage: Stage): Sequence {
+  const range = groupTimeRange(sequence, groupId);
+  if (!range || MASK_TRANSITION_PRESETS.includes(preset)) return sequence;
+  return updateGroup(sequence, groupId, (g) => {
+    const { start: _start, end: _end, ...group } = applyTransitionPreset({ ...g, ...range }, preset, stage);
+    return group;
+  });
 }
 
 // ─── Assets ───────────────────────────────────────────────────────────────────
@@ -715,12 +748,24 @@ const PRESET_DURATION = 600;
 const POP_SCALE = 0.5;
 const ROTATE_ANGLE = 20;
 
-/** Génère les images clés d'une transition, calées sur le début ou la fin du calque. */
-export function applyTransitionPreset(layer: Layer, preset: TransitionPreset, stage: Stage): Layer {
+/** Préréglages animant la géométrie du masque — sans objet pour un groupe (qui n'a pas de masque). */
+export const MASK_TRANSITION_PRESETS: readonly TransitionPreset[] = [
+  'mask-iris-in',
+  'mask-iris-out',
+  'mask-wipe-left',
+  'mask-wipe-right',
+  'mask-wipe-top',
+  'mask-wipe-bottom',
+  'mask-feather-in',
+  'mask-feather-out',
+];
+
+/** Génère les images clés d'une transition, calées sur le début ou la fin du calque (ou de tout élément animé ayant une fenêtre temporelle — voir `applyGroupTransitionPreset`). */
+export function applyTransitionPreset<T extends Animated & { start: number; end: number }>(layer: T, preset: TransitionPreset, stage: Stage): T {
   const { start, end } = layer;
   const span = Math.min(PRESET_DURATION, end - start);
   const edgeSpan = Math.min(span, (end - start) / 2);
-  const set = (l: Layer, prop: AnimatableProp, pairs: [number, number][], ease: Easing = 'ease-out') =>
+  const set = (l: T, prop: AnimatableProp, pairs: [number, number][], ease: Easing = 'ease-out'): T =>
     pairs.reduce((acc, [t, v]) => ({ ...acc, tracks: { ...acc.tracks, [prop]: upsertKeyframe(acc.tracks[prop], t, v, ease) } }), l);
   const at = (prop: AnimatableProp, t: number) => samplePropertyAt(layer, prop, t);
 

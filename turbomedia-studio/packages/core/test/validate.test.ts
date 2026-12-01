@@ -281,10 +281,40 @@ describe('parseProject', () => {
     const b = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'b', name: 'b' };
     const c = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'c', name: 'c', groupId: 'g1' };
     sequence.layers.push(a, b, c); // a et c, membres du même groupe, séparés par b
-    sequence.groups.push({ id: 'g1', name: 'G1', color: '#e0b84a', collapsed: false });
+    // Groupe au format d'avant les groupes animables (sans cadre ni propriétés).
+    sequence.groups.push({ id: 'g1', name: 'G1', color: '#e0b84a', collapsed: false } as unknown as (typeof sequence.groups)[number]);
 
     const parsed = parseProject(JSON.parse(JSON.stringify(project)));
     expect(parsed.sequences[0]!.layers.map((l) => l.name)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('un groupe enregistré avant les groupes animables reçoit un cadre (boîte de ses membres) et des valeurs neutres : rendu inchangé', () => {
+    const project = createProject({ title: 'Ancien groupe' });
+    const sequence = project.sequences[0]!;
+    const a = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'a', groupId: 'g1' };
+    const b = { ...createTextLayer(project.stage, { start: 0, end: 1000 }), id: 'b', groupId: 'g1' };
+    a.props = { ...a.props, x: 100, y: 50, width: 200, height: 100 };
+    b.props = { ...b.props, x: 400, y: 300, width: 100, height: 100 };
+    sequence.layers.push(a, b);
+    sequence.groups.push({ id: 'g1', name: 'G1', color: '#e0b84a', collapsed: false } as unknown as (typeof sequence.groups)[number]);
+
+    const group = parseProject(JSON.parse(JSON.stringify(project))).sequences[0]!.groups[0]!;
+    expect({ originX: group.originX, originY: group.originY }).toEqual({ originX: 100, originY: 50 });
+    expect({ x: group.props.x, y: group.props.y, width: group.props.width, height: group.props.height }).toEqual({ x: 100, y: 50, width: 400, height: 350 });
+    expect({ rotation: group.props.rotation, scale: group.props.scale, opacity: group.props.opacity }).toEqual({ rotation: 0, scale: 1, opacity: 1 });
+    expect(group.tracks).toEqual({});
+  });
+
+  it('un groupe animé (propriétés et images clés) fait l’aller-retour JSON', () => {
+    const project = createProject({ title: 'Groupe animé' });
+    const sequence = project.sequences[0]!;
+    sequence.layers.push(createTextLayer(project.stage, { start: 0, end: 1000 }), createTextLayer(project.stage, { start: 0, end: 1000 }));
+    const { sequence: grouped, group } = groupLayers(sequence, sequence.layers.map((l) => l.id));
+    const animated = { ...group!, props: { ...group!.props, rotation: 15 }, tracks: { opacity: [{ t: 0, v: 0, ease: 'linear' as const }, { t: 500, v: 1, ease: 'linear' as const }] } };
+    project.sequences[0] = { ...grouped, groups: [animated] };
+
+    const parsed = parseProject(JSON.parse(JSON.stringify(project))).sequences[0]!.groups[0]!;
+    expect(parsed).toEqual(animated);
   });
 
   it('accepte un asset « code » (extrait HTML collé, sans fichier)', () => {

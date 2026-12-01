@@ -60,8 +60,30 @@ export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATIO
 /** Palette tournante des pastilles de groupe (voir `createGroup`) — pas de signification au-delà de distinguer les groupes entre eux. */
 const GROUP_COLORS = ['#e0b84a', '#4ab7e0', '#8e5ae0', '#e05a7e', '#5ae08e'];
 
-export function createGroup(name: string, existingCount: number): Group {
-  return { id: createId(), name, color: GROUP_COLORS[existingCount % GROUP_COLORS.length]!, collapsed: false };
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Valeurs « au repos » d'un groupe dont le cadre est `box` : position/taille du cadre, transformation et effets neutres. */
+export function defaultGroupProps(box: Box): LayerProps {
+  return { ...defaultLayerProps({ width: box.width, height: box.height, background: '' }), x: box.x, y: box.y };
+}
+
+/** `box` : boîte englobante des futurs membres (voir `Group` — fixe le cadre « au repos » du groupe). */
+export function createGroup(name: string, existingCount: number, box: Box): Group {
+  return {
+    id: createId(),
+    name,
+    color: GROUP_COLORS[existingCount % GROUP_COLORS.length]!,
+    collapsed: false,
+    originX: box.x,
+    originY: box.y,
+    props: defaultGroupProps(box),
+    tracks: {},
+  };
 }
 
 export function defaultLayerProps(stage: Stage): LayerProps {
