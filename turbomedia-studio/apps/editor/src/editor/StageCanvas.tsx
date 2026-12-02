@@ -17,7 +17,7 @@ import {
   type LayerState,
   type Sequence,
 } from '@turbomedia/core';
-import { isCapturableKind, SceneRenderer, scalePercentPath } from '@turbomedia/player';
+import { isCapturableKind, roughStrokeGeometry, SceneRenderer, scalePercentPath } from '@turbomedia/player';
 import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
@@ -30,6 +30,8 @@ import { ASSET_DRAG_TYPE } from './AssetPanel';
 
 type Point = { x: number; y: number };
 type Handle = 'nw' | 'ne' | 'sw' | 'se';
+/** Apparence du trait de croquis en cours de tracé (voir `updateDraftPath`) ; `width` en unités de scène. */
+type DraftStroke = { color: string; width: number; pen: boolean };
 
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 const FIT_MARGIN = 48;
@@ -211,6 +213,17 @@ export function StageCanvas() {
   /** État effectif du calque (composé avec son groupe s'il en a un) : sa position réelle à l'écran, celle que voient les outils de tracé et la sélection. */
   const effectiveState = (layer: Layer, t = clock.time) => computeLayerStateInSequence(selectSequence(store.getState()), layer, t);
 
+  /**
+   * Couleur/épaisseur du prochain trait de croquis, en unités de scène : le croquis est dessiné sur son
+   * plan de travail (`rough.width`) étiré sur le cadre réel du calque — l'épaisseur affichée l'est d'autant.
+   */
+  const roughDraftStroke = (layer: Layer): Omit<DraftStroke, 'pen'> | undefined => {
+    if (!layer.rough) return undefined;
+    const s = effectiveState(layer);
+    const stretch = (s.width * (s.scale || 1)) / Math.max(1, layer.rough.width);
+    return { color: layer.rough.color, width: layer.rough.strokeWidth * stretch };
+  };
+
   /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
   const gesture = (e: ReactPointerEvent, apply: (dx: number, dy: number, ev: PointerEvent) => void) => {
     let recorded = false;
@@ -223,26 +236,54 @@ export function StageCanvas() {
     });
   };
 
-  /** Dessine le `d` courant (ou l'efface si `points` est vide) sur le tracé en cours, sans re-rendu React. */
-  const updateDraftPath = (points: StagePoint[]) => {
-    draftPathRef.current?.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
+  /**
+   * Dessine le tracé en cours, sans re-rendu React. Sans `stroke` : guide neutre (trajectoire, contour
+   * de panneau — règle CSS `.canvas__path-draft`). Avec `stroke` (croquis) : le trait tel qu'il sera
+   * rendu — sa couleur, son épaisseur et, au stylet, sa largeur variable selon la pression (même
+   * géométrie que le rendu final, `roughStrokeGeometry`). Styles posés en ligne : ils priment sur la
+   * règle CSS du guide, et sont remis à vide pour lui rendre la main.
+   */
+  const updateDraftPath = (points: StagePoint[], stroke?: DraftStroke) => {
+    const el = draftPathRef.current;
+    if (!el) return;
+    if (points.length === 0 || !stroke) {
+      el.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
+      Object.assign(el.style, { fill: '', stroke: '', strokeWidth: '', strokeLinecap: '', strokeLinejoin: '', vectorEffect: '' });
+      return;
+    }
+    const d = pointsToSmoothPath(points);
+    const geometry = roughStrokeGeometry({ d, color: stroke.color, width: stroke.width, widths: stroke.pen ? pointsToWidths(points) : undefined });
+    el.setAttribute('d', geometry.d);
+    // Épaisseur en unités de scène (pas `non-scaling-stroke`) : elle suit le zoom, comme le trait définitif.
+    Object.assign(
+      el.style,
+      geometry.fill
+        ? { fill: stroke.color, stroke: 'none', strokeWidth: '', strokeLinecap: '', strokeLinejoin: '', vectorEffect: 'none' }
+        : { fill: 'none', stroke: stroke.color, strokeWidth: String(stroke.width), strokeLinecap: 'round', strokeLinejoin: 'round', vectorEffect: 'none' },
+    );
   };
 
   /**
    * Capture un tracé à main levée (souris, doigt ou stylet) puis le lisse en courbe, pour l'outil
    * trajectoire comme pour le croquis. Au stylet (`pointerType === 'pen'`), capte aussi la pression
    * à chaque point ; `onCommit` reçoit alors les facteurs d'épaisseur correspondants (voir
-   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin.
+   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin. `stroke` : couleur et
+   * épaisseur du trait en cours (croquis), pour l'afficher tel qu'il sera rendu pendant le tracé.
    */
-  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string, widths: number[] | undefined, points: StagePoint[]) => void) => {
+  const startFreehandDraw = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    onCommit: (d: string, widths: number[] | undefined, points: StagePoint[]) => void,
+    stroke?: Omit<DraftStroke, 'pen'>,
+  ) => {
     const pen = e.pointerType === 'pen';
+    const draftStroke = stroke && { ...stroke, pen };
     const points: StagePoint[] = [{ ...toStage(e), pressure: pen ? e.pressure : undefined }];
-    updateDraftPath(points);
+    updateDraftPath(points, draftStroke);
     startDrag(
       e,
       (_dx, _dy, ev) => {
         points.push({ ...toStage(ev), pressure: pen ? ev.pressure : undefined });
-        updateDraftPath(points);
+        updateDraftPath(points, draftStroke);
       },
       (moved) => {
         updateDraftPath([]);
@@ -378,7 +419,7 @@ export function StageCanvas() {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
         }
-        startFreehandDraw(e, (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)));
+        startFreehandDraw(e, (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)), roughDraftStroke(selectedLayer));
       } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
       } else if (cropToolActive) {
