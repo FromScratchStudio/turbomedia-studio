@@ -4,6 +4,7 @@ import {
   type AnimatableProp,
   type Animated,
   type Easing,
+  type Group,
   type Keyframe,
   type Layer,
   type LayerState,
@@ -32,7 +33,7 @@ export function sampleTrack(keys: readonly Keyframe[] | undefined, t: number, fa
   const b = keys[hi]!;
   const span = b.t - a.t;
   const progress = span <= 0 ? 1 : (t - a.t) / span;
-  return a.v + (b.v - a.v) * applyEasing(a.ease, progress);
+  return a.v + (b.v - a.v) * applyEasing(a.ease, progress, a.bezier);
 }
 
 export function isLayerActive(layer: Layer, t: number): boolean {
@@ -90,13 +91,17 @@ export function shiftTracks(tracks: Tracks, delta: number): Tracks {
   return shifted;
 }
 
-/** Instants (triés, uniques) portant au moins une clé, toutes propriétés confondues. */
+/**
+ * Instants (triés, uniques) portant au moins une clé, toutes propriétés confondues — y compris, pour un
+ * calque image déformé ou un groupe riggé, les clés de ses canaux (os, points souples, cibles IK).
+ */
 export function keyframeTimes(item: Animated): number[] {
   const times: number[] = [];
-  for (const prop of ANIMATABLE_PROPS) {
-    for (const k of item.tracks[prop] ?? []) {
-      if (!times.some((t) => Math.abs(t - k.t) < KEYFRAME_EPSILON)) times.push(k.t);
-    }
-  }
+  const add = (keys: readonly Keyframe[] | undefined) => {
+    for (const k of keys ?? []) if (!times.some((t) => Math.abs(t - k.t) < KEYFRAME_EPSILON)) times.push(k.t);
+  };
+  for (const prop of ANIMATABLE_PROPS) add(item.tracks[prop]);
+  const deformTracks = (item as Partial<Layer>).deform?.tracks ?? (item as Partial<Group>).rig?.tracks;
+  for (const channel in deformTracks ?? {}) add(deformTracks![channel]);
   return times.sort((a, b) => a - b);
 }

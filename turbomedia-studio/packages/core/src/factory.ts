@@ -4,7 +4,6 @@ import {
   BACKUP_DIR,
   FONTS_DIR,
   FORMAT_ID,
-  FORMAT_VERSION,
   type Asset,
   type AssetType,
   type AudioEffects,
@@ -36,7 +35,7 @@ export function createProject(options: NewProjectOptions, now = new Date()): Pro
   const stamp = now.toISOString();
   return {
     format: FORMAT_ID,
-    version: FORMAT_VERSION,
+    version: 1, // un projet neuf n'utilise aucune fonctionnalité v2 (voir `requiredFormatVersion`)
     id: createId(),
     title: options.title.trim() || 'Sans titre',
     createdAt: stamp,

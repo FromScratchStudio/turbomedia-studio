@@ -1,4 +1,4 @@
-import { EXPORT_DIR, isExternalUrl, type Asset, type Project } from '@turbomedia/core';
+import { EXPORT_DIR, isExternalUrl, stringifyProject, withFormatVersion, type Asset, type Project } from '@turbomedia/core';
 import type { PlaybackMode } from '@turbomedia/player';
 import playerScript from '@turbomedia/player/dist/turbomedia-player.js?raw';
 import type { ProjectFiles } from '../storage/types';
@@ -130,7 +130,7 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
       ...project.sequences.map((s) => s.cover?.assetId),
     ].filter((id): id is string => Boolean(id)),
   );
-  const exported: Project = { ...project, assets: project.assets.filter((a) => usedAssetIds.has(a.id)), updatedAt: new Date().toISOString() };
+  const exported: Project = withFormatVersion({ ...project, assets: project.assets.filter((a) => usedAssetIds.has(a.id)), updatedAt: new Date().toISOString() });
 
   for (const asset of exported.assets) {
     if (isExternalUrl(asset.src)) continue;
@@ -152,7 +152,7 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
   }
 
   await write(PLAYER_FILE, playerScript, 'text/javascript');
-  await write(SEQUENCE_FILE, `${JSON.stringify(exported, null, 2)}\n`, 'application/json');
+  await write(SEQUENCE_FILE, stringifyProject(exported), 'application/json');
   await write(ASSETS_MANIFEST_FILE, `${JSON.stringify(assetsManifest(exported), null, 2)}\n`, 'application/json');
   await write('index.html', demoPage(exported, options), 'text/html');
 

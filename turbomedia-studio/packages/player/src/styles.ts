@@ -9,6 +9,8 @@ export const PLAYER_CSS = `${COMIC_FONTS_CSS}
 .tm-layer--text{display:flex;align-items:center;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;padding:.2em .4em}
 .tm-layer--rough svg{display:block;width:100%;height:100%}
 .tm-layer--panel svg{display:block;width:100%;height:100%;overflow:visible}
+.tm-layer--deform{overflow:visible}
+.tm-deform-canvas{position:absolute;left:0;top:0;display:block;pointer-events:none;max-width:none}
 .tm-border-overlay{position:absolute;left:0;top:0;pointer-events:none;box-sizing:border-box;display:none}
 .tm-player{position:relative;width:100%;max-height:100%;overflow:hidden;background:#000;outline:none;user-select:none;-webkit-user-select:none;cursor:pointer;font-family:system-ui,sans-serif;touch-action:manipulation}
 .tm-player:fullscreen{max-height:none;height:100%;aspect-ratio:auto!important}

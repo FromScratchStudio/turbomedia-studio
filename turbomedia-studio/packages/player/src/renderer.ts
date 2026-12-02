@@ -1,21 +1,34 @@
 import {
+  applyChannelValues,
+  applyGroupBinding,
+  contentRect,
+  groupSkinFor,
+  channelBaseValue,
+  ClipMixer,
   composeGroupState,
   computeGroupProps,
   computeLayerState,
   findAsset,
+  findClip,
   getAudioEffects,
+  sampleClip,
+  sampleDeformAt,
   type Border,
   type CustomFont,
   type Group,
   type GroupJitter,
   type Layer,
+  type LayerDeform,
   type LayerProps,
   type LayerState,
   type Project,
   type Sequence,
+  type GroupSkin,
+  type PlayClipOptions,
   type Shape,
 } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { DeformSurface, WebGLMeshRasterizer, type DeformBackend, type DeformStats } from './deform';
 import { isCapturableKind, layerCaptureBounds } from './capture';
 import { blinkMultiplier, nativeGradeFilterParts, shakeOffset } from './effects';
 import { panelGeometry } from './panel';
@@ -30,6 +43,8 @@ export interface RendererOptions {
   resolveUrl: AssetUrlResolver;
   /** `editor` : aucun calque ne capte la souris (l'éditeur gère la sélection par-dessus). */
   mode: 'player' | 'editor';
+  /** Rendu des images déformées (voir `DeformBackend`) ; `auto` par défaut. */
+  deformBackend?: DeformBackend;
 }
 
 interface LayerNode {
@@ -77,6 +92,28 @@ interface LayerNode {
   /** Dernières valeurs appliquées au filtre de réglage / dernière chaîne `filter` CSS écrite (évite les réécritures identiques, même logique que `maskGeometryKey`). */
   gradeKey?: string;
   filterKey?: string;
+  /** Calque image déformé (`layer.deform`) : contenu dessiné par un canevas au lieu d'un `<img>` (voir `DeformSurface`). */
+  deform?: DeformSurface;
+  /** Dernier état calculé du calque (taille, échelle) : permet de redessiner ses clips sans recalculer toute la scène. */
+  lastState?: LayerState;
+  /** Dernier état propre (avant le groupe), et dernier pliage par le squelette du groupe (voir `groupSkinOf`). */
+  lastLocal?: LayerState;
+  groupSkin?: { key: string; skin: GroupSkin };
+  /** Déformation effective mémorisée (timeline + clips) : rien n'est recalculé tant que ses entrées n'ont pas changé. */
+  deformCache?: { timeline: LayerDeform; version: number; preview?: ClipPreview; result: LayerDeform };
+}
+
+/** Aperçu d'un clip dans l'éditeur : le calque montre ce clip à son temps local `time`. */
+export interface ClipPreview {
+  layerId: string;
+  clipId: string;
+  time: number;
+}
+
+/** Fin d'un clip non bouclé, remontée au lecteur (événement `clipend`). */
+export interface LayerClipEnd {
+  layerId: string;
+  clipId: string;
 }
 
 /** Valeurs d'un groupe à l'image courante, partagées par tous ses membres (voir `SceneRenderer.withGroup`). */
@@ -141,6 +178,9 @@ const DRIFT_WHILE_PAUSED = 0.04;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
+/** Fréquence max. de relecture de l'échelle d'affichage (`getBoundingClientRect` force un calcul de mise en page). */
+const SCREEN_SCALE_REFRESH_MS = 500;
+
 /** `canvas.toBlob` encapsulée en promesse (voir `captureStage`/`captureLayer`). */
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
@@ -194,6 +234,17 @@ export class SceneRenderer {
   /** Polices importées déjà enregistrées (`CustomFont.id` → signature `fontFamily|src` posée), pour ne
    *  charger/décoder chaque police qu'une fois (voir `syncCustomFonts`), à la demande plutôt qu'au démarrage. */
   private readonly loadedFonts = new Map<string, string>();
+  /** Pixels d'écran par pixel de scène, mis en cache (voir `screenScale`). */
+  private screenScaleCache = { value: 1, at: Number.NEGATIVE_INFINITY };
+  /** Calque riggé montré dans la pose de REPOS de son squelette (édition du squelette ou des poids dans l'éditeur) ; `null` : aucun. */
+  private restPoseLayerId: string | null = null;
+  /** Lecteurs de clips par calque (mode `player` seulement : l'éditeur montre la timeline, et les clips en aperçu). */
+  private readonly clipMixers = new Map<string, ClipMixer>();
+  private clipPreview: ClipPreview | null = null;
+  /** Groupe riggé montré au repos (édition de son squelette dans l'éditeur) ; `null` : aucun. */
+  private restPoseGroupId: string | null = null;
+  /** Dimensions intrinsèques des assets (rectangle du contenu d'une image pliée par le squelette de son groupe). */
+  private assetSizes = new Map<string, { width: number; height: number }>();
 
   constructor(
     host: HTMLElement,
@@ -225,12 +276,14 @@ export class SceneRenderer {
 
     this.syncCustomFonts(project.customFonts);
     this.groups = new Map(sequence.groups.map((g) => [g.id, g]));
+    this.assetSizes = new Map(project.assets.map((a) => [a.id, { width: a.width ?? 0, height: a.height ?? 0 }]));
 
     const seen = new Set<string>();
     sequence.layers.forEach((layer, index) => {
       const asset = findAsset(project, layer.assetId);
       const url = asset ? this.options.resolveUrl(asset) : '';
-      const signature = `${layer.kind}|${layer.assetId ?? ''}|${url}`;
+      // Activer/retirer la déformation change la nature du contenu (`<img>` ↔ canevas) : nœud reconstruit.
+      const signature = `${layer.kind}|${layer.assetId ?? ''}|${url}|${layer.kind === 'image' && layer.deform ? 'deform' : ''}`;
 
       let node = this.nodes.get(layer.id);
       if (node && node.signature !== signature) {
@@ -256,6 +309,99 @@ export class SceneRenderer {
         this.nodes.delete(id);
       }
     }
+    this.syncClipMixers();
+  }
+
+  // ─── Clips (animations autonomes des déformations) ─────────────────────────
+
+  /**
+   * Un lecteur de clips par calque qui en a (mode `player`) ; le clip de fond (`autoplayClipId`) démarre
+   * dès que le calque entre en scène. Les lecteurs des calques qui quittent la scène sont oubliés.
+   */
+  private syncClipMixers(): void {
+    if (this.options.mode !== 'player') return;
+    for (const [id] of this.clipMixers) if (!this.nodes.get(id)?.layer.deform?.clips) this.clipMixers.delete(id);
+    for (const [id, node] of this.nodes) {
+      const deform = node.layer.deform;
+      if (!deform?.clips || this.clipMixers.has(id)) continue;
+      const mixer = new ClipMixer(() => findClip(this.nodes.get(id)?.layer.deform, this.nodes.get(id)?.layer.deform?.autoplayClipId ?? ''));
+      this.clipMixers.set(id, mixer);
+      const idle = findClip(deform, deform.autoplayClipId ?? '');
+      if (idle) mixer.play(idle, { transition: 0 });
+    }
+  }
+
+  /** Lecteur de clips d'un calque (`undefined` : calque absent de la scène, sans clip, ou mode éditeur). */
+  clipMixer(layerId: string): ClipMixer | undefined {
+    return this.clipMixers.get(layerId);
+  }
+
+  /** Lance un clip (id ou nom) sur un calque. Renvoie `false` si le calque ou le clip est introuvable. */
+  playClip(layerId: string, clip: string, options?: PlayClipOptions): boolean {
+    const mixer = this.clipMixers.get(layerId);
+    const found = findClip(this.nodes.get(layerId)?.layer.deform, clip);
+    if (!mixer || !found) return false;
+    mixer.play(found, options);
+    return true;
+  }
+
+  /**
+   * Fait avancer les clips de `dt` ms réelles. Renvoie s'il en reste d'actifs (il faut encore des images)
+   * et les clips terminés pendant ce pas.
+   */
+  advanceClips(dt: number): { active: boolean; ended: LayerClipEnd[] } {
+    let active = false;
+    const ended: LayerClipEnd[] = [];
+    for (const [layerId, mixer] of this.clipMixers) {
+      for (const e of mixer.advance(dt)) ended.push({ layerId, clipId: e.clipId });
+      active ||= mixer.active;
+    }
+    return { active, ended };
+  }
+
+  /**
+   * Redessine seulement les calques dont les clips ont changé, avec leur dernier état (horloge de fond :
+   * la séquence est à l'arrêt, inutile de recalculer toute la scène).
+   */
+  renderClipLayers(t: number): void {
+    const batch = this.options.deformBackend !== 'canvas2d' ? WebGLMeshRasterizer.for(this.stage.ownerDocument) : null;
+    batch?.beginBatch();
+    try {
+      for (const [layerId] of this.clipMixers) {
+        const node = this.nodes.get(layerId);
+        if (node?.deform && node.lastState?.active) {
+          const groupSkin = node.lastLocal ? this.groupSkinOf(node, node.lastLocal, t) : undefined;
+          node.deform.update(this.layerForDeform(node, t), node.lastState, { pose: node.layer.id !== this.restPoseLayerId, groupSkin });
+        }
+      }
+    } finally {
+      batch?.endBatch();
+    }
+  }
+
+  /** Éditeur : montre un clip à un temps local donné sur son calque (`null` : retour à la timeline). Prend effet au prochain rendu. */
+  setClipPreview(preview: ClipPreview | null): void {
+    this.clipPreview = preview;
+  }
+
+  /** Calque avec sa déformation effective à l'instant `t` : timeline, puis clips (lecteur) ou aperçu de clip (éditeur). */
+  private layerForDeform(node: LayerNode, t: number): Layer {
+    const deform = node.layer.deform!;
+    const timeline = sampleDeformAt(deform, t);
+    const mixer = this.clipMixers.get(node.layer.id);
+    const preview = this.clipPreview?.layerId === node.layer.id ? this.clipPreview : undefined;
+    const version = mixer?.version ?? 0;
+    const cache = node.deformCache;
+    if (cache && cache.timeline === timeline && cache.version === version && cache.preview === preview) return { ...node.layer, deform: cache.result };
+    let result = timeline;
+    if (preview) {
+      const clip = findClip(deform, preview.clipId);
+      if (clip) result = applyChannelValues(timeline, sampleClip(clip, preview.time, timeline));
+    } else if (mixer) {
+      result = applyChannelValues(timeline, mixer.values(timeline, (channel) => channelBaseValue(timeline, channel) ?? 0));
+    }
+    node.deformCache = { timeline, version, preview, result };
+    return { ...node.layer, deform: result };
   }
 
   /**
@@ -287,6 +433,17 @@ export class SceneRenderer {
   render(t: number, playing: boolean): void {
     if (playing && this.audioContext?.state === 'suspended') void this.audioContext.resume().catch(() => undefined);
     const groupFrames = new Map<string, GroupFrame>();
+    // Images déformées dessinées en WebGL : regroupées en un seul lot par image (voir `WebGLMeshRasterizer.beginBatch`).
+    const batch = this.options.deformBackend !== 'canvas2d' && [...this.nodes.values()].some((n) => n.deform) ? WebGLMeshRasterizer.for(this.stage.ownerDocument) : null;
+    batch?.beginBatch();
+    try {
+      this.renderNodes(t, playing, groupFrames);
+    } finally {
+      batch?.endBatch();
+    }
+  }
+
+  private renderNodes(t: number, playing: boolean, groupFrames: Map<string, GroupFrame>): void {
     for (const node of this.nodes.values()) {
       const local = computeLayerState(node.layer, t);
       const { style } = node.el;
@@ -302,6 +459,7 @@ export class SceneRenderer {
       const point = node.layer.motionPath ? this.pointOnPath(node, node.layer.motionPath.d, local.progress) : null;
       const positioned = point ? { ...local, x: point.x, y: point.y } : local;
       const state = this.withGroup(node.layer, positioned, t, groupFrames, true);
+      node.lastLocal = positioned;
       style.display = '';
       style.width = `${state.width}px`;
       style.height = `${state.height}px`;
@@ -317,8 +475,43 @@ export class SceneRenderer {
       this.updateMaskGeometry(node, state);
       this.updatePanel(node, state);
       this.updateGrade(node, state);
+      node.lastState = state;
+      if (node.deform) node.deform.update(this.layerForDeform(node, t), state, { pose: node.layer.id !== this.restPoseLayerId, groupSkin: this.groupSkinOf(node, positioned, t) });
       if (node.media) this.syncMedia(node, t, playing, state);
     }
+  }
+
+  /**
+   * Pixels d'écran par pixel de scène : densité de l'écran × zoom courant de l'affichage (mise à
+   * l'échelle du player dans sa page, zoom du canevas de l'éditeur…). Sert à dessiner les images
+   * déformées à la bonne résolution. Relu au plus toutes les `SCREEN_SCALE_REFRESH_MS`.
+   */
+  private readonly screenScale = (): number => {
+    const now = performance.now();
+    if (now - this.screenScaleCache.at < SCREEN_SCALE_REFRESH_MS) return this.screenScaleCache.value;
+    const view = this.stage.ownerDocument.defaultView;
+    const dpr = view?.devicePixelRatio || 1;
+    const width = parseFloat(this.stage.style.width) || 0;
+    const shown = this.stage.getBoundingClientRect().width;
+    const zoom = width > 0 && shown > 0 ? shown / width : 1;
+    this.screenScaleCache = { value: dpr * zoom, at: now };
+    return this.screenScaleCache.value;
+  };
+
+  /**
+   * Éditeur : montre le calque `layerId` dans la pose de repos de son squelette (modes qui travaillent
+   * au repos : maillage, squelette, poids), ou rétablit la pose courante (`null`). Sans effet sur le
+   * projet ; prend effet au prochain `render`. Le lecteur ne l'utilise jamais.
+   */
+  setRestPoseLayer(layerId: string | null): void {
+    this.restPoseLayerId = layerId;
+  }
+
+  /** État du dernier dessin de chaque image déformée (mesures de performance, tests). */
+  deformStats(): Map<string, DeformStats> {
+    const stats = new Map<string, DeformStats>();
+    for (const [id, node] of this.nodes) if (node.deform) stats.set(id, node.deform.lastStats);
+    return stats;
   }
 
   /**
@@ -338,7 +531,32 @@ export class SceneRenderer {
       frame = { g, jitter: { ...shake, opacity: blink } };
       frames.set(group.id, frame);
     }
-    return composeGroupState(local, group, frame.g, frame.jitter);
+    // Squelette du groupe (cas multicouche) : un calque rattaché à un os le suit, AVANT la transformation du groupe.
+    const bound = group.id === this.restPoseGroupId ? local : applyGroupBinding(layer, local, group, t);
+    return composeGroupState(bound, group, frame.g, frame.jitter);
+  }
+
+  /** Éditeur : montre le groupe `groupId` dans la pose de repos de son squelette (édition du squelette), ou rétablit la pose (`null`). */
+  setRestPoseGroup(groupId: string | null): void {
+    this.restPoseGroupId = groupId;
+  }
+
+  /**
+   * Pliage d'une image rattachée à plusieurs os du squelette de son groupe, à l'instant `t` (`undefined`
+   * sinon). Le même objet est renvoyé tant que rien ne change : la surface ne redessine pas.
+   */
+  private groupSkinOf(node: LayerNode, local: LayerState, t: number): GroupSkin | undefined {
+    const layer = node.layer;
+    const group = layer.groupId ? this.groups.get(layer.groupId) : undefined;
+    if (!group?.rig || !layer.bind || group.id === this.restPoseGroupId) return undefined;
+    const size = this.assetSizes.get(layer.assetId ?? '');
+    const rect = contentRect(layer.fit, local.width, local.height, size?.width ?? 0, size?.height ?? 0);
+    const skin = groupSkinFor(layer, local, group, t, rect);
+    if (!skin) return undefined;
+    const key = [...skin.toGroup, ...skin.deltas.flat(), ...skin.segments].map((v) => v.toFixed(5)).join(',');
+    if (node.groupSkin?.key === key) return node.groupSkin.skin;
+    node.groupSkin = { key, skin };
+    return skin;
   }
 
   /**
@@ -497,6 +715,16 @@ export class SceneRenderer {
         if (el.dataset['layerId'] !== onlyLayerId) el.remove();
       });
     }
+    // Un canevas cloné est vide (seul l'élément est copié, pas son contenu) : remplacé par son image courante, comme une vidéo.
+    clone.querySelectorAll<HTMLCanvasElement>('canvas.tm-deform-canvas').forEach((canvasEl) => {
+      const surface = this.nodes.get(canvasEl.dataset['layerId'] ?? '')?.deform;
+      const dataUrl = surface?.snapshot();
+      const img = doc.createElement('img');
+      img.className = canvasEl.className;
+      img.style.cssText = canvasEl.style.cssText;
+      if (dataUrl) img.src = dataUrl;
+      canvasEl.replaceWith(img);
+    });
     clone.querySelectorAll<HTMLVideoElement>('video').forEach((videoEl) => {
       const img = doc.createElement('img');
       img.className = videoEl.className;
@@ -599,9 +827,16 @@ export class SceneRenderer {
     let media: HTMLMediaElement | null = null;
     let rough: SVGSVGElement | undefined;
     let panel: SVGSVGElement | undefined;
+    let deform: DeformSurface | undefined;
 
     switch (layer.kind) {
       case 'image': {
+        if (layer.deform) {
+          deform = new DeformSurface(doc, url, layer.id, this.options.deformBackend ?? 'auto', this.screenScale);
+          el = deform.el;
+          el.classList.add('tm-layer--deform');
+          break;
+        }
         const img = doc.createElement('img');
         img.alt = '';
         img.draggable = false;
@@ -686,7 +921,7 @@ export class SceneRenderer {
 
     const grade = this.buildGradeFilter(doc, layer.id);
 
-    return { signature, el, media, layer, rough, panel, borderSvg, maskEl, maskBorderSvg, ...grade };
+    return { signature, el, media, layer, rough, panel, deform, borderSvg, maskEl, maskBorderSvg, ...grade };
   }
 
   /**
@@ -738,6 +973,8 @@ export class SceneRenderer {
     el.style.pointerEvents = interactive ? 'auto' : 'none';
 
     if (layer.kind === 'image' || layer.kind === 'video') el.style.objectFit = layer.fit;
+    // Image déformée : peut déborder de son cadre, sauf en « couvrir » (rognée au cadre, comme object-fit: cover).
+    if (node.deform) el.style.overflow = layer.fit === 'cover' ? 'hidden' : 'visible';
     if (node.media) {
       node.media.loop = false; // la boucle est calculée dans syncMedia
       if (!this.audioChains.has(layer.id)) node.media.muted = this.muted || layer.muted;
@@ -1008,6 +1245,7 @@ export class SceneRenderer {
   }
 
   private dispose(node: LayerNode): void {
+    node.deform?.dispose();
     this.audioChains.get(node.layer.id)?.dispose();
     this.audioChains.delete(node.layer.id);
     if (node.media) {

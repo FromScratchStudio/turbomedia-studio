@@ -6,6 +6,9 @@ import type { AssetUrlCache } from './assetUrls';
 import type { ClockSnapshot, PlaybackClock } from './clock';
 import type { EditorState, EditorStore } from './store';
 import type { ThumbnailCache } from './thumbnails';
+import type { ClipEditState, ClipEditStore } from './clipEdit';
+import type { RigToolState, RigToolStore } from './rigTool';
+import type { WarpToolState, WarpToolStore } from './warpTool';
 
 export interface EditorSession {
   ref: ProjectRef;
@@ -16,6 +19,12 @@ export interface EditorSession {
   assetUrls: AssetUrlCache;
   thumbnails: ThumbnailCache;
   actions: EditorActions;
+  /** État de l'outil de déformation (mode, sélection de points) — hors historique, voir `WarpToolStore`. */
+  warp: WarpToolStore;
+  /** État de l'outil Squelette (mode, os sélectionné, pinceau) — hors historique, voir `RigToolStore`. */
+  rig: RigToolStore;
+  /** Clip en cours d'édition (voir `ClipEditStore`) — hors historique. */
+  clipEdit: ClipEditStore;
   /** Sauvegarde immédiate (Ctrl+S, sortie de l'éditeur). */
   saveNow: () => Promise<void>;
 }
@@ -41,6 +50,21 @@ export function useEditor<T>(selector: (state: EditorState) => T): T {
 export function useClock(): ClockSnapshot {
   const { clock } = useSession();
   return useSyncExternalStore(clock.subscribe, clock.getSnapshot);
+}
+
+export function useWarpTool(): WarpToolState {
+  const { warp } = useSession();
+  return useSyncExternalStore(warp.subscribe, warp.getSnapshot);
+}
+
+export function useRigTool(): RigToolState {
+  const { rig } = useSession();
+  return useSyncExternalStore(rig.subscribe, rig.getSnapshot);
+}
+
+export function useClipEdit(): ClipEditState {
+  const { clipEdit } = useSession();
+  return useSyncExternalStore(clipEdit.subscribe, clipEdit.getSnapshot);
 }
 
 export function useAssetUrlsVersion(): number {

@@ -1,4 +1,5 @@
-import { isExternalUrl, parseProject, stepStops, type Cover, type Project, type Sequence } from '@turbomedia/core';
+import { isExternalUrl, parseProject, stepStops, type Cover, type PlayClipOptions, type Project, type Sequence } from '@turbomedia/core';
+import { DEFORM_BACKENDS, type DeformBackend } from './deform';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
 
@@ -18,7 +19,11 @@ export interface PlayerOptions {
   /** Base de résolution des chemins d'assets relatifs (par défaut : URL du JSON ou du document). */
   baseUrl?: string;
   resolveUrl?: AssetUrlResolver;
+  /** Rendu des images déformées (`auto` par défaut ; `webgl`/`canvas2d` pour diagnostiquer un appareil). */
+  deformBackend?: DeformBackend;
 }
+
+export const isDeformBackend = (v: unknown): v is DeformBackend => (DEFORM_BACKENDS as readonly unknown[]).includes(v);
 
 export interface PlayerState {
   sequenceIndex: number;
@@ -28,9 +33,18 @@ export interface PlayerState {
   playing: boolean;
   step: number;
   stepCount: number;
+  /** Pour l'événement `clipend` : le clip non bouclé qui vient de se terminer. */
+  clip?: { layerId: string; clipId: string; name: string };
 }
 
-export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate';
+export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend';
+
+/** État d'un calque animé par des clips (voir `TurboMediaPlayer.clipState`). */
+export interface LayerClipState {
+  /** Nom du clip qui joue (ou de celui sur lequel on est en pause), `null` : aucun. */
+  clip: string | null;
+  paused: boolean;
+}
 type Listener = (state: PlayerState) => void;
 
 /** Tolérance (ms) pour considérer qu'on est « sur » un arrêt. */
@@ -40,7 +54,7 @@ export class TurboMediaPlayer {
   readonly root: HTMLDivElement;
   private readonly viewport: HTMLDivElement;
   private readonly renderer: SceneRenderer;
-  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl'>>;
+  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend'>>;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly cleanups: (() => void)[] = [];
   private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement } | null = null;
@@ -52,6 +66,11 @@ export class TurboMediaPlayer {
   private stops: number[] = [];
   private rafId = 0;
   private lastFrame = 0;
+  /** Horloge de fond des clips (voir `ensureClipClock`) : 0 = arrêtée. */
+  private clipRafId = 0;
+  private clipLastFrame = 0;
+  /** Le lecteur est-il visible dans la page (IntersectionObserver) ? Hors écran, les clips ne tournent pas. */
+  private onScreen = true;
   private readonly resolveUrl: AssetUrlResolver;
   /** Overlay plein cadre de la couverture d'intro (voir `effectiveCover`), créé à la demande. */
   private coverEl: HTMLImageElement | null = null;
@@ -102,7 +121,7 @@ export class TurboMediaPlayer {
     this.viewport = doc.createElement('div');
     this.viewport.className = 'tm-viewport';
     this.root.appendChild(this.viewport);
-    this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl });
+    this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
 
     if (this.options.controls) this.buildControls();
     container.appendChild(this.root);
@@ -139,6 +158,8 @@ export class TurboMediaPlayer {
     if (this.playing) return;
     if (this.atSequenceEnd() && !this.advanceSequence()) return;
     this.playing = true;
+    cancelAnimationFrame(this.clipRafId); // la boucle principale prend le relais pour les clips
+    this.clipRafId = 0;
     this.lastFrame = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
     this.emit('play');
@@ -150,6 +171,7 @@ export class TurboMediaPlayer {
     cancelAnimationFrame(this.rafId);
     this.draw();
     this.emit('pause');
+    this.ensureClipClock();
   }
 
   toggle(): void {
@@ -195,6 +217,7 @@ export class TurboMediaPlayer {
     this.syncCover(time);
     this.seek(time);
     this.emit('sequencechange');
+    this.ensureClipClock();
   }
 
   setMuted(muted: boolean): void {
@@ -207,8 +230,90 @@ export class TurboMediaPlayer {
     else void this.root.requestFullscreen?.().catch(() => undefined);
   }
 
+  // ─── Clips ──────────────────────────────────────────────────────────────────
+
+  /**
+   * Lance le clip `clip` (nom ou id) du calque `layerId`, en fondu depuis l'état courant (`transition`
+   * ms, défaut : celui du clip). Fonctionne aussi pendant que la séquence attend un clic à un point
+   * d'arrêt. Renvoie `false` si le calque n'est pas dans la séquence courante ou n'a pas ce clip.
+   */
+  playClip(layerId: string, clip: string, options?: PlayClipOptions): boolean {
+    const ok = this.renderer.playClip(layerId, clip, options);
+    if (ok) this.ensureClipClock();
+    return ok;
+  }
+
+  /** Arrête les clips d'un calque, en fondu vers les valeurs de la timeline. */
+  stopClip(layerId: string, options?: PlayClipOptions): void {
+    this.renderer.clipMixer(layerId)?.stop(options);
+    this.ensureClipClock();
+  }
+
+  /** Met en pause les clips d'un calque, ou de tous les calques. */
+  pauseClips(layerId?: string): void {
+    for (const mixer of this.mixers(layerId)) mixer.pause();
+  }
+
+  /** Reprend les clips d'un calque, ou de tous les calques. */
+  resumeClips(layerId?: string): void {
+    for (const mixer of this.mixers(layerId)) mixer.resume();
+    this.ensureClipClock();
+  }
+
+  /** Vitesse des clips d'un calque (1 = normale), en plus de la vitesse propre de chaque clip. */
+  setClipSpeed(layerId: string, speed: number): void {
+    this.renderer.clipMixer(layerId)?.setSpeed(speed);
+  }
+
+  clipState(layerId: string): LayerClipState {
+    const mixer = this.renderer.clipMixer(layerId);
+    return { clip: mixer?.current?.name ?? null, paused: mixer?.isPaused ?? false };
+  }
+
+  private mixers(layerId?: string) {
+    if (layerId) {
+      const mixer = this.renderer.clipMixer(layerId);
+      return mixer ? [mixer] : [];
+    }
+    return this.sequence.layers.map((l) => this.renderer.clipMixer(l.id)).filter((m) => m !== undefined);
+  }
+
+  /** Fait avancer les clips (appelé à chaque image, par la lecture ou par l'horloge de fond). */
+  private advanceClips(dt: number): boolean {
+    const { active, ended } = this.renderer.advanceClips(dt);
+    for (const e of ended) {
+      const name = this.sequence.layers.find((l) => l.id === e.layerId)?.deform?.clips?.find((c) => c.id === e.clipId)?.name ?? '';
+      this.emit('clipend', { layerId: e.layerId, clipId: e.clipId, name });
+    }
+    return active;
+  }
+
+  /**
+   * Horloge de fond : fait tourner les clips pendant que la séquence est à l'arrêt (point d'arrêt,
+   * pause). Ne tourne que s'il y a un clip actif et que le lecteur est visible ; s'arrête d'elle-même
+   * sinon. Onglet masqué : le navigateur suspend `requestAnimationFrame`, donc l'horloge aussi (et le
+   * temps des clips ne fait pas de bond au retour : un pas est borné à 100 ms). Pendant la lecture de la
+   * séquence, c'est la boucle principale (`tick`) qui fait avancer les clips.
+   */
+  private ensureClipClock(): void {
+    if (this.clipRafId || this.playing || !this.onScreen) return;
+    this.clipLastFrame = performance.now();
+    this.clipRafId = requestAnimationFrame(this.clipTick);
+  }
+
+  private readonly clipTick = (now: number): void => {
+    this.clipRafId = 0;
+    if (this.playing || !this.onScreen) return;
+    const dt = Math.min(Math.max(0, now - this.clipLastFrame), 100);
+    this.clipLastFrame = now;
+    const active = this.advanceClips(dt);
+    this.renderer.renderClipLayers(Math.min(this.time, this.sequence.duration - EPS));
+    if (active) this.clipRafId = requestAnimationFrame(this.clipTick);
+  };
+
   destroy(): void {
     cancelAnimationFrame(this.rafId);
+    cancelAnimationFrame(this.clipRafId);
     this.playing = false;
     for (const cleanup of this.cleanups) cleanup();
     this.listeners.clear();
@@ -287,6 +392,7 @@ export class TurboMediaPlayer {
     // (sinon le temps reculerait sous l'arrêt courant ; la borne haute évite un saut après un onglet masqué).
     const elapsed = Math.min(Math.max(0, now - this.lastFrame), 100);
     this.lastFrame = now;
+    this.advanceClips(elapsed);
     if (this.coverRemaining > 0) {
       this.coverRemaining -= elapsed;
       if (this.coverRemaining <= 0) this.hideCover();
@@ -294,7 +400,10 @@ export class TurboMediaPlayer {
       this.rafId = requestAnimationFrame(this.tick);
       return;
     }
-    const target = this.nextStop(this.time);
+    // Comparaison STRICTE (pas la tolérance de `nextStop`) : une image qui tombe à moins d'1 ms avant un
+    // arrêt ne doit pas le faire sauter — sinon la lecture le dépassait, puis dépassait la fin de la
+    // séquence sans jamais s'arrêter. L'arrivée se fait toujours exactement sur l'arrêt (`landOnStop`).
+    const target = this.stops.find((s) => s > this.time);
     const next = this.time + elapsed;
     if (target !== undefined && next >= target) {
       this.landOnStop(target);
@@ -364,10 +473,10 @@ export class TurboMediaPlayer {
     return 0;
   }
 
-  private emit(event: PlayerEvent): void {
+  private emit(event: PlayerEvent, clip?: PlayerState['clip']): void {
     const listeners = this.listeners.get(event);
     if (!listeners || listeners.size === 0) return;
-    const state = this.state;
+    const state = clip ? { ...this.state, clip } : this.state;
     for (const listener of listeners) listener(state);
   }
 
@@ -387,6 +496,17 @@ export class TurboMediaPlayer {
     const view = this.root.ownerDocument.defaultView;
     if (view && 'ResizeObserver' in view) {
       const observer = new view.ResizeObserver(() => this.layout());
+      observer.observe(this.root);
+      this.cleanups.push(() => observer.disconnect());
+    }
+    // Hors de l'écran (page qui défile), les clips ne tournent pas : pas de calcul ni de dessin inutiles.
+    if (view && 'IntersectionObserver' in view) {
+      const observer = new view.IntersectionObserver((entries) => {
+        const visible = entries.some((e) => e.isIntersecting);
+        if (visible === this.onScreen) return;
+        this.onScreen = visible;
+        if (visible) this.ensureClipClock();
+      });
       observer.observe(this.root);
       this.cleanups.push(() => observer.disconnect());
     }

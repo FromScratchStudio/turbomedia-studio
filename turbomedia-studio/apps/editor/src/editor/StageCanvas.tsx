@@ -1,9 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   addRoughStroke,
+  canDeform,
   computeGroupProps,
   computeLayerState,
   computeLayerStateInSequence,
+  enableDeform,
+  enableGroupRig,
+  enableRig,
   findAsset,
   setMaskPoints,
   setMotionPath,
@@ -17,7 +21,7 @@ import {
   type LayerState,
   type Sequence,
 } from '@turbomedia/core';
-import { isCapturableKind, SceneRenderer, scalePercentPath } from '@turbomedia/player';
+import { isCapturableKind, SceneRenderer, scalePercentPath, type ClipPreview } from '@turbomedia/player';
 import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
@@ -25,8 +29,12 @@ import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
 import { folderNameFor } from '../screens/NewProjectDialog';
 import { createZip } from '../services/zip';
-import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
+import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useRigTool, useSession, useWarpTool } from '../state/context';
+import type { ClipEditState } from '../state/clipEdit';
+import { isRestMode, RIG_MODE_LABELS, RIG_MODES, type RigMode } from '../state/rigTool';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
+import { RigOverlay } from './RigOverlay';
+import { WarpOverlay } from './WarpOverlay';
 
 type Point = { x: number; y: number };
 type Handle = 'nw' | 'ne' | 'sw' | 'se';
@@ -83,8 +91,12 @@ function groupContainsPoint(group: Group, p: Point, t: number): boolean {
   return containsPoint(computeGroupProps(group, t), p);
 }
 
+const clipPreviewOf = (s: ClipEditState): ClipPreview | null => (s.layerId && s.clipId ? { layerId: s.layerId, clipId: s.clipId, time: s.time } : null);
+
 export function StageCanvas() {
-  const { store, clock, assetUrls, actions } = useSession();
+  const { store, clock, assetUrls, actions, warp, rig, clipEdit } = useSession();
+  const warpTool = useWarpTool();
+  const rigTool = useRigTool();
   const project = useEditor((s) => s.project);
   const sequence = useEditor(selectSequence);
   const urlsVersion = useAssetUrlsVersion();
@@ -114,6 +126,21 @@ export function StageCanvas() {
   const pinchAnchorRef = useRef<{ stage: Point; client: ClientPoint } | null>(null);
   const { width: stageWidth, height: stageHeight } = project.stage;
   const selectedLayer = useEditor(selectLayer);
+  const selectedGroupForRig = useEditor(selectGroup);
+  /** Groupe ciblé par l'outil Squelette (cas multicouche) : groupe sélectionné, aucun calque sélectionné. */
+  const rigGroup = !selectedLayer ? selectedGroupForRig : undefined;
+
+  // Changer de calque vide la sélection de points de l'outil de déformation (elle désignait les sommets de l'ancien).
+  useEffect(() => warp.clearSelection(), [selectedLayer?.id, warp]);
+  useEffect(() => rig.clearSelection(), [selectedLayer?.id, rig]);
+  // L'édition d'un clip concerne un calque : elle se termine quand on en sélectionne un autre.
+  useEffect(() => {
+    if (clipEdit.getSnapshot().layerId !== (selectedLayer?.id ?? null)) clipEdit.close();
+  }, [selectedLayer?.id, clipEdit]);
+
+  // Les modes qui travaillent au repos (maillage, création/ajustement du squelette, poids) montrent l'image riggée au repos.
+  const restPoseLayerId = selectedLayer?.deform?.skeleton && (warpTool.active || (rigTool.active && isRestMode(rigTool.mode))) ? selectedLayer.id : null;
+  const restPoseGroupId = rigGroup?.rig && rigTool.active && isRestMode(rigTool.mode) ? rigGroup.id : null;
 
   useEffect(() => {
     const renderer = new SceneRenderer(hostRef.current!, { mode: 'editor', resolveUrl: assetUrls.resolve });
@@ -128,8 +155,23 @@ export function StageCanvas() {
     const renderer = rendererRef.current;
     if (!renderer) return;
     renderer.setScene(project, sequence);
+    renderer.setRestPoseLayer(restPoseLayerId);
+    renderer.setRestPoseGroup(restPoseGroupId);
+    renderer.setClipPreview(clipPreviewOf(clipEdit.getSnapshot()));
     renderer.render(clock.time, clock.playing);
-  }, [project, sequence, urlsVersion, clock]);
+  }, [project, sequence, urlsVersion, clock, restPoseLayerId, restPoseGroupId, clipEdit]);
+
+  // Aperçu du clip en cours d'édition : rendu impératif à chaque changement de son temps local (lecture d'aperçu comprise).
+  useEffect(
+    () =>
+      clipEdit.subscribe(() => {
+        const renderer = rendererRef.current;
+        if (!renderer) return;
+        renderer.setClipPreview(clipPreviewOf(clipEdit.getSnapshot()));
+        renderer.render(clock.time, clock.playing);
+      }),
+    [clipEdit, clock],
+  );
 
   // Rendu impératif à chaque image : pas de re-rendu React du canvas pendant la lecture.
   useEffect(() => clock.subscribe(() => rendererRef.current?.render(clock.time, clock.playing)), [clock]);
@@ -454,8 +496,8 @@ export function StageCanvas() {
     actions.addAssetLayer(asset, toStage(e));
   };
 
-  /** Désactive tous les outils/la loupe (clic dans le vide, ou avant d'en activer un autre). */
-  const clearTools = () => {
+  /** Désactive les outils propres à la scène (tracés, loupe). */
+  const clearLocalTools = () => {
     setLoupeActive(false);
     setPathToolActive(false);
     setRoughToolActive(false);
@@ -463,6 +505,68 @@ export function StageCanvas() {
     setMaskToolActive(false);
     setPanelToolActive(false);
     setPolygonDraft(null);
+  };
+
+  /** Désactive tous les outils/la loupe (clic dans le vide, ou avant d'en activer un autre). */
+  const clearTools = () => {
+    clearLocalTools();
+    warp.deactivate();
+    rig.deactivate();
+  };
+
+  // Déformer et Squelette peuvent aussi être activés depuis l'inspecteur : ils restent exclusifs entre eux et avec les autres outils.
+  useEffect(() => {
+    if (!warpTool.active) return;
+    clearLocalTools();
+    rig.deactivate();
+  }, [warpTool.active, rig]);
+  useEffect(() => {
+    if (!rigTool.active) return;
+    clearLocalTools();
+    warp.deactivate();
+  }, [rigTool.active, warp]);
+
+  /**
+   * Outil de déformation : à la première activation sur une image, crée son maillage par défaut
+   * (proportionné à l'image) — c'est ce qui rend l'image « déformable ».
+   */
+  const toggleWarpTool = () => {
+    const next = !warpTool.active;
+    clearTools();
+    if (!next || !selectedLayer || !canDeform(selectedLayer)) return;
+    if (!selectedLayer.deform) {
+      const asset = findAsset(project, selectedLayer.assetId);
+      const aspect = asset?.width && asset.height ? asset.width / asset.height : selectedLayer.props.width / Math.max(1, selectedLayer.props.height);
+      actions.updateLayer(selectedLayer.id, (l) => enableDeform(l, aspect));
+      notify('Maillage créé : l’image est maintenant déformable (réglages dans l’inspecteur, section « Déformation »).');
+    }
+    warp.set({ active: true });
+  };
+
+  /** Outil Squelette : à la première activation sur une image, lui ajoute un squelette vide (et un maillage s'il n'en a pas). */
+  const toggleRigTool = () => {
+    const next = !rigTool.active;
+    clearTools();
+    if (!next) return;
+    // Groupe sélectionné : squelette du groupe (cas multicouche), ses calques s'y rattachent.
+    if (rigGroup) {
+      if (!rigGroup.rig) {
+        actions.updateGroupAnimation(rigGroup.id, enableGroupRig);
+        rig.set({ mode: 'create', selectedBoneId: null });
+        notify('Squelette ajouté au groupe : tracez les os sur la scène, puis rattachez chaque calque à ses os (inspecteur du calque, « Rattachement au squelette »).');
+      } else if (rigTool.mode === 'weights') rig.set({ mode: 'setup' });
+      rig.set({ active: true });
+      return;
+    }
+    if (!selectedLayer || !canDeform(selectedLayer)) return;
+    if (!selectedLayer.deform?.skeleton) {
+      const asset = findAsset(project, selectedLayer.assetId);
+      const aspect = asset?.width && asset.height ? asset.width / asset.height : selectedLayer.props.width / Math.max(1, selectedLayer.props.height);
+      actions.updateLayer(selectedLayer.id, (l) => enableRig(l, aspect));
+      rig.set({ mode: 'create', selectedBoneId: null });
+      notify('Squelette ajouté : glissez sur l’image pour tracer les os (réglages dans l’inspecteur, section « Squelette »).');
+    }
+    rig.set({ active: true });
   };
   const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive || panelToolActive;
 
@@ -528,6 +632,8 @@ export function StageCanvas() {
           setMaskToolActive(false);
           setPanelToolActive(false);
           setPolygonDraft(null);
+          warp.deactivate();
+          rig.deactivate();
         }}
       >
         <div
@@ -554,6 +660,8 @@ export function StageCanvas() {
           )}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
           {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
+          <WarpOverlay zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />
+          <RigOverlay zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
@@ -649,6 +757,45 @@ export function StageCanvas() {
         >
           ▱ Forme du panneau
         </button>
+        <button
+          type="button"
+          className={warpTool.active ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked || !canDeform(selectedLayer)}
+          onClick={toggleWarpTool}
+          title="Déformer : manipulez le maillage de l’image sélectionnée (points du maillage, ou points souples à influence progressive) — Échap pour quitter"
+        >
+          🕸 Déformer
+        </button>
+        {warpTool.active && selectedLayer?.deform && (
+          <>
+            <select value={warpTool.mode} onChange={(e) => warp.setMode(e.target.value as 'direct' | 'soft')} aria-label="Mode de déformation">
+              <option value="direct">Points du maillage</option>
+              <option value="soft">Points souples</option>
+            </select>
+            <label className="checkbox" title="Masquer la grille pour juger le résultat">
+              <input type="checkbox" checked={warpTool.showMesh} onChange={(e) => warp.set({ showMesh: e.target.checked })} />
+              Maillage
+            </label>
+          </>
+        )}
+        <button
+          type="button"
+          className={rigTool.active ? 'active' : ''}
+          disabled={rigGroup ? false : !selectedLayer || selectedLayer.locked || !canDeform(selectedLayer)}
+          onClick={toggleRigTool}
+          title="Squelette : tracez les os de l’image sélectionnée (ou du groupe sélectionné), ajustez-les, posez-les, peignez leur influence, posez des cibles IK — Échap pour quitter"
+        >
+          🦴 Squelette
+        </button>
+        {rigTool.active && (selectedLayer?.deform?.skeleton || rigGroup?.rig) && (
+          <select value={rigTool.mode} onChange={(e) => rig.set({ mode: e.target.value as RigMode })} aria-label="Mode du squelette">
+            {RIG_MODES.filter((m) => !(rigGroup && m === 'weights')).map((m) => (
+              <option key={m} value={m}>
+                {RIG_MODE_LABELS[m]}
+              </option>
+            ))}
+          </select>
+        )}
         {polygonDraft && (
           <>
             <button type="button" disabled={polygonDraft.points.length < 3} onClick={finishPolygon} title="Terminer le polygone (Entrée)">
@@ -806,6 +953,15 @@ function Loupe({ active, zoom, frameRef }: { active: boolean; zoom: number; fram
     if (!source || !mirror) return;
     const clone = source.cloneNode(true) as HTMLElement;
     clone.style.transform = ''; // on repart des coordonnées natives de la scène ; le grossissement est géré ci-dessous
+    // Un canevas cloné est vide : on recopie l'image courante de chaque image déformée.
+    const canvases = source.querySelectorAll('canvas');
+    clone.querySelectorAll('canvas').forEach((c, i) => {
+      const original = canvases[i];
+      if (!original || original.width === 0 || original.height === 0) return;
+      c.width = original.width;
+      c.height = original.height;
+      c.getContext('2d')?.drawImage(original, 0, 0);
+    });
     const originals = source.querySelectorAll('video');
     clone.querySelectorAll('video').forEach((c, i) => {
       const original = originals[i];

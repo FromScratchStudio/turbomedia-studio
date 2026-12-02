@@ -5,7 +5,16 @@
  */
 
 export const FORMAT_ID = 'turbomedia';
-export const FORMAT_VERSION = 1;
+/**
+ * Version la plus récente que ce logiciel sait lire. Un document n'est écrit en version 2 que s'il
+ * utilise une fonctionnalité de cette version (déformation d'image, voir `LayerDeform`) — sinon il
+ * reste en version 1, lisible par les éditeurs/players antérieurs (voir `requiredFormatVersion`).
+ * Un logiciel antérieur refuse un document v2 plutôt que de l'ouvrir en perdant silencieusement ses
+ * déformations (sa validation ignore les champs qu'elle ne connaît pas, puis réenregistrerait sans eux).
+ */
+export const FORMAT_VERSION = 2;
+export const FORMAT_VERSIONS = [1, 2] as const;
+export type FormatVersion = (typeof FORMAT_VERSIONS)[number];
 
 /** Nom du fichier projet à la racine du dossier projet. */
 export const PROJECT_FILE = 'project.turbomedia.json';
@@ -138,14 +147,28 @@ export const ANIMATABLE_PROPS = [
 export type AnimatableProp = (typeof ANIMATABLE_PROPS)[number];
 export type LayerProps = Record<AnimatableProp, number>;
 
-export const EASINGS = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'] as const;
+export const EASINGS = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold', 'bezier'] as const;
 export type Easing = (typeof EASINGS)[number];
 
-/** Image clé : `ease` décrit l'interpolation entre cette clé et la suivante. */
+/**
+ * Courbe de Bézier cubique `[x1, y1, x2, y2]`, mêmes conventions que `cubic-bezier()` en CSS : la
+ * courbe va de (0, 0) à (1, 1), x = progression du temps (x1, x2 dans [0, 1]), y = progression de la
+ * valeur (peut sortir de [0, 1] : dépassement, rebond).
+ */
+export type BezierCurve = [number, number, number, number];
+
+/** Courbe donnée à une clé passée en « bezier » sans courbe explicite (`ease` CSS). */
+export const DEFAULT_BEZIER: BezierCurve = [0.25, 0.1, 0.25, 1];
+
+/**
+ * Image clé : `ease` décrit l'interpolation entre cette clé et la suivante ; `bezier` porte la courbe
+ * quand `ease` vaut `bezier` (absente sinon). Une clé « bezier » rend le projet version 2.
+ */
 export interface Keyframe {
   t: number;
   v: number;
   ease: Easing;
+  bezier?: BezierCurve;
 }
 
 export type Tracks = Partial<Record<AnimatableProp, Keyframe[]>>;
@@ -280,6 +303,205 @@ export interface Layer {
   border?: Border;
   /** Masque par forme (alpha) ; absent = pas de masque. */
   mask?: Mask;
+  /** Déformation par maillage (calques `image` uniquement) ; absente = image rendue telle quelle. Voir `LayerDeform`. */
+  deform?: LayerDeform;
+  /** Rattachement aux os du squelette de son groupe (voir `LayerBinding`, `GroupRig`). */
+  bind?: LayerBinding;
+}
+
+/**
+ * Maillage d'une image déformable : grille régulière de `cols` × `rows` cellules (2 triangles chacune)
+ * posée sur le CONTENU de l'image (son rectangle d'affichage selon `Layer.fit`, pas la boîte du
+ * calque). Régénérée de façon déterministe à partir de ces seuls paramètres (voir `buildMeshGeometry`)
+ * — le fichier ne stocke ni sommets, ni UV, ni indices.
+ * `trim` : l'éditeur retire du maillage les cellules entièrement transparentes de l'image ; `cull`
+ * en garde le résultat (index de cellule `row * cols + col`), calculé une fois par l'éditeur à partir des
+ * pixels — le player ne peut pas toujours lire les pixels (image d'une autre origine, ouverture `file://`).
+ */
+export interface DeformMesh {
+  cols: number;
+  rows: number;
+  trim: boolean;
+  cull?: number[];
+}
+
+export const DEFORMER_KINDS = ['soft'] as const;
+export type DeformerKind = (typeof DEFORMER_KINDS)[number];
+
+/**
+ * Point de contrôle « souple » : déplace de (`dx`, `dy`) les sommets proches de (`u`, `v`), avec une
+ * influence qui décroît progressivement jusqu'à s'annuler à `radius` (voir `softWeight`).
+ * Unités : coordonnées normalisées du contenu (0–1 sur la largeur pour `u`/`dx`, sur la hauteur pour
+ * `v`/`dy`) ; `radius` est exprimé en hauteurs de contenu et mesuré dans l'espace des pixels (la zone
+ * d'influence reste un cercle, même sur une image non carrée).
+ */
+export interface SoftDeformer {
+  kind: 'soft';
+  id: string;
+  u: number;
+  v: number;
+  dx: number;
+  dy: number;
+  radius: number;
+}
+
+/**
+ * Déformateurs procéduraux, appliqués dans l'ordre après les déplacements directs. Union extensible :
+ * une rotation locale, une torsion, une courbure ou un « squash & stretch » s'ajouteront comme
+ * nouveaux `kind` (type + évaluateur dans `DEFORMER_EVALUATORS` + lecture dans `validate.ts`).
+ */
+export type Deformer = SoftDeformer;
+
+/**
+ * Déformation d'une image par maillage (« warp »). Deux modes d'édition complémentaires, cumulés au
+ * rendu : `offsets`, déplacement direct de chaque sommet (`[dx0, dy0, dx1, dy1, …]`, un couple par
+ * sommet de la grille, mêmes unités normalisées que `SoftDeformer.dx/dy` ; absent = aucun), puis
+ * `deformers`, déformations souples par points de contrôle.
+ */
+export interface LayerDeform {
+  mesh: DeformMesh;
+  offsets?: number[];
+  deformers: Deformer[];
+  /** Squelette qui anime l'image par « skinning », appliqué APRÈS le warp (voir `evaluateDeform`) ; absent = pas de rig. */
+  skeleton?: Skeleton;
+  /**
+   * Images clés des paramètres de déformation sur la timeline de la séquence, par canal (voir
+   * `DeformChannel`). Comme `Layer.tracks` pour les propriétés : la valeur de base (pose de l'os,
+   * décalage du point souple) s'applique tant qu'un canal n'a pas de clé. Absent = rien d'animé.
+   */
+  tracks?: Record<string, Keyframe[]>;
+  /** Animations autonomes (respiration, salut…) jouées par-dessus la timeline, voir `AnimationClip`. */
+  clips?: AnimationClip[];
+  /** Clip lancé automatiquement, en boucle de fond, dès que le calque est à l'écran (lecteur seulement). */
+  autoplayClipId?: string;
+}
+
+/**
+ * Canal animable d'une déformation : `bone:<id d'os>:rotation|x|y` (écart de pose de l'os, mêmes
+ * unités que `BonePose`) ou `soft:<id de point souple>:dx|dy` (décalage du point, voir `SoftDeformer`).
+ * Voir `boneChannel`, `softChannel`, `parseDeformChannel`.
+ */
+export type DeformChannel = string;
+
+/**
+ * Clip : animation nommée des canaux de déformation, sur son propre temps (0 → `duration` ms), jouée
+ * indépendamment de la timeline de la séquence — y compris pendant qu'elle attend un clic à un point
+ * d'arrêt. Ses valeurs remplacent celles de la timeline pour les canaux qu'il anime ; on passe d'un clip
+ * à l'autre (ou au retour à la timeline) par un fondu de `blendIn` ms.
+ */
+export interface AnimationClip {
+  id: string;
+  name: string;
+  duration: number;
+  loop: boolean;
+  /** Vitesse de lecture (1 = normale). */
+  speed: number;
+  /** Durée du fondu d'entrée (ms) quand ce clip démarre ou succède à un autre. */
+  blendIn: number;
+  tracks: Record<string, Keyframe[]>;
+}
+
+/**
+ * Os d'un squelette, dans sa pose de REPOS (« setup ») : position de son articulation (tête) et
+ * orientation, exprimées dans le repère de son parent — origine à la tête du parent, axe x le long du
+ * parent ; pour un os racine, dans le repère du squelette (voir `Skeleton`). La queue de l'os est à
+ * `length` le long de son axe x. Rotation en degrés, sens horaire (y vers le bas, comme à l'écran).
+ * Les enfants ne sont pas stockés : ils se déduisent de `parentId` (voir `boneChildren`).
+ */
+export interface Bone {
+  id: string;
+  name: string;
+  parentId?: string;
+  x: number;
+  y: number;
+  rotation: number;
+  length: number;
+  /**
+   * Contrainte de rotation (articulation) : bornes de l'écart de pose `BonePose.rotation`, en degrés
+   * (coude, genou qui ne se plient que dans un sens). Absentes = rotation libre. Respectées par la pose
+   * animée comme par la cinématique inverse.
+   */
+  minRotation?: number;
+  maxRotation?: number;
+}
+
+/**
+ * Écart d'un os à sa pose de repos (pose courante) : rotation ajoutée (degrés) et translation de son
+ * articulation dans le repère de son parent. Champs absents = 0. C'est cette pose que l'étape
+ * « animation » fera varier dans le temps ; la pose de repos, elle, ne change qu'en mode Setup.
+ */
+export interface BonePose {
+  rotation?: number;
+  x?: number;
+  y?: number;
+}
+
+/** Nombre maximal d'os influençant un même sommet (limite classique du skinning, voir `SkinWeights`). */
+export const MAX_BONE_INFLUENCES = 4;
+
+/**
+ * Poids peints : `MAX_BONE_INFLUENCES` emplacements par sommet du maillage, dans l'ordre des sommets.
+ * `bones[k]` : index de l'os dans `Skeleton.bones` (−1 = emplacement vide) ; `weights[k]` : son poids.
+ * Les poids d'un sommet sont normalisés (somme 1) ; un sommet sans aucune influence reste immobile.
+ */
+export interface SkinWeights {
+  bones: number[];
+  weights: number[];
+}
+
+/**
+ * Squelette d'une image (cas « image unique »). Repère : celui du contenu de l'image, origine en haut à
+ * gauche, unité = hauteur du contenu, l'image occupant `aspect` × 1 — un repère ISOTROPE (rotations
+ * sans distorsion) fixé à la création, si bien que le squelette reste attaché au dessin même si le
+ * calque est ensuite étiré. `bones` : pose de repos, parents avant enfants. `pose` : pose courante,
+ * par id d'os (absent = repos). `skin` : poids peints ; absent = poids AUTOMATIQUES, recalculés à
+ * partir de la pose de repos (voir `autoSkinWeights`) — ils suivent donc toute retouche du squelette
+ * tant qu'on ne les a pas peints.
+ */
+export interface Skeleton {
+  aspect: number;
+  bones: Bone[];
+  pose?: Record<string, BonePose>;
+  skin?: SkinWeights;
+  /** Chaînes de cinématique inverse à 2 segments (bras, jambes) ; absentes = pose directe seulement. */
+  ik?: IkChain[];
+}
+
+/**
+ * Cinématique inverse à deux segments : l'extrémité de l'os `boneId` (avant-bras, tibia) est amenée sur
+ * la cible (`x`, `y`, repère du squelette) en orientant cet os et son parent (bras, cuisse) — pose
+ * calculée, qui remplace leur rotation de pose. `bend` choisit le côté où plie l'articulation (coude,
+ * genou). Cible animable comme un os (canaux `ik:<id>:x|y`). `enabled: false` rend la main à la pose directe.
+ */
+export interface IkChain {
+  id: string;
+  name: string;
+  boneId: string;
+  x: number;
+  y: number;
+  bend: 1 | -1;
+  enabled: boolean;
+}
+
+/**
+ * Squelette d'un GROUPE de calques (cas « image multicouche » : un calque par partie du corps). Repère :
+ * celui du groupe au repos (pixels de scène, comme les positions de ses calques) ; `skeleton.aspect` y
+ * vaut 1 et `skeleton.skin` est inutilisé — les calques s'attachent aux os par `Layer.bind`.
+ * `tracks` : images clés des canaux (os, cibles IK) sur la timeline de la séquence.
+ */
+export interface GroupRig {
+  skeleton: Skeleton;
+  tracks?: Record<string, Keyframe[]>;
+}
+
+/**
+ * Rattachement d'un calque membre d'un groupe riggé à ses os. Un seul os : le calque suit l'os comme une
+ * pièce rigide (position et rotation de son articulation) — tout type de calque. Plusieurs os (image) :
+ * son maillage se plie entre eux (poids automatiques, comme une articulation souple). La place du calque
+ * au moment où l'os est au repos est sa place de référence.
+ */
+export interface LayerBinding {
+  bones: string[];
 }
 
 /**
@@ -429,6 +651,8 @@ export interface Group extends Animated {
   collapsed: boolean;
   originX: number;
   originY: number;
+  /** Squelette du groupe (cas multicouche, voir `GroupRig`) ; absent = groupe ordinaire. */
+  rig?: GroupRig;
 }
 
 export interface Sequence {
@@ -452,7 +676,8 @@ export interface Stage {
 
 export interface Project {
   format: typeof FORMAT_ID;
-  version: typeof FORMAT_VERSION;
+  /** Version requise par le contenu (voir `FORMAT_VERSION`, `requiredFormatVersion`). */
+  version: FormatVersion;
   id: string;
   title: string;
   createdAt: string;

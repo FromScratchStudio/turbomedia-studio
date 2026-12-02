@@ -9,6 +9,9 @@ import { PlaybackClock } from '../state/clock';
 import { selectSequence, SessionProvider, type EditorSession } from '../state/context';
 import { EditorStore } from '../state/store';
 import { ThumbnailCache } from '../state/thumbnails';
+import { ClipEditStore } from '../state/clipEdit';
+import { RigToolStore } from '../state/rigTool';
+import { WarpToolStore } from '../state/warpTool';
 import type { OpenedProject, StorageMode } from '../storage/types';
 import { AssetPanel } from './AssetPanel';
 import { ExportDialog } from './ExportDialog';
@@ -41,6 +44,9 @@ function createSession(opened: OpenedProject, mode: StorageMode): { session: Edi
     assetUrls: new AssetUrlCache(opened.files),
     thumbnails: new ThumbnailCache(),
     actions: createActions(store, clock),
+    warp: new WarpToolStore(),
+    rig: new RigToolStore(),
+    clipEdit: new ClipEditStore(),
     saveNow: () => autosaver.flush(),
   };
   return { session, autosaver };
