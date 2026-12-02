@@ -9,6 +9,9 @@ import {
   setMotionPath,
   setPanelPath,
   setPanelPoints,
+  shotAt,
+  shotLabel,
+  shotRanges,
   stageDeltaToLayerDelta,
   updateCrop,
   updateMask,
@@ -598,6 +601,7 @@ export function StageCanvas() {
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
+      <ShotCaption />
       <div className="canvas__toolbar">
         <select value={String(zoomChoice)} onChange={(e) => setZoomChoice(e.target.value === 'fit' ? 'fit' : Number(e.target.value))} aria-label="Zoom">
           <option value="fit">Ajuster ({Math.round(fitZoom * 100)} %)</option>
@@ -786,6 +790,28 @@ function PolygonDraftOverlay({ draft, zoom }: { draft: { state: LayerState; poin
         ))}
       </svg>
     </div>
+  );
+}
+
+/**
+ * Guide d'édition : le plan du découpage sous la tête de lecture (titre et description), sous la scène
+ * — on lit ce que la scène doit contenir pendant qu'on la compose. Clic : sélectionne le plan pour
+ * l'éditer. Rien sans découpage. Composant isolé (re-rendu à chaque image).
+ */
+function ShotCaption() {
+  const { store } = useSession();
+  const sequence = useEditor(selectSequence);
+  const { time } = useClock();
+  if (sequence.shots.length === 0) return null;
+  const range = shotAt(sequence, time);
+  if (!range) return null;
+  return (
+    <button type="button" className="canvas__shot" onClick={() => store.selectShot(range.shot.id)} title="Plan du découpage à la tête de lecture — cliquer pour l’éditer">
+      <span className="canvas__shot-label">
+        🎬 {range.index + 1}/{shotRanges(sequence).length} · {shotLabel(range)}
+      </span>
+      <span className="canvas__shot-text">{range.shot.text || 'Pas encore de description.'}</span>
+    </button>
   );
 }
 

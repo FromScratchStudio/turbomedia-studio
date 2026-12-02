@@ -7,6 +7,9 @@ import {
   moveKeyframesAt,
   moveLayerInTime,
   moveLayerKeyframe,
+  moveShotStart,
+  shotLabel,
+  shotRanges,
   reorderGroup,
   reorderLayer,
   removeLayerFromGroup,
@@ -320,6 +323,7 @@ export function Timeline() {
             ),
           )}
           {sequence.layers.length === 0 && <div className="timeline__empty">Ajoutez une ressource (double-clic) ou un texte pour créer un calque.</div>}
+          <ShotTrack sequence={sequence} scale={scale} razorActive={razorActive} />
           {sequence.markers.map((m) => (
             <div key={m.id} className="timeline__marker-line" style={{ left: LABEL_WIDTH + scale.toPx(m.t) }} />
           ))}
@@ -409,6 +413,97 @@ function Ruler({ sequence, scale }: { sequence: Sequence; scale: Scale }) {
       </div>
     </div>
   );
+}
+
+// ─── Découpage ────────────────────────────────────────────────────────────────
+
+const SHOT_TRACK_EXPANDED_KEY = 'turbomedia.shotTrackExpanded';
+
+/**
+ * Piste « Découpage » (voir `Shot`) : collée en bas de la timeline (`position: sticky`), toujours
+ * visible quel que soit le nombre de calques, puisqu'elle sert de repère à toute la séquence. Jamais
+ * rendue par le player. Repliée : les plans en bandeau compact (titres) ; dépliée : titres et
+ * descriptions. On coupe à la tête de lecture (bouton, touche K) ou avec l'outil lame sur la piste, on
+ * glisse la bordure gauche d'un plan pour déplacer la coupe, on supprime un plan (Suppr) pour le
+ * fusionner avec son voisin.
+ */
+function ShotTrack({ sequence, scale, razorActive }: { sequence: Sequence; scale: Scale; razorActive: boolean }) {
+  const session = useSession();
+  const { store, clock, actions } = session;
+  const selectedShotId = useEditor((s) => s.selectedShotId);
+  const [expanded, setExpanded] = useState(() => localStorage.getItem(SHOT_TRACK_EXPANDED_KEY) !== '0');
+  const ranges = shotRanges(sequence);
+
+  const toggleExpanded = () =>
+    setExpanded((value) => {
+      localStorage.setItem(SHOT_TRACK_EXPANDED_KEY, value ? '0' : '1');
+      return !value;
+    });
+
+  const timeAt = (e: ReactPointerEvent) => {
+    const track = (e.currentTarget as HTMLElement).closest('.tl-track') as HTMLElement;
+    return scale.toMs(e.clientX - track.getBoundingClientRect().left);
+  };
+
+  const onShotPointerDown = (e: ReactPointerEvent, shotId: string) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    const t = timeAt(e);
+    if (razorActive) return actions.splitShotAtTime(scale.snap(t, e.altKey));
+    store.selectShot(shotId);
+    clock.pause();
+    clock.seek(t);
+  };
+
+  /** Bordure gauche d'un plan : déplace la coupe (bornée par `moveShotStart`), magnétisée comme les calques. */
+  const dragCut = (e: ReactPointerEvent, shotId: string, start0: number) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    store.selectShot(shotId);
+    recordedDrag(session, e, (dx, ev) => {
+      actions.updateSequence((s) => moveShotStart(s, shotId, scale.snap(start0 + scale.toMs(dx), ev.altKey)), { record: false });
+    });
+  };
+
+  return (
+    <div className={`tl-row tl-shots${expanded ? ' tl-shots--expanded' : ''}`}>
+      <div className="tl-label tl-shots__label">
+        <button type="button" className="tl-expand" onClick={toggleExpanded} title={expanded ? 'Replier le découpage' : 'Déplier le découpage (descriptions)'}>
+          {expanded ? '▾' : '▸'}
+        </button>
+        <span className="tl-kind">🎬</span>
+        <span className="tl-name">Découpage{ranges.length > 0 ? ` (${ranges.length})` : ''}</span>
+        <span className="tl-buttons">
+          <button type="button" onClick={() => actions.splitShotAtPlayhead()} title="Couper le plan à la tête de lecture (K)">
+            ✂ Couper
+          </button>
+        </span>
+      </div>
+      <div className="tl-track" onPointerDown={(e) => e.button === 0 && ranges.length === 0 && actions.startShots()}>
+        {ranges.length === 0 && <span className="tl-shots__empty">Cliquez ici pour commencer un découpage de la séquence en plans (repères d’édition, jamais affichés au lecteur)</span>}
+        {ranges.map((range) => (
+          <div
+            key={range.shot.id}
+            className={`tl-shot${range.shot.id === selectedShotId ? ' tl-shot--selected' : ''}${range.index % 2 ? ' tl-shot--alt' : ''}${razorActive ? ' tl-bar--razor' : ''}`}
+            style={{ left: scale.toPx(range.start), width: Math.max(2, scale.toPx(range.end - range.start)) }}
+            onPointerDown={(e) => onShotPointerDown(e, range.shot.id)}
+            title={`${shotLabel(range)} — ${formatTime(range.start)} → ${formatTime(range.end)}${range.shot.text ? `\n\n${range.shot.text}` : ''}`}
+          >
+            {range.index > 0 && <span className="tl-shot__cut" onPointerDown={(e) => dragCut(e, range.shot.id, range.start)} />}
+            <span className="tl-shot__title">{shotLabel(range)}</span>
+            {expanded && range.shot.text && <span className="tl-shot__text">{range.shot.text}</span>}
+          </div>
+        ))}
+        <ShotTrackPlayhead scale={scale} />
+      </div>
+    </div>
+  );
+}
+
+/** La tête de lecture de la timeline passe sous cette piste collée en bas : on la redessine dedans. */
+function ShotTrackPlayhead({ scale }: { scale: Scale }) {
+  const { time } = useClock();
+  return <span className="tl-shots__playhead" style={{ left: scale.toPx(time) }} />;
 }
 
 // ─── Calques ──────────────────────────────────────────────────────────────────
