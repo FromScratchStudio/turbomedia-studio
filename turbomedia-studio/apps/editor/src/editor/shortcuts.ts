@@ -37,6 +37,7 @@ export function bindShortcuts(session: EditorSession, handlers: { preview: () =>
     else if (e.key === 'Delete' || e.key === 'Backspace') actions.deleteSelection();
     else if (e.key === 'Escape') store.selectLayer(null);
     else if (key === 'm') actions.addMarkerAtPlayhead();
+    else if (key === 'k') actions.splitShotAtPlayhead();
     else if (key === 't') actions.addTextLayer();
     else if (key === 'r') actions.addRoughLayer();
     else if (key === 'p') actions.addPanelLayer();
@@ -74,6 +75,7 @@ export const SHORTCUTS: [string, string][] = [
   ['Suppr', 'Supprimer la sélection'],
   ['Flèches (+Maj)', 'Déplacer le calque de 1 px (10 px)'],
   ['M', 'Point d’arrêt à la tête de lecture'],
+  ['K', 'Couper le découpage (nouveau plan) à la tête de lecture'],
   ['T', 'Nouveau calque texte'],
   ['R', 'Nouveau calque croquis'],
   ['P', 'Nouveau panneau (surface de couleur)'],

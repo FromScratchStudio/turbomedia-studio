@@ -431,6 +431,22 @@ export interface Group extends Animated {
   originY: number;
 }
 
+/**
+ * Plan du découpage de la séquence (piste « Découpage » de la timeline) : texte de description d'un
+ * plan/d'une scène, purement informatif — guide d'édition calé sur le temps, jamais rendu par le
+ * player. Le découpage est CONTIGU par construction : seul le début de chaque plan est stocké, sa fin
+ * est le début du plan suivant (ou la fin de la séquence) — ni trou ni chevauchement possibles, on ne
+ * fait que couper, déplacer une coupe ou fusionner (voir `splitShotAt`/`moveShotStart`/`removeShot`).
+ */
+export interface Shot {
+  id: string;
+  /** Début (ms). Le premier plan commence toujours à 0. */
+  start: number;
+  /** Titre court facultatif (vide = « Plan N »). */
+  title: string;
+  text: string;
+}
+
 export interface Sequence {
   id: string;
   name: string;
@@ -440,6 +456,8 @@ export interface Sequence {
   layers: Layer[];
   markers: Marker[];
   groups: Group[];
+  /** Découpage en plans, triés par début (vide = pas de découpage). Voir `Shot`. */
+  shots: Shot[];
   /** Couverture propre à cette séquence ; ignorée tant que `Project.sequenceCoversEnabled` est désactivé. */
   cover?: Cover;
 }

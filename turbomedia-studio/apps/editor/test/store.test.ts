@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addLayer, createProject, createTextLayer, groupLayers, mapSequence } from '@turbomedia/core';
+import { addLayer, createProject, createTextLayer, groupLayers, mapSequence, removeShot, splitShotAt } from '@turbomedia/core';
 import { EditorStore } from '../src/state/store';
 
 /** Projet avec 3 calques texte (a, b, c) dans une seule séquence, prêt pour les tests de sélection. */
@@ -129,5 +129,32 @@ describe('EditorStore — image clé de groupe', () => {
     store.undo();
     expect(store.getState().selectedGroupKeyframe).toBeNull();
     expect(store.getState().selectedGroupId).toBeNull();
+  });
+});
+
+describe('EditorStore — plan du découpage', () => {
+  it('sélectionner un plan désélectionne calque, groupe et point d’arrêt ; sélectionner un calque désélectionne le plan', () => {
+    const { store, ids } = makeStore();
+    store.selectLayer(ids[0]);
+    store.selectShot('plan-1');
+    expect(store.getState().selectedShotId).toBe('plan-1');
+    expect(store.getState().selectedLayerId).toBeNull();
+    store.selectLayer(ids[1]);
+    expect(store.getState().selectedShotId).toBeNull();
+  });
+
+  it('le plan sélectionné est oublié s’il disparaît (fusionné, annulation…)', () => {
+    const { store } = makeStore();
+    let shotId = '';
+    store.updateProject((p) =>
+      mapSequence(p, store.getState().sequenceId, (s) => {
+        const result = splitShotAt(s, 4000);
+        shotId = result.shot!.id;
+        return result.sequence;
+      }),
+    );
+    store.selectShot(shotId);
+    store.updateProject((p) => mapSequence(p, store.getState().sequenceId, (s) => removeShot(s, shotId)));
+    expect(store.getState().selectedShotId).toBeNull();
   });
 });

@@ -11,6 +11,7 @@ import {
   DEFAULT_TEXT,
 } from './factory';
 import { layersBox } from './group';
+import { normalizeShots } from './shots';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
@@ -43,6 +44,7 @@ import {
   type RoughStroke,
   type Sequence,
   type Shape,
+  type Shot,
   type Stage,
   type TextContent,
   type Tracks,
@@ -431,6 +433,11 @@ function parseMarker(value: unknown, path: string): Marker {
   return { id: r.string('id'), t: Math.max(0, r.number('t')), label: r.string('label', '') };
 }
 
+function parseShot(value: unknown, path: string): Shot {
+  const r = Reader.of(value, path);
+  return { id: r.string('id'), start: Math.max(0, Math.round(r.number('start', 0))), title: r.string('title', ''), text: r.string('text', '') };
+}
+
 /**
  * `members` : ses calques, déjà lus — un groupe enregistré avant que les groupes ne soient animables
  * n'a ni cadre ni propriétés : il reçoit alors la boîte englobante de ses membres et des valeurs
@@ -495,6 +502,7 @@ function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set
     markers: r.array('markers', parseMarker, []).sort((a, b) => a.t - b.t),
     // Pas de groupe orphelin : un groupe dont tous les membres ont été ignorés (tolérance ci-dessus) ne doit pas réapparaître vide.
     groups: groups.filter((g) => layers.some((l) => l.groupId === g.id)),
+    shots: normalizeShots(r.array('shots', parseShot, [])),
   };
   const cover = parseCover(r.child('cover'), assetIds);
   if (cover) sequence.cover = cover;
