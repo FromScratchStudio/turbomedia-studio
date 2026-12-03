@@ -3,9 +3,10 @@ import { COMIC_FONTS_CSS } from './comicFonts';
 const STYLE_ID = 'turbomedia-player-styles';
 
 export const PLAYER_CSS = `${COMIC_FONTS_CSS}
-.tm-stage{position:relative;overflow:hidden;transform-origin:0 0}
+.tm-stage{position:relative;overflow:hidden;transform-origin:0 0;isolation:isolate}
 .tm-layer{position:absolute;left:0;top:0;box-sizing:border-box;transform-origin:50% 50%;margin:0;border:0;max-width:none}
 .tm-layer--audio{display:none!important}
+.tm-blend-veil{position:absolute;inset:0;pointer-events:none;-webkit-backdrop-filter:invert(1);backdrop-filter:invert(1)}
 .tm-layer--text{display:flex;align-items:center;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.2;padding:.2em .4em}
 .tm-layer--rough svg{display:block;width:100%;height:100%}
 .tm-layer--panel svg{display:block;width:100%;height:100%;overflow:visible}

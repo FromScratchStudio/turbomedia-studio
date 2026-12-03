@@ -46,6 +46,7 @@ import {
   type AnimatableProp,
   type Animated,
   type Asset,
+  type BlendMode,
   type Cover,
   type CustomFont,
   type Easing,
@@ -58,6 +59,7 @@ import {
   type TransitionPreset,
 } from '@turbomedia/core';
 import { BezierField } from '../components/BezierField';
+import { BLEND_MODE_GROUPS } from './blendModes';
 import { EASING_LABELS } from '../components/easing';
 import { ColorField, Field, FontField, NumberField, Section, TextField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
@@ -685,6 +687,31 @@ function LayerInspector({ layer }: { layer: Layer }) {
             Fin ici ⇥
           </button>
         </div>
+        {layer.kind !== 'audio' && layer.kind !== 'adjust' && (
+          <Field label="Mode de fusion">
+            <select
+              value={layer.blendMode ?? 'normal'}
+              title="Comment ce calque se mélange aux calques situés en dessous de lui (et au fond de la scène)"
+              onChange={(e) => {
+                const mode = e.target.value as BlendMode;
+                update((l) => {
+                  const { blendMode: _previous, ...rest } = l;
+                  return mode === 'normal' ? rest : { ...rest, blendMode: mode };
+                });
+              }}
+            >
+              {BLEND_MODE_GROUPS.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.modes.map(({ mode, label }) => (
+                    <option key={mode} value={mode}>
+                      {label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </Field>
+        )}
       </Section>
 
       <AnimationSection

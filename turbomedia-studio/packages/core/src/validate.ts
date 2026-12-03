@@ -27,6 +27,7 @@ import {
   BORDER_STYLES,
   DEFORMER_KINDS,
   EASINGS,
+  BLEND_MODES,
   FITS,
   FORMAT_ID,
   FORMAT_VERSION,
@@ -42,6 +43,7 @@ import {
   type AudioEffects,
   type Bone,
   type BonePose,
+  type BlendMode,
   type Border,
   type Cover,
   type CustomFont,
@@ -610,6 +612,11 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
     props,
     tracks: parseTracks(r.child('tracks')),
   };
+
+  // Absent ou `normal` : champ omis (sérialisation identique aux projets antérieurs). Tolérant : un
+  // mode inconnu (fichier d'une version future, édité à la main) retombe sur `normal` sans rejeter le projet.
+  const blendMode = r.optionalString('blendMode');
+  if (blendMode && blendMode !== 'normal' && (BLEND_MODES as readonly string[]).includes(blendMode)) layer.blendMode = blendMode as BlendMode;
 
   const audioEffects = parseAudioEffects(r.child('audioEffects'));
   if (audioEffects) layer.audioEffects = audioEffects;

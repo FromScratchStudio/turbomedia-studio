@@ -28,6 +28,7 @@ import {
   type Shape,
 } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { blendModeCss, needsInvertSandwich } from './blend';
 import { DeformSurface, WebGLMeshRasterizer, type DeformBackend, type DeformStats } from './deform';
 import { isCapturableKind, layerCaptureBounds } from './capture';
 import { blinkMultiplier, nativeGradeFilterParts, shakeOffset } from './effects';
@@ -84,6 +85,12 @@ interface LayerNode {
    * référencé depuis `filter`/`backdrop-filter` (voir `updateGrade`) seulement si l'un des deux effets est
    * actif, comme le filtre d'adoucissement du masque.
    */
+  /**
+   * Mode « soustraction » : deux voiles plein cadre `backdrop-filter: invert(1)` qui encadrent le calque
+   * dans l'ordre de peinture (même z-index, `before` juste avant lui dans le DOM, `after` juste après —
+   * avant ses overlays de bordure, qui restent peints normalement). Voir `needsInvertSandwich`.
+   */
+  invertVeils?: { before: HTMLDivElement; after: HTMLDivElement };
   gradeFilter: SVGFilterElement;
   gradeFilterId: string;
   gradeLight: SVGFEColorMatrixElement;
@@ -451,6 +458,7 @@ export class SceneRenderer {
         style.display = 'none';
         node.borderSvg.style.display = 'none';
         node.maskBorderSvg.style.display = 'none';
+        this.showInvertVeils(node, false);
         if (node.media && !node.media.paused) node.media.pause();
         continue;
       }
@@ -472,6 +480,7 @@ export class SceneRenderer {
       // `configureMaskBorder`) : ils mime exactement la position/taille/transform/opacité du calque.
       this.mirrorOverlayStyle(node.borderSvg, style, Boolean(node.layer.border && node.layer.border.width > 0));
       this.mirrorOverlayStyle(node.maskBorderSvg, style, Boolean(node.layer.mask?.border && node.layer.mask.border.width > 0));
+      this.showInvertVeils(node, true);
       this.updateMaskGeometry(node, state);
       this.updatePanel(node, state);
       this.updateGrade(node, state);
@@ -713,7 +722,10 @@ export class SceneRenderer {
     if (onlyLayerId) {
       clone.querySelectorAll<HTMLElement>('.tm-layer, .tm-border-overlay').forEach((el) => {
         if (el.dataset['layerId'] !== onlyLayerId) el.remove();
+        // Calque exporté seul : ses propres pixels, sans fusion avec un fond qui n'est plus là.
+        else el.style.mixBlendMode = '';
       });
+      clone.querySelectorAll('.tm-blend-veil').forEach((el) => el.remove());
     }
     // Un canevas cloné est vide (seul l'élément est copié, pas son contenu) : remplacé par son image courante, comme une vidéo.
     clone.querySelectorAll<HTMLCanvasElement>('canvas.tm-deform-canvas').forEach((canvasEl) => {
@@ -968,6 +980,7 @@ export class SceneRenderer {
   private configure(node: LayerNode, index: number): void {
     const { el, layer } = node;
     el.style.zIndex = String(index + 1);
+    this.configureBlend(node);
     const interactive = this.options.mode === 'player' && layer.interactive;
     el.classList.toggle('tm-layer--interactive', interactive);
     el.style.pointerEvents = interactive ? 'auto' : 'none';
@@ -999,6 +1012,54 @@ export class SceneRenderer {
     this.configureBorder(node);
     this.configureMask(node);
     this.configureMaskBorder(node);
+  }
+
+  /**
+   * Mode de fusion : `mix-blend-mode` sur le calque et ses overlays de bordure (qui font partie de son
+   * apparence), plus les voiles d'inversion du mode soustraction, créés/retirés selon le mode. La scène
+   * est isolée (`isolation: isolate`, voir `PLAYER_CSS`) : la fusion porte sur les calques inférieurs et
+   * le fond de la scène, jamais sur la page qui l'entoure.
+   */
+  private configureBlend(node: LayerNode): void {
+    const { el, layer } = node;
+    // Calque de réglages : sans contenu propre (il agit par `backdrop-filter`), un mode de fusion n'a pas de sens.
+    const mode = layer.kind === 'adjust' ? undefined : layer.blendMode;
+    const css = blendModeCss(mode);
+    el.style.mixBlendMode = css;
+    // Soustraction : bordures peintes APRÈS le second voile, donc hors de l'espace inversé — fusion normale.
+    const overlayCss = needsInvertSandwich(mode) ? '' : css;
+    node.borderSvg.style.mixBlendMode = overlayCss;
+    node.maskBorderSvg.style.mixBlendMode = overlayCss;
+
+    if (!needsInvertSandwich(mode)) {
+      node.invertVeils?.before.remove();
+      node.invertVeils?.after.remove();
+      node.invertVeils = undefined;
+      return;
+    }
+    if (!node.invertVeils) {
+      const makeVeil = (): HTMLDivElement => {
+        const veil = el.ownerDocument.createElement('div');
+        veil.className = 'tm-blend-veil';
+        veil.dataset['layerId'] = layer.id;
+        return veil;
+      };
+      node.invertVeils = { before: makeVeil(), after: makeVeil() };
+    }
+    const { before, after } = node.invertVeils;
+    // Toujours (re)placés autour du calque : ordre de peinture à z-index égal = ordre du DOM.
+    el.before(before);
+    el.after(after);
+    before.style.zIndex = el.style.zIndex;
+    after.style.zIndex = el.style.zIndex;
+  }
+
+  /** Affiche/masque les voiles du mode soustraction avec le calque (inutile de filtrer quand il est inactif). */
+  private showInvertVeils(node: LayerNode, visible: boolean): void {
+    if (!node.invertVeils) return;
+    const display = visible ? '' : 'none';
+    node.invertVeils.before.style.display = display;
+    node.invertVeils.after.style.display = display;
   }
 
   /** Recadrage CSS (`clip-path`) à la forme du calque ; sans effet si `layer.crop` est absent. */
@@ -1256,6 +1317,8 @@ export class SceneRenderer {
     node.path?.el.remove();
     node.borderSvg.remove();
     node.maskBorderSvg.remove();
+    node.invertVeils?.before.remove();
+    node.invertVeils?.after.remove();
     node.maskEl.remove();
     node.gradeFilter.remove();
     node.el.remove();
