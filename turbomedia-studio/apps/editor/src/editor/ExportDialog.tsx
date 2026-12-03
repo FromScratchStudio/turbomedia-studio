@@ -12,7 +12,7 @@ import { useSession } from '../state/context';
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const { store, files, ref, mode, saveNow } = useSession();
-  const [options, setOptions] = useState<ExportOptions>({ mode: 'step', controls: true, startOverlay: true, theme: 'auto' });
+  const [options, setOptions] = useState<ExportOptions>({ mode: 'step', controls: true, startOverlay: true, theme: 'dark' });
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);

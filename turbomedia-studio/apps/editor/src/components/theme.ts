@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react';
 
 /**
  * Thème clair/sombre de l'éditeur : posé en `data-theme` sur `<html>` (les variables CSS de
- * `styles.css` en dépendent) et mémorisé dans le navigateur. Sans choix mémorisé, on suit la
- * préférence du système. `index.html` applique la même règle dès le chargement (avant le premier
+ * `styles.css` en dépendent) et mémorisé dans le navigateur. Sans choix mémorisé : thème sombre
+ * (la préférence du système n'est pas suivie). `index.html` applique la même règle dès le chargement (avant le premier
  * rendu, pour éviter un flash du mauvais thème) : garder les deux en accord (`THEME_STORAGE_KEY`).
  */
 export type EditorTheme = 'dark' | 'light';
@@ -21,18 +21,9 @@ function readStored(): EditorTheme | null {
   }
 }
 
-function systemPrefersLight(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches;
-}
-
-/** L'utilisateur a-t-il fait un choix explicite (sinon : on suit le système) ? */
-export function hasStoredTheme(): boolean {
-  return readStored() !== null;
-}
-
-/** Thème à afficher : celui mémorisé, sinon la préférence du système. */
+/** Thème à afficher : celui que l'utilisateur a choisi et mémorisé, sinon le thème sombre (défaut). */
 export function initialTheme(): EditorTheme {
-  return readStored() ?? (systemPrefersLight() ? 'light' : 'dark');
+  return readStored() ?? 'dark';
 }
 
 export function currentTheme(): EditorTheme {

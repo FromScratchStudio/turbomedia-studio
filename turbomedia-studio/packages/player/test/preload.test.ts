@@ -297,3 +297,59 @@ describe('Écran de chargement — durée minimale à l’ouverture', () => {
     expect(player.loadingSequence).toBe(false);
   });
 });
+
+describe('Préchargement des sons de la séquence suivante', () => {
+  const sound: Asset = { id: 's', type: 'audio', name: 'musique', src: 'assets/s.mp3' };
+  const clip: Asset = { id: 'c', type: 'video', name: 'clip', src: 'assets/c.mp4' };
+
+  /** Séquence 1 : texte seul ; séquence 2 : un son (début) et une vidéo qui n'apparaît qu'après le premier arrêt. */
+  function twoSequences(): Project {
+    const project = createProject({ title: 'Sons', width: 800, height: 600 });
+    project.assets.push(sound, clip);
+    project.sequences[0] = { ...project.sequences[0]!, duration: 2000, layers: [createTextLayer(project.stage, { start: 0, end: 2000 })] };
+    const second = { ...createSequence('Suite'), duration: 4000 };
+    second.layers.push(createLayerForAsset(sound, project.stage, { start: 0, end: 4000 }));
+    second.layers.push(createLayerForAsset(clip, project.stage, { start: 3000, end: 4000 }));
+    project.sequences.push(addMarker(second, 1000).sequence);
+    return project;
+  }
+
+  const created: HTMLMediaElement[] = [];
+  beforeEach(() => {
+    created.length = 0;
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const el = create(tag, options);
+      if (tag === 'audio' || tag === 'video') created.push(el as HTMLMediaElement);
+      return el;
+    }) as typeof document.createElement);
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+  });
+
+  it('précharge le début de la séquence suivante (muet), une fois la séquence courante prête', async () => {
+    const player = new TurboMediaPlayer(document.createElement('div'), twoSequences(), { startOverlay: false, splashMinMs: 0 });
+    await flush();
+    const warmed = created.filter((m) => m.src.endsWith('/assets/s.mp3'));
+    expect(warmed).toHaveLength(1); // seulement le préchauffage : le moteur ne crée que les calques de la séquence affichée
+    expect(warmed[0]!.muted && warmed[0]!.preload === 'auto').toBe(true);
+    expect(created.some((m) => m.src.endsWith('/assets/c.mp4') && m.muted)).toBe(false); // après le 1er arrêt : pas attendu
+    player.destroy();
+  });
+
+  it('arrivée dans la séquence suivante : son déjà préchauffé, mais l’écran attend quand même l’élément du moteur', async () => {
+    const player = new TurboMediaPlayer(document.createElement('div'), twoSequences(), { startOverlay: false, splashMinMs: 0 });
+    await flush();
+    player.goToSequence(1);
+    expect(player.loadingSequence).toBe(true); // jsdom ne charge rien : l'élément du moteur n'est pas « prêt »
+    player.destroy();
+  });
+
+  it('relâche le préchauffage quand on quitte la séquence suivante', async () => {
+    const player = new TurboMediaPlayer(document.createElement('div'), twoSequences(), { startOverlay: false, splashMinMs: 0 });
+    await flush();
+    const warm = created.find((m) => m.src.endsWith('/assets/s.mp3') && m.muted)!;
+    expect(warm).toBeDefined();
+    player.destroy();
+    expect(warm.getAttribute('src')).toBeNull();
+  });
+});

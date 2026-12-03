@@ -3,7 +3,7 @@ import { DEFORM_BACKENDS, type DeformBackend } from './deform';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
 import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
-import { criticalAssets, criticalWindowEnd, ImagePreloader, mediaReady, waitForMedia, withTimeout } from './preload';
+import { criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, mediaReady, waitForMedia, withTimeout } from './preload';
 import { Splash } from './splash';
 import { usedComicFamilies } from './comicFontFamilies';
 
@@ -123,6 +123,7 @@ export class TurboMediaPlayer {
   /** L'écran d'ouverture (durée minimale) a-t-il déjà été joué ? Seul le premier chargement le subit. */
   private introShown = false;
   private readonly preloader: ImagePreloader;
+  private readonly mediaPreloader: MediaPreloader;
   private readonly splash: Splash | null;
   /**
    * Chargement de séquence en cours (voir `prepareSequence`) : la lecture est suspendue, et l'action
@@ -212,6 +213,7 @@ export class TurboMediaPlayer {
     this.root.appendChild(this.viewport);
     this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
     this.preloader = new ImagePreloader(doc);
+    this.mediaPreloader = new MediaPreloader(doc);
     this.splash = this.options.preload ? new Splash(doc) : null;
     if (this.splash) this.root.appendChild(this.splash.el);
 
@@ -456,6 +458,7 @@ export class TurboMediaPlayer {
     this.loadToken++; // un chargement encore en vol ne doit plus rien relancer
     this.splash?.el.remove();
     this.preloader.dispose();
+    this.mediaPreloader.dispose();
     cancelAnimationFrame(this.rafId);
     cancelAnimationFrame(this.clipRafId);
     this.playing = false;
@@ -721,6 +724,18 @@ export class TurboMediaPlayer {
     this.preloader.retain([...currentUrls, ...nextUrls].map((i) => i.url));
     // Après tout ce que la séquence courante pourrait encore demander (priorités < 1e6).
     for (const { url, firstUse } of nextUrls) void this.preloader.load(url, 1e6 + firstUse);
+
+    // Sons et vidéos du début de la séquence suivante (même fenêtre que celle attendue à l'arrivée) : leur
+    // début est téléchargé d'avance, donc « suivant » ne ramène pas l'écran de chargement.
+    const nextMedia =
+      next && nextIndex >= 0
+        ? criticalAssets(this.project, next, criticalWindowEnd(next, this.options.mode)).filter(
+            (c): c is typeof c & { asset: { type: 'audio' | 'video' } } => c.asset.type === 'audio' || c.asset.type === 'video',
+          )
+        : [];
+    const mediaUrls = nextMedia.map(({ asset }) => ({ url: this.resolveUrl(asset), kind: asset.type }));
+    this.mediaPreloader.retain(mediaUrls.map((m) => m.url));
+    for (const { url, kind } of mediaUrls) void this.mediaPreloader.load(url, kind);
   }
 
   private dismissStartOverlay(): void {

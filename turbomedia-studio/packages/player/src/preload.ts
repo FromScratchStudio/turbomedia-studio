@@ -165,3 +165,62 @@ export class ImagePreloader {
     ).then(() => void this.settled.add(url));
   }
 }
+
+/**
+ * Préchauffage des sons et vidéos de la séquence suivante : un élément média détaché (muet, jamais
+ * affiché) demande au navigateur de télécharger le début du fichier (`preload="auto"`), qui le garde
+ * alors en cache HTTP — l'élément du moteur, créé à l'arrivée dans la séquence, démarre sans attendre.
+ * Les éléments ne sont gardés que pour la séquence suivante (`retain`) : les autres sont relâchés
+ * (la connexion de téléchargement est coupée).
+ */
+export class MediaPreloader {
+  private readonly elements = new Map<string, HTMLMediaElement>();
+
+  constructor(
+    private readonly doc: Document,
+    private readonly timeoutMs = MEDIA_PRELOAD_TIMEOUT_MS,
+  ) {}
+
+  /** Demande le préchargement de `url` ; la promesse se résout toujours (prêt, erreur ou délai dépassé). */
+  load(url: string, kind: 'audio' | 'video'): Promise<void> {
+    if (this.elements.has(url)) return Promise.resolve();
+    const media = this.doc.createElement(kind);
+    media.preload = 'auto';
+    media.muted = true;
+    this.elements.set(url, media);
+    const ready = waitForMedia(media);
+    media.src = url;
+    return withTimeout(ready, this.timeoutMs);
+  }
+
+  /** Ne garde que les médias de `urls` ; relâche les autres (arrête leur téléchargement). */
+  retain(urls: Iterable<string>): void {
+    const keep = new Set(urls);
+    for (const [url, media] of this.elements) {
+      if (keep.has(url)) continue;
+      this.release(media);
+      this.elements.delete(url);
+    }
+  }
+
+  has(url: string): boolean {
+    return this.elements.has(url);
+  }
+
+  dispose(): void {
+    for (const media of this.elements.values()) this.release(media);
+    this.elements.clear();
+  }
+
+  private release(media: HTMLMediaElement): void {
+    media.removeAttribute('src');
+    try {
+      media.load();
+    } catch {
+      // environnement sans chargement de média (tests) : rien à relâcher
+    }
+  }
+}
+
+/** Délai max de préchauffage d'un média de la séquence suivante : activité de fond, pas d'urgence. */
+export const MEDIA_PRELOAD_TIMEOUT_MS = 30_000;

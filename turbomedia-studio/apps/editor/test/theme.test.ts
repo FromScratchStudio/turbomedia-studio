@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyTheme, currentTheme, hasStoredTheme, initialTheme, THEME_STORAGE_KEY, toggleTheme } from '../src/components/theme';
+import { applyTheme, currentTheme, initialTheme, THEME_STORAGE_KEY, toggleTheme } from '../src/components/theme';
 import { embedSnippet } from '../src/services/exporter';
 
 afterEach(() => {
@@ -12,24 +12,21 @@ afterEach(() => {
 const systemPrefers = (light: boolean) => vi.stubGlobal('matchMedia', () => ({ matches: light, addEventListener() {}, removeEventListener() {} }));
 
 describe('Thème de l’éditeur', () => {
-  it('sans choix mémorisé : suit la préférence du système', () => {
+  it('sans choix mémorisé : sombre, même si le système est en clair', () => {
     systemPrefers(true);
-    expect(hasStoredTheme()).toBe(false);
-    expect(initialTheme()).toBe('light');
-    systemPrefers(false);
     expect(initialTheme()).toBe('dark');
   });
 
-  it('un choix mémorisé l’emporte sur le système', () => {
-    systemPrefers(true);
-    localStorage.setItem(THEME_STORAGE_KEY, 'dark');
-    expect(initialTheme()).toBe('dark');
+  it('un choix mémorisé l’emporte', () => {
+    systemPrefers(false);
+    localStorage.setItem(THEME_STORAGE_KEY, 'light');
+    expect(initialTheme()).toBe('light');
   });
 
   it('applyTheme pose data-theme sur <html> ; ne mémorise que sur demande', () => {
     applyTheme('light');
     expect(document.documentElement.dataset['theme']).toBe('light');
-    expect(hasStoredTheme()).toBe(false);
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
     applyTheme('light', true);
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
   });
@@ -46,7 +43,6 @@ describe('Thème de l’éditeur', () => {
   it('une valeur mémorisée invalide est ignorée', () => {
     systemPrefers(false);
     localStorage.setItem(THEME_STORAGE_KEY, 'violet');
-    expect(hasStoredTheme()).toBe(false);
     expect(initialTheme()).toBe('dark');
   });
 });
