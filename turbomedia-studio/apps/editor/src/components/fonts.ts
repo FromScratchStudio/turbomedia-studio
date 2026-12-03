@@ -1,10 +1,10 @@
 /**
  * Catalogue de polices, groupées par famille. La plupart sont « web-safe » (déjà présentes sur la
  * plupart des systèmes). Les groupes « Titres BD & affichage impactant » et « Manuscrite / lettrage
- * BD » référencent des polices embarquées en base64 dans le player (voir `comicFonts.ts` du paquet
- * `@turbomedia/player`) plutôt que chargées depuis Google Fonts : même rendu fiable, sans dépendance
- * réseau qui casserait un export autonome ouvert hors ligne ou en `file://`. Chaque valeur est une
- * pile CSS complète (polices de repli incluses).
+ * BD » référencent le catalogue de polices intégré (`@turbomedia/player/comic-fonts`) plutôt que
+ * Google Fonts : chargé à part dans l'éditeur, et intégré à l'export pour les seules polices utilisées
+ * (en `data:`) — même rendu fiable, sans dépendance réseau qui casserait un export autonome ouvert hors
+ * ligne ou en `file://`. Chaque valeur est une pile CSS complète (polices de repli incluses).
  */
 
 export interface FontOption {
@@ -19,8 +19,8 @@ export interface FontGroup {
 
 export const FONT_GROUPS: FontGroup[] = [
   {
-    // Polices embarquées en base64 dans le player (voir `@turbomedia/player/comicFonts`) — fonctionnent
-    // aussi hors ligne/à l'export, contrairement à un chargement Google Fonts en direct.
+    // Catalogue intégré (`@turbomedia/player/comic-fonts`) : intégré à l'export pour les polices utilisées —
+    // fonctionnent aussi hors ligne, contrairement à un chargement Google Fonts en direct.
     label: 'Titres BD & affichage impactant',
     fonts: [
       { label: 'Bangers (titre choc, capitales)', value: "'Bangers', Impact, sans-serif" },

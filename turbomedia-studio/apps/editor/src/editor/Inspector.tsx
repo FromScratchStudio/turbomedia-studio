@@ -59,6 +59,7 @@ import {
   type TransitionPreset,
 } from '@turbomedia/core';
 import { BezierField } from '../components/BezierField';
+import { isEmbeddedComicFont } from '@turbomedia/player';
 import { BLEND_MODE_GROUPS } from './blendModes';
 import { EASING_LABELS } from '../components/easing';
 import { ColorField, Field, FontField, NumberField, Section, TextField } from '../components/fields';
@@ -793,7 +794,7 @@ function LayerInspector({ layer }: { layer: Layer }) {
         <TextSection
           text={layer.text}
           onChange={(patch) => update((l) => ({ ...l, text: { ...l.text!, ...patch } }))}
-          customFonts={project.customFonts}
+          customFonts={project.customFonts.filter((f) => !isEmbeddedComicFont(f))}
           onImportFont={async (file) => {
             try {
               const font = await importFont(file, files);

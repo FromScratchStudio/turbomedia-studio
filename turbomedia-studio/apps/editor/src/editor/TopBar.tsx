@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { addSequence, duplicateSequence, removeSequence } from '@turbomedia/core';
 import { TextField } from '../components/fields';
+import { HinoiaLogo, ThemeToggle } from '../components/Brand';
 import { selectSequence, useEditor, useSession } from '../state/context';
 import type { SaveStatus } from '../state/store';
 import type { StorageMode } from '../storage/types';
@@ -67,6 +68,7 @@ export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler }: Pro
       <button type="button" className="icon-button" onClick={onClose} title="Retour à l’accueil">
         ←
       </button>
+      <HinoiaLogo className="topbar__logo" />
       <div className="topbar__title" title={`${ref.location} · mode ${MODE_LABELS[mode]}`}>
         <TextField value={project.title} onCommit={(title) => store.updateProject((p) => ({ ...p, title: title.trim() || p.title }))} />
       </div>
@@ -100,6 +102,7 @@ export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler }: Pro
       </div>
 
       <div className="spacer" />
+      <ThemeToggle />
       <button type="button" className={`save-status save-status--${saveStatus}`} onClick={() => void saveNow()} title="Enregistrer (Ctrl+S)">
         {SAVE_LABELS[saveStatus]}
       </button>

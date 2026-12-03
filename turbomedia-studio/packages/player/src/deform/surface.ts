@@ -25,6 +25,12 @@ const MAX_CANVAS_SIDE = 4096;
 const SCALE_STEP = 0.25;
 const MIN_SCALE = 0.25;
 const MAX_DISPLAY_SCALE = 3;
+/**
+ * Budget de pixels du canevas d'un calque déformé (≈ 2048 × 2048). La résolution suit l'affichage : sur
+ * une grande fenêtre ou un écran haute densité, un calque plein cadre pouvait atteindre 4096 × 4096 —
+ * 16 millions de pixels redessinés à chaque image animée, de quoi figer la lecture.
+ */
+const MAX_CANVAS_PIXELS = 2048 * 2048;
 
 export interface DeformStats {
   path: DeformRenderPath;
@@ -185,7 +191,7 @@ export class DeformSurface {
     const native = Math.max(source.width / rect.width, source.height / rect.height);
     const display = Math.min(MAX_DISPLAY_SCALE, this.screenScale() * Math.max(1, frame.scale));
     let ps = Math.max(MIN_SCALE, Math.round(Math.min(display, Math.max(native, MIN_SCALE)) / SCALE_STEP) * SCALE_STEP);
-    ps = Math.min(ps, MAX_CANVAS_SIDE / boxW, MAX_CANVAS_SIDE / boxH);
+    ps = Math.min(ps, MAX_CANVAS_SIDE / boxW, MAX_CANVAS_SIDE / boxH, Math.sqrt(MAX_CANVAS_PIXELS / (boxW * boxH)));
     const cw = Math.max(1, Math.round(boxW * ps));
     const ch = Math.max(1, Math.round(boxH * ps));
 

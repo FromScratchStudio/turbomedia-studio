@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TurboMédia Studio</title>
+    <!-- Thème appliqué avant le premier rendu (pas de flash) : même règle que src/components/theme.ts. -->
+    <script>
+      try {
+        var t = localStorage.getItem('turbomedia.theme');
+        if (t !== 'light' && t !== 'dark') t = 'dark';
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23ff5c39'/><path d='M9 8h14v4h-5v12h-4V12H9z' fill='white'/></svg>" />
   </head>
   <body>

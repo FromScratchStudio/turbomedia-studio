@@ -2,6 +2,10 @@ import { isExternalUrl, parseProject, stepStops, type Cover, type PlayClipOption
 import { DEFORM_BACKENDS, type DeformBackend } from './deform';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
+import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
+import { criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, mediaReady, waitForMedia, withTimeout } from './preload';
+import { Splash } from './splash';
+import { usedComicFamilies } from './comicFontFamilies';
 
 export type PlaybackMode = 'step' | 'continuous';
 
@@ -21,7 +25,41 @@ export interface PlayerOptions {
   resolveUrl?: AssetUrlResolver;
   /** Rendu des images déformées (`auto` par défaut ; `webgl`/`canvas2d` pour diagnostiquer un appareil). */
   deformBackend?: DeformBackend;
+  /**
+   * Thème de l'habillage (bandes, contrôles, logo) : `dark` (défaut, comme avant), `light`, ou `auto`
+   * (préférence du système). Le spectateur peut le basculer avec le bouton ☀/☾ des contrôles.
+   */
+  theme?: PlayerTheme;
+  /**
+   * Chargement optimisé (défaut : `true`) : avant d'afficher une séquence, attend ses ressources du
+   * début (jusqu'au premier arrêt en pas à pas), avec un écran de chargement (logo + progression) ;
+   * précharge ensuite la séquence suivante en arrière-plan. `false` : affichage immédiat, sans écran.
+   */
+  preload?: boolean;
+  /**
+   * Durée minimale (ms) de l'écran de chargement à l'ouverture du player (défaut 2000) : même si tout est
+   * déjà prêt, il reste affiché ce temps-là (la barre se remplit en même temps), puis s'efface en fondu.
+   * Ne concerne que le démarrage, pas les changements de séquence. `0` : seulement le temps nécessaire.
+   */
+  splashMinMs?: number;
 }
+
+/** Durée minimale par défaut de l'écran de chargement à l'ouverture (ms). */
+export const SPLASH_MIN_MS = 2000;
+
+/**
+ * Avance maximale de l'horloge pour UNE image (ms). Au-delà (pause du ramasse-miettes, image très lente),
+ * le temps n'avance que de cette valeur. Elle était de 100 ms : sur une grande fenêtre, des images plus
+ * lentes que ça faisaient prendre du retard à l'horloge sur les vidéos/sons (qui, eux, jouent en temps
+ * réel) — lecture ralentie puis recalages en boucle. Le retour d'un onglet masqué (rAF suspendu) est
+ * traité à part, en repartant de l'instant présent (voir `bindEvents`).
+ */
+export const MAX_FRAME_STEP_MS = 250;
+
+/** Attente maximale d'une séquence : passé ce délai, elle s'affiche quoi qu'il arrive (le reste continue de charger). */
+export const SEQUENCE_LOAD_TIMEOUT_MS = 10_000;
+/** Attente maximale d'une vidéo/d'un son : certains navigateurs mobiles ne chargent rien avant un geste. */
+export const MEDIA_LOAD_TIMEOUT_MS = 5_000;
 
 export const isDeformBackend = (v: unknown): v is DeformBackend => (DEFORM_BACKENDS as readonly unknown[]).includes(v);
 
@@ -47,6 +85,32 @@ export interface LayerClipState {
 }
 type Listener = (state: PlayerState) => void;
 
+/** Écran de chargement provisoire (thème `theme`), affiché le temps de récupérer le JSON du projet. */
+function loadingPlaceholder(container: HTMLElement, theme: PlayerTheme): HTMLDivElement {
+  const doc = container.ownerDocument;
+  injectPlayerStyles(doc);
+  const root = doc.createElement('div');
+  const light = resolveTheme(theme, lightSchemeQuery(doc.defaultView)?.matches ?? false) === 'light';
+  root.className = `tm-player tm-player--placeholder${light ? ' tm-player--light' : ''}`;
+  const splash = new Splash(doc);
+  splash.show(true);
+  root.appendChild(splash.el);
+  container.appendChild(root);
+  return root;
+}
+
+/**
+ * Projet exporté avant que les polices BD ne sortent du bundle du player : ses textes en police BD ne la
+ * trouvent plus (repli sur la police suivante de la pile). Signalé une fois en console — il suffit de
+ * réexporter le projet, qui intègre alors ses polices. Rien à signaler dans l'éditeur (catalogue déclaré).
+ */
+function warnMissingComicFonts(project: Project, doc: Document): void {
+  const provided = new Set(project.customFonts.map((f) => f.fontFamily));
+  const missing = usedComicFamilies(project).filter((family) => !provided.has(family));
+  if (missing.length === 0 || doc.getElementById('turbomedia-comic-fonts')) return;
+  console.warn(`TurboMedia : polices BD non intégrées au projet (${missing.join(', ')}) — réexportez-le avec l'éditeur actuel.`);
+}
+
 /** Tolérance (ms) pour considérer qu'on est « sur » un arrêt. */
 const EPS = 1;
 
@@ -54,10 +118,25 @@ export class TurboMediaPlayer {
   readonly root: HTMLDivElement;
   private readonly viewport: HTMLDivElement;
   private readonly renderer: SceneRenderer;
-  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend'>>;
+  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme' | 'splashMinMs'>>;
+  private readonly splashMinMs: number;
+  /** L'écran d'ouverture (durée minimale) a-t-il déjà été joué ? Seul le premier chargement le subit. */
+  private introShown = false;
+  private readonly preloader: ImagePreloader;
+  private readonly mediaPreloader: MediaPreloader;
+  private readonly splash: Splash | null;
+  /**
+   * Chargement de séquence en cours (voir `prepareSequence`) : la lecture est suspendue, et l'action
+   * demandée entre-temps (lancer / reprendre) est mémorisée pour être exécutée une fois prêt.
+   */
+  private loading: { token: number; resume: 'start' | 'play' | null } | null = null;
+  private loadToken = 0;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly cleanups: (() => void)[] = [];
-  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement } | null = null;
+  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement } | null = null;
+  private themeSetting: PlayerTheme = 'dark';
+  /** Préférence « clair » du système, suivie en direct pour le thème `auto` (`null` hors navigateur). */
+  private readonly lightScheme: MediaQueryList | null;
 
   private seqIndex = 0;
   private time = 0;
@@ -85,9 +164,18 @@ export class TurboMediaPlayer {
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
     if (typeof source === 'string') {
       const url = new URL(source, document.baseURI).href;
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`TurboMedia : impossible de charger ${url} (${response.status})`);
-      return new TurboMediaPlayer(container, parseProject(await response.json()), { baseUrl: url, ...options });
+      // Pendant le téléchargement du JSON, le player n'existe pas encore : un écran de chargement
+      // provisoire (même apparence, progression indéterminée) occupe sa place, puis lui cède la main.
+      const placeholder = options.preload === false ? null : loadingPlaceholder(container, options.theme ?? 'dark');
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`TurboMedia : impossible de charger ${url} (${response.status})`);
+        const project = parseProject(await response.json());
+        placeholder?.remove();
+        return new TurboMediaPlayer(container, project, { baseUrl: url, ...options });
+      } finally {
+        placeholder?.remove();
+      }
     }
     return new TurboMediaPlayer(container, parseProject(source), options);
   }
@@ -106,7 +194,9 @@ export class TurboMediaPlayer {
       keyboard: options.keyboard ?? true,
       clickToAdvance: options.clickToAdvance ?? true,
       loop: options.loop ?? false,
+      preload: options.preload ?? true,
     };
+    this.splashMinMs = Math.max(0, options.splashMinMs ?? SPLASH_MIN_MS);
     const baseUrl = options.baseUrl ?? doc.baseURI;
     const resolveUrl = options.resolveUrl ?? ((asset) => (isExternalUrl(asset.src) ? asset.src : new URL(asset.src, baseUrl).href));
     this.resolveUrl = resolveUrl;
@@ -122,10 +212,23 @@ export class TurboMediaPlayer {
     this.viewport.className = 'tm-viewport';
     this.root.appendChild(this.viewport);
     this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
+    this.preloader = new ImagePreloader(doc);
+    this.mediaPreloader = new MediaPreloader(doc);
+    this.splash = this.options.preload ? new Splash(doc) : null;
+    if (this.splash) this.root.appendChild(this.splash.el);
+
+    this.lightScheme = lightSchemeQuery(doc.defaultView);
+    if (this.lightScheme) {
+      const onSchemeChange = () => this.themeSetting === 'auto' && this.applyTheme();
+      this.lightScheme.addEventListener('change', onSchemeChange);
+      this.cleanups.push(() => this.lightScheme?.removeEventListener('change', onSchemeChange));
+    }
 
     if (this.options.controls) this.buildControls();
+    this.setTheme(options.theme ?? 'dark');
     container.appendChild(this.root);
     this.bindEvents();
+    warnMissingComicFonts(project, doc);
 
     this.goToSequence(this.resolveSequenceIndex(options.sequence), 0);
     if (this.options.startOverlay) this.buildStartOverlay();
@@ -133,6 +236,39 @@ export class TurboMediaPlayer {
   }
 
   // ─── API publique ──────────────────────────────────────────────────────────
+
+  /** Une séquence est-elle en cours de chargement (écran de chargement affiché, lecture suspendue) ? */
+  get loadingSequence(): boolean {
+    return this.loading !== null;
+  }
+
+  /** Thème demandé (`auto` compris) ; voir `resolvedTheme` pour celui effectivement affiché. */
+  get theme(): PlayerTheme {
+    return this.themeSetting;
+  }
+
+  /** Thème effectivement affiché (`auto` résolu selon la préférence du système). */
+  get resolvedTheme(): ResolvedTheme {
+    return resolveTheme(this.themeSetting, this.lightScheme?.matches ?? false);
+  }
+
+  /** Change le thème de l'habillage (bandes, contrôles, logo) ; la scène n'est jamais affectée. */
+  setTheme(theme: PlayerTheme): void {
+    this.themeSetting = theme;
+    this.applyTheme();
+  }
+
+  private applyTheme(): void {
+    const resolved = this.resolvedTheme;
+    this.root.classList.toggle('tm-player--light', resolved === 'light');
+    this.root.dataset['theme'] = resolved;
+    if (this.controls) {
+      const label = resolved === 'light' ? 'Passer en thème sombre' : 'Passer en thème clair';
+      this.controls.theme.textContent = resolved === 'light' ? '☾' : '☀';
+      this.controls.theme.title = label;
+      this.controls.theme.setAttribute('aria-label', label);
+    }
+  }
 
   get state(): PlayerState {
     const step = this.stops.filter((s) => s <= this.time + EPS).length;
@@ -155,6 +291,10 @@ export class TurboMediaPlayer {
   }
 
   play(): void {
+    if (this.loading) {
+      this.loading.resume = this.started ? 'play' : 'start';
+      return;
+    }
     if (this.playing) return;
     if (this.atSequenceEnd() && !this.advanceSequence()) return;
     this.playing = true;
@@ -166,6 +306,7 @@ export class TurboMediaPlayer {
   }
 
   pause(): void {
+    if (this.loading && this.loading.resume === 'play') this.loading.resume = null;
     if (!this.playing) return;
     this.playing = false;
     cancelAnimationFrame(this.rafId);
@@ -218,6 +359,7 @@ export class TurboMediaPlayer {
     this.seek(time);
     this.emit('sequencechange');
     this.ensureClipClock();
+    this.prepareSequence();
   }
 
   setMuted(muted: boolean): void {
@@ -304,7 +446,7 @@ export class TurboMediaPlayer {
   private readonly clipTick = (now: number): void => {
     this.clipRafId = 0;
     if (this.playing || !this.onScreen) return;
-    const dt = Math.min(Math.max(0, now - this.clipLastFrame), 100);
+    const dt = Math.min(Math.max(0, now - this.clipLastFrame), MAX_FRAME_STEP_MS);
     this.clipLastFrame = now;
     const active = this.advanceClips(dt);
     this.renderer.renderClipLayers(Math.min(this.time, this.sequence.duration - EPS));
@@ -312,6 +454,11 @@ export class TurboMediaPlayer {
   };
 
   destroy(): void {
+    this.loading = null;
+    this.loadToken++; // un chargement encore en vol ne doit plus rien relancer
+    this.splash?.el.remove();
+    this.preloader.dispose();
+    this.mediaPreloader.dispose();
     cancelAnimationFrame(this.rafId);
     cancelAnimationFrame(this.clipRafId);
     this.playing = false;
@@ -330,9 +477,10 @@ export class TurboMediaPlayer {
   /** Couverture à utiliser comme intro de la séquence courante, le cas échéant (voir `Cover.useAsIntro`) :
    *  celle de la séquence si l'option est activée pour le projet, sinon celle du projet mais seulement
    *  pour la toute première séquence. */
-  private effectiveCover(): Cover | undefined {
-    if (this.project.sequenceCoversEnabled && this.sequence.cover?.useAsIntro) return this.sequence.cover;
-    if (this.seqIndex === 0 && this.project.cover?.useAsIntro) return this.project.cover;
+  private effectiveCover(index = this.seqIndex): Cover | undefined {
+    const sequence = this.project.sequences[index];
+    if (this.project.sequenceCoversEnabled && sequence?.cover?.useAsIntro) return sequence.cover;
+    if (index === 0 && this.project.cover?.useAsIntro) return this.project.cover;
     return undefined;
   }
 
@@ -388,9 +536,9 @@ export class TurboMediaPlayer {
 
   private readonly tick = (now: number): void => {
     if (!this.playing) return;
-    // L'horodatage rAF peut précéder le performance.now() pris au lancement : on borne à [0, 100] ms
-    // (sinon le temps reculerait sous l'arrêt courant ; la borne haute évite un saut après un onglet masqué).
-    const elapsed = Math.min(Math.max(0, now - this.lastFrame), 100);
+    // L'horodatage rAF peut précéder le performance.now() pris au lancement : on borne à [0, MAX_FRAME_STEP_MS]
+    // (sinon le temps reculerait sous l'arrêt courant ; la borne haute évite un saut après une longue pause).
+    const elapsed = Math.min(Math.max(0, now - this.lastFrame), MAX_FRAME_STEP_MS);
     this.lastFrame = now;
     this.advanceClips(elapsed);
     if (this.coverRemaining > 0) {
@@ -453,8 +601,141 @@ export class TurboMediaPlayer {
   }
 
   private start(): void {
+    if (this.loading) {
+      this.loading.resume = 'start';
+      return;
+    }
     this.dismissStartOverlay();
     this.play();
+  }
+
+  // ─── Chargement des séquences ─────────────────────────────────────────────
+
+  /**
+   * Attend que le début de la séquence courante soit prêt avant de la montrer (voir `criticalAssets`) :
+   * images préchargées et décodées, première image des vidéos, sons prêts à démarrer, polices des
+   * textes. Si tout est déjà là (cache), rien ne change : pas d'écran, pas d'attente. Sinon : écran de
+   * chargement avec progression, lecture suspendue puis reprise (ou lancée) une fois prêt — ou après
+   * `SEQUENCE_LOAD_TIMEOUT_MS` au pire, pour ne jamais rester bloqué. Prête, la séquence suivante est
+   * préchargée en arrière-plan : y passer est alors instantané.
+   */
+  private prepareSequence(): void {
+    const token = ++this.loadToken;
+    if (!this.splash) return;
+    // Ouverture du player : l'écran reste au moins `splashMinMs`, même sans rien à charger.
+    const minMs = this.introShown ? 0 : this.splashMinMs;
+    this.introShown = true;
+    const tasks = this.pendingLoads();
+    if (tasks.length === 0 && minMs === 0) {
+      this.finishLoading(token);
+      return;
+    }
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.loading = { token, resume: wasPlaying ? 'play' : null };
+    this.splash.show();
+    const startedAt = performance.now();
+    let settled = 0;
+    // Barre = le plus lent de deux avancements : ressources chargées, temps écoulé sur la durée minimale
+    // (elle se remplit donc régulièrement et n'atteint 100 % que lorsque tout est prêt).
+    const refresh = () => {
+      if (this.loading?.token !== token) return;
+      const loaded = tasks.length > 0 ? settled / tasks.length : 1;
+      const timed = minMs > 0 ? Math.min(1, (performance.now() - startedAt) / minMs) : 1;
+      this.splash?.setProgress(Math.min(loaded, timed));
+    };
+    const ticker = minMs > 0 ? setInterval(refresh, 100) : undefined;
+    const all = Promise.all(
+      tasks.map((task) =>
+        task().then(() => {
+          settled++;
+          refresh();
+        }),
+      ),
+    );
+    const minimum = minMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, minMs)) : Promise.resolve();
+    void Promise.all([withTimeout(all, SEQUENCE_LOAD_TIMEOUT_MS), minimum]).then(() => {
+      clearInterval(ticker);
+      this.finishLoading(token);
+    });
+  }
+
+  /** Fin du chargement de la séquence `token` (ignorée si une autre séquence a été demandée entre-temps). */
+  private finishLoading(token: number): void {
+    if (token !== this.loadToken) return;
+    const resume = this.loading?.resume ?? null;
+    this.loading = null;
+    this.splash?.hide();
+    this.prefetchNextSequence();
+    if (resume === 'start') this.start();
+    else if (resume === 'play') this.play();
+  }
+
+  /** Chargements encore à attendre pour le début de la séquence courante (vide si tout est prêt). */
+  private pendingLoads(): (() => Promise<void>)[] {
+    const sequence = this.sequence;
+    const until = criticalWindowEnd(sequence, this.options.mode);
+    const tasks: (() => Promise<void>)[] = [];
+    const coverId = this.time <= 0 ? this.effectiveCover()?.assetId : undefined;
+    for (const { asset, firstUse } of criticalAssets(this.project, sequence, until, coverId)) {
+      if (asset.type === 'image') {
+        const url = this.resolveUrl(asset);
+        if (!this.preloader.isSettled(url)) tasks.push(() => this.preloader.load(url, firstUse));
+        continue;
+      }
+      // Vidéo/son : on attend l'élément du moteur lui-même (aucun second téléchargement).
+      for (const layer of sequence.layers) {
+        if (layer.assetId !== asset.id) continue;
+        const media = this.renderer.mediaElement(layer.id);
+        if (media && !mediaReady(media)) tasks.push(() => withTimeout(waitForMedia(media), MEDIA_LOAD_TIMEOUT_MS));
+      }
+    }
+    // Polices des textes affichés au début (polices BD intégrées, polices importées) : sans elles, le texte
+    // apparaîtrait d'abord dans une police de secours puis « sauterait ».
+    const fonts = this.root.ownerDocument.fonts as FontFaceSet | undefined;
+    if (fonts && typeof fonts.check === 'function') {
+      const families = new Set(sequence.layers.filter((l) => l.kind === 'text' && l.text && l.visible && l.start < until).map((l) => l.text!.fontFamily));
+      for (const family of families) {
+        const font = `16px ${family}`;
+        try {
+          if (!fonts.check(font)) tasks.push(() => withTimeout(fonts.load(font), MEDIA_LOAD_TIMEOUT_MS));
+        } catch {
+          // famille CSS invalide : rien à attendre
+        }
+      }
+    }
+    return tasks;
+  }
+
+  /**
+   * Précharge en arrière-plan (priorité basse) les images de la séquence suivante — celle où mènera le
+   * prochain « suivant » —, et ne garde décodées que celles de la séquence courante et de la suivante.
+   */
+  private prefetchNextSequence(): void {
+    const current = this.sequence;
+    const nextIndex = this.isLastSequence() ? (this.options.loop ? 0 : -1) : this.seqIndex + 1;
+    const next = nextIndex >= 0 && nextIndex !== this.seqIndex ? this.project.sequences[nextIndex] : undefined;
+    const imageUrls = (sequence: Sequence, index: number) =>
+      criticalAssets(this.project, sequence, sequence.duration, this.effectiveCover(index)?.assetId)
+        .filter(({ asset }) => asset.type === 'image')
+        .map(({ asset, firstUse }) => ({ url: this.resolveUrl(asset), firstUse }));
+    const currentUrls = imageUrls(current, this.seqIndex);
+    const nextUrls = next ? imageUrls(next, nextIndex) : [];
+    this.preloader.retain([...currentUrls, ...nextUrls].map((i) => i.url));
+    // Après tout ce que la séquence courante pourrait encore demander (priorités < 1e6).
+    for (const { url, firstUse } of nextUrls) void this.preloader.load(url, 1e6 + firstUse);
+
+    // Sons et vidéos du début de la séquence suivante (même fenêtre que celle attendue à l'arrivée) : leur
+    // début est téléchargé d'avance, donc « suivant » ne ramène pas l'écran de chargement.
+    const nextMedia =
+      next && nextIndex >= 0
+        ? criticalAssets(this.project, next, criticalWindowEnd(next, this.options.mode)).filter(
+            (c): c is typeof c & { asset: { type: 'audio' | 'video' } } => c.asset.type === 'audio' || c.asset.type === 'video',
+          )
+        : [];
+    const mediaUrls = nextMedia.map(({ asset }) => ({ url: this.resolveUrl(asset), kind: asset.type }));
+    this.mediaPreloader.retain(mediaUrls.map((m) => m.url));
+    for (const { url, kind } of mediaUrls) void this.mediaPreloader.load(url, kind);
   }
 
   private dismissStartOverlay(): void {
@@ -511,6 +792,17 @@ export class TurboMediaPlayer {
       this.cleanups.push(() => observer.disconnect());
     }
 
+    // Onglet masqué puis réaffiché : rAF était suspendu ; on repart de maintenant plutôt que de « rattraper »
+    // tout le temps passé ailleurs (ce que faisait implicitement l'ancienne borne de 100 ms).
+    const doc = this.root.ownerDocument;
+    const onVisibility = () => {
+      if (doc.visibilityState !== 'visible') return;
+      this.lastFrame = performance.now();
+      this.clipLastFrame = this.lastFrame;
+    };
+    doc.addEventListener('visibilitychange', onVisibility);
+    this.cleanups.push(() => doc.removeEventListener('visibilitychange', onVisibility));
+
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
       if (!this.options.clickToAdvance || target.closest('.tm-controls, .tm-start, .tm-layer--interactive')) return;
@@ -544,6 +836,7 @@ export class TurboMediaPlayer {
       this.root.focus();
       this.start();
     });
+    button.appendChild(this.brandMark());
     this.root.appendChild(button);
   }
 
@@ -570,12 +863,25 @@ export class TurboMediaPlayer {
     const counter = doc.createElement('span');
     counter.className = 'tm-counter';
     bar.appendChild(counter);
+    // Libellé/infobulle posés par `applyTheme` (dépendent du thème affiché).
+    const theme = button('☀', 'Thème clair / sombre', () => this.setTheme(this.resolvedTheme === 'light' ? 'dark' : 'light'));
     button('⛶', 'Plein écran', () => this.toggleFullscreen());
+    bar.appendChild(this.brandMark());
 
     const progress = doc.createElement('div');
     progress.className = 'tm-progress';
     this.root.append(bar, progress);
-    this.controls = { bar, play, counter, progress };
+    this.controls = { bar, play, counter, progress, theme };
+  }
+
+  /** Logo HINOIA (masque CSS teinté par `currentColor` : inversé avec le thème, voir `HINOIA_LOGO_DATA_URI`). */
+  private brandMark(): HTMLSpanElement {
+    const mark = this.root.ownerDocument.createElement('span');
+    mark.className = 'tm-brand';
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', 'HINOIA');
+    mark.title = 'HINOIA';
+    return mark;
   }
 
   private updateControls(): void {

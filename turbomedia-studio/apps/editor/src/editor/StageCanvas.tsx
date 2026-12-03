@@ -29,6 +29,7 @@ import { isCapturableKind, SceneRenderer, scalePercentPath, type ClipPreview } f
 import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
+import { loadComicFonts } from '../components/comicFonts';
 import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
 import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
@@ -148,7 +149,12 @@ export function StageCanvas() {
   const restPoseGroupId = rigGroup?.rig && rigTool.active && isRestMode(rigTool.mode) ? rigGroup.id : null;
 
   useEffect(() => {
-    const renderer = new SceneRenderer(hostRef.current!, { mode: 'editor', resolveUrl: assetUrls.resolve });
+    const renderer = new SceneRenderer(hostRef.current!, {
+      mode: 'editor',
+      resolveUrl: assetUrls.resolve,
+      // Captures PNG : seules les polices BD réellement utilisées par les textes capturés y sont intégrées.
+      captureFontCss: async (families) => (await loadComicFonts()).comicFontsCss(families),
+    });
     rendererRef.current = renderer;
     return () => {
       renderer.destroy();

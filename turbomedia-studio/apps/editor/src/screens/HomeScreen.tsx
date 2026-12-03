@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatDate } from '../components/format';
+import { HinoiaLogo, ThemeToggle } from '../components/Brand';
 import { notify, notifyError } from '../components/notify';
 import { pickDirectory } from '../storage/browserBackend';
 import type { OpenedProject, ProjectRef, StorageBackend, StorageMode } from '../storage/types';
@@ -93,28 +94,32 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
     <div className="home">
       <header className="home__header">
         <div className="brand">
-          <span className="brand__logo">T</span>
+          <HinoiaLogo className="brand__logo" />
           <div>
+            <span className="brand__by">HINOIA</span>
             <h1>TurboMédia Studio</h1>
             <p className="muted">Création de séquences turbomédia pour le web</p>
           </div>
         </div>
-        <div className="mode-switch" role="radiogroup" aria-label="Mode de stockage">
-          {(Object.keys(MODE_LABELS) as StorageMode[]).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              role="radio"
-              aria-checked={backend?.mode === mode}
-              className={backend?.mode === mode ? 'active' : ''}
-              disabled={!availability[mode]}
-              onClick={() => onModeChange(mode)}
-              title={availability[mode] ? MODE_LABELS[mode].detail : `${MODE_LABELS[mode].title} indisponible`}
-            >
-              {MODE_LABELS[mode].title}
-              <small>{availability[mode] ? MODE_LABELS[mode].detail : 'indisponible'}</small>
-            </button>
-          ))}
+        <div className="home__actions">
+          <div className="mode-switch" role="radiogroup" aria-label="Mode de stockage">
+            {(Object.keys(MODE_LABELS) as StorageMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={backend?.mode === mode}
+                className={backend?.mode === mode ? 'active' : ''}
+                disabled={!availability[mode]}
+                onClick={() => onModeChange(mode)}
+                title={availability[mode] ? MODE_LABELS[mode].detail : `${MODE_LABELS[mode].title} indisponible`}
+              >
+                {MODE_LABELS[mode].title}
+                <small>{availability[mode] ? MODE_LABELS[mode].detail : 'indisponible'}</small>
+              </button>
+            ))}
+          </div>
+          <ThemeToggle />
         </div>
       </header>
 

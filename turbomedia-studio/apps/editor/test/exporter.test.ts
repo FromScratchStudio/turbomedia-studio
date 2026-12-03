@@ -68,3 +68,36 @@ describe('exportProject — couverture', () => {
     expect(html).not.toContain('og:image');
   });
 });
+
+describe('exportProject — polices BD', () => {
+  function projectWithFont(fontFamily: string): Project {
+    const project = createProject({ title: 'Polices' });
+    const layer = createTextLayer(project.stage, { start: 0, end: 1000 });
+    project.sequences[0]!.layers.push({ ...layer, text: { ...layer.text!, fontFamily } });
+    return project;
+  }
+  const exportedFonts = async (project: Project) => {
+    const files = memoryFiles();
+    await exportProject(project, files, { mode: 'step', controls: true, startOverlay: true });
+    return (JSON.parse(files.written['export/sequence.json']!) as Project).customFonts;
+  };
+
+  it('intègre au projet exporté les seules polices du catalogue utilisées, en data:', async () => {
+    const fonts = await exportedFonts(projectWithFont("'Bangers', Impact, sans-serif"));
+    expect(fonts.map((f) => f.fontFamily)).toEqual(['Bangers']);
+    expect(fonts[0]!.src.startsWith('data:font/woff2;base64,')).toBe(true);
+  });
+
+  it('aucune police intégrée si les textes n’utilisent que des polices système', async () => {
+    expect(await exportedFonts(projectWithFont('Arial, sans-serif'))).toEqual([]);
+  });
+
+  it('une police importée du même nom par l’utilisateur prime : pas de doublon', async () => {
+    const project = projectWithFont("'Bangers', Impact");
+    project.customFonts.push({ id: 'f1', name: 'Ma Bangers', fontFamily: 'Bangers', src: 'fonts/bangers.woff2' });
+    const files = memoryFiles({ 'fonts/bangers.woff2': 'FONT' });
+    await exportProject(project, files, { mode: 'step', controls: true, startOverlay: true });
+    const fonts = (JSON.parse(files.written['export/sequence.json']!) as Project).customFonts;
+    expect(fonts.map((f) => f.id)).toEqual(['f1']);
+  });
+});
