@@ -181,9 +181,11 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
     return project;
   }
 
+  // `preload: false` : ces tests portent sur l'intro, pas sur le chargement (jsdom ne charge jamais d'image ;
+  // l'attente de chargement est testée à part, dans preload.test.ts).
   it('affiche la couverture 1 s avant de lancer la lecture de la première séquence', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false });
+    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
     expect(coverEl.hidden).toBe(false);
     expect(coverEl.src).toContain('cover.png');
@@ -200,7 +202,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('un clic (next) pendant la couverture la passe immédiatement, sans avancer dans la séquence', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false });
+    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false, preload: false });
     player.next();
     expect(container.querySelector<HTMLImageElement>('.tm-cover')!.hidden).toBe(true);
     expect(player.state.time).toBe(0);
@@ -236,7 +238,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('respecte une durée d\'intro personnalisée', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 2000 }), { startOverlay: false });
+    const player = new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 2000 }), { startOverlay: false, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
 
     for (let i = 0; i < 11; i++) raf.advance(100); // 1100 ms : aurait suffi pour l'ancienne durée fixe (1 s)
@@ -250,7 +252,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('applique un fondu d\'entrée et de sortie à l\'opacité de la couverture', () => {
     const container = document.createElement('div');
-    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 1000, fadeInMs: 200, fadeOutMs: 200 }), { startOverlay: false });
+    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 1000, fadeInMs: 200, fadeOutMs: 200 }), { startOverlay: false, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
     expect(coverEl.style.opacity).toBe('0'); // tout début du fondu d'entrée
 
@@ -266,7 +268,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('borne les fondus demandés à la durée totale de l\'intro', () => {
     const container = document.createElement('div');
-    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 500, fadeInMs: 5000, fadeOutMs: 5000 }), { startOverlay: false });
+    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 500, fadeInMs: 5000, fadeOutMs: 5000 }), { startOverlay: false, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
     // Fondu d'entrée borné à 500 ms (la durée totale) : opacité 0 au tout début, jamais de division explosive.
     expect(coverEl.style.opacity).toBe('0');

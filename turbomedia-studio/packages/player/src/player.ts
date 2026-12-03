@@ -3,6 +3,9 @@ import { DEFORM_BACKENDS, type DeformBackend } from './deform';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
 import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
+import { criticalAssets, criticalWindowEnd, ImagePreloader, mediaReady, waitForMedia, withTimeout } from './preload';
+import { Splash } from './splash';
+import { usedComicFamilies } from './comicFontFamilies';
 
 export type PlaybackMode = 'step' | 'continuous';
 
@@ -27,7 +30,18 @@ export interface PlayerOptions {
    * (préférence du système). Le spectateur peut le basculer avec le bouton ☀/☾ des contrôles.
    */
   theme?: PlayerTheme;
+  /**
+   * Chargement optimisé (défaut : `true`) : avant d'afficher une séquence, attend ses ressources du
+   * début (jusqu'au premier arrêt en pas à pas), avec un écran de chargement (logo + progression) ;
+   * précharge ensuite la séquence suivante en arrière-plan. `false` : affichage immédiat, sans écran.
+   */
+  preload?: boolean;
 }
+
+/** Attente maximale d'une séquence : passé ce délai, elle s'affiche quoi qu'il arrive (le reste continue de charger). */
+export const SEQUENCE_LOAD_TIMEOUT_MS = 10_000;
+/** Attente maximale d'une vidéo/d'un son : certains navigateurs mobiles ne chargent rien avant un geste. */
+export const MEDIA_LOAD_TIMEOUT_MS = 5_000;
 
 export const isDeformBackend = (v: unknown): v is DeformBackend => (DEFORM_BACKENDS as readonly unknown[]).includes(v);
 
@@ -53,6 +67,32 @@ export interface LayerClipState {
 }
 type Listener = (state: PlayerState) => void;
 
+/** Écran de chargement provisoire (thème `theme`), affiché le temps de récupérer le JSON du projet. */
+function loadingPlaceholder(container: HTMLElement, theme: PlayerTheme): HTMLDivElement {
+  const doc = container.ownerDocument;
+  injectPlayerStyles(doc);
+  const root = doc.createElement('div');
+  const light = resolveTheme(theme, lightSchemeQuery(doc.defaultView)?.matches ?? false) === 'light';
+  root.className = `tm-player tm-player--placeholder${light ? ' tm-player--light' : ''}`;
+  const splash = new Splash(doc);
+  splash.show(true);
+  root.appendChild(splash.el);
+  container.appendChild(root);
+  return root;
+}
+
+/**
+ * Projet exporté avant que les polices BD ne sortent du bundle du player : ses textes en police BD ne la
+ * trouvent plus (repli sur la police suivante de la pile). Signalé une fois en console — il suffit de
+ * réexporter le projet, qui intègre alors ses polices. Rien à signaler dans l'éditeur (catalogue déclaré).
+ */
+function warnMissingComicFonts(project: Project, doc: Document): void {
+  const provided = new Set(project.customFonts.map((f) => f.fontFamily));
+  const missing = usedComicFamilies(project).filter((family) => !provided.has(family));
+  if (missing.length === 0 || doc.getElementById('turbomedia-comic-fonts')) return;
+  console.warn(`TurboMedia : polices BD non intégrées au projet (${missing.join(', ')}) — réexportez-le avec l'éditeur actuel.`);
+}
+
 /** Tolérance (ms) pour considérer qu'on est « sur » un arrêt. */
 const EPS = 1;
 
@@ -61,6 +101,14 @@ export class TurboMediaPlayer {
   private readonly viewport: HTMLDivElement;
   private readonly renderer: SceneRenderer;
   private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme'>>;
+  private readonly preloader: ImagePreloader;
+  private readonly splash: Splash | null;
+  /**
+   * Chargement de séquence en cours (voir `prepareSequence`) : la lecture est suspendue, et l'action
+   * demandée entre-temps (lancer / reprendre) est mémorisée pour être exécutée une fois prêt.
+   */
+  private loading: { token: number; resume: 'start' | 'play' | null } | null = null;
+  private loadToken = 0;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly cleanups: (() => void)[] = [];
   private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement } | null = null;
@@ -94,9 +142,18 @@ export class TurboMediaPlayer {
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
     if (typeof source === 'string') {
       const url = new URL(source, document.baseURI).href;
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`TurboMedia : impossible de charger ${url} (${response.status})`);
-      return new TurboMediaPlayer(container, parseProject(await response.json()), { baseUrl: url, ...options });
+      // Pendant le téléchargement du JSON, le player n'existe pas encore : un écran de chargement
+      // provisoire (même apparence, progression indéterminée) occupe sa place, puis lui cède la main.
+      const placeholder = options.preload === false ? null : loadingPlaceholder(container, options.theme ?? 'dark');
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`TurboMedia : impossible de charger ${url} (${response.status})`);
+        const project = parseProject(await response.json());
+        placeholder?.remove();
+        return new TurboMediaPlayer(container, project, { baseUrl: url, ...options });
+      } finally {
+        placeholder?.remove();
+      }
     }
     return new TurboMediaPlayer(container, parseProject(source), options);
   }
@@ -115,6 +172,7 @@ export class TurboMediaPlayer {
       keyboard: options.keyboard ?? true,
       clickToAdvance: options.clickToAdvance ?? true,
       loop: options.loop ?? false,
+      preload: options.preload ?? true,
     };
     const baseUrl = options.baseUrl ?? doc.baseURI;
     const resolveUrl = options.resolveUrl ?? ((asset) => (isExternalUrl(asset.src) ? asset.src : new URL(asset.src, baseUrl).href));
@@ -131,6 +189,9 @@ export class TurboMediaPlayer {
     this.viewport.className = 'tm-viewport';
     this.root.appendChild(this.viewport);
     this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
+    this.preloader = new ImagePreloader(doc);
+    this.splash = this.options.preload ? new Splash(doc) : null;
+    if (this.splash) this.root.appendChild(this.splash.el);
 
     this.lightScheme = lightSchemeQuery(doc.defaultView);
     if (this.lightScheme) {
@@ -143,6 +204,7 @@ export class TurboMediaPlayer {
     this.setTheme(options.theme ?? 'dark');
     container.appendChild(this.root);
     this.bindEvents();
+    warnMissingComicFonts(project, doc);
 
     this.goToSequence(this.resolveSequenceIndex(options.sequence), 0);
     if (this.options.startOverlay) this.buildStartOverlay();
@@ -150,6 +212,11 @@ export class TurboMediaPlayer {
   }
 
   // ─── API publique ──────────────────────────────────────────────────────────
+
+  /** Une séquence est-elle en cours de chargement (écran de chargement affiché, lecture suspendue) ? */
+  get loadingSequence(): boolean {
+    return this.loading !== null;
+  }
 
   /** Thème demandé (`auto` compris) ; voir `resolvedTheme` pour celui effectivement affiché. */
   get theme(): PlayerTheme {
@@ -200,6 +267,10 @@ export class TurboMediaPlayer {
   }
 
   play(): void {
+    if (this.loading) {
+      this.loading.resume = this.started ? 'play' : 'start';
+      return;
+    }
     if (this.playing) return;
     if (this.atSequenceEnd() && !this.advanceSequence()) return;
     this.playing = true;
@@ -211,6 +282,7 @@ export class TurboMediaPlayer {
   }
 
   pause(): void {
+    if (this.loading && this.loading.resume === 'play') this.loading.resume = null;
     if (!this.playing) return;
     this.playing = false;
     cancelAnimationFrame(this.rafId);
@@ -263,6 +335,7 @@ export class TurboMediaPlayer {
     this.seek(time);
     this.emit('sequencechange');
     this.ensureClipClock();
+    this.prepareSequence();
   }
 
   setMuted(muted: boolean): void {
@@ -357,6 +430,10 @@ export class TurboMediaPlayer {
   };
 
   destroy(): void {
+    this.loading = null;
+    this.loadToken++; // un chargement encore en vol ne doit plus rien relancer
+    this.splash?.el.remove();
+    this.preloader.dispose();
     cancelAnimationFrame(this.rafId);
     cancelAnimationFrame(this.clipRafId);
     this.playing = false;
@@ -375,9 +452,10 @@ export class TurboMediaPlayer {
   /** Couverture à utiliser comme intro de la séquence courante, le cas échéant (voir `Cover.useAsIntro`) :
    *  celle de la séquence si l'option est activée pour le projet, sinon celle du projet mais seulement
    *  pour la toute première séquence. */
-  private effectiveCover(): Cover | undefined {
-    if (this.project.sequenceCoversEnabled && this.sequence.cover?.useAsIntro) return this.sequence.cover;
-    if (this.seqIndex === 0 && this.project.cover?.useAsIntro) return this.project.cover;
+  private effectiveCover(index = this.seqIndex): Cover | undefined {
+    const sequence = this.project.sequences[index];
+    if (this.project.sequenceCoversEnabled && sequence?.cover?.useAsIntro) return sequence.cover;
+    if (index === 0 && this.project.cover?.useAsIntro) return this.project.cover;
     return undefined;
   }
 
@@ -498,8 +576,112 @@ export class TurboMediaPlayer {
   }
 
   private start(): void {
+    if (this.loading) {
+      this.loading.resume = 'start';
+      return;
+    }
     this.dismissStartOverlay();
     this.play();
+  }
+
+  // ─── Chargement des séquences ─────────────────────────────────────────────
+
+  /**
+   * Attend que le début de la séquence courante soit prêt avant de la montrer (voir `criticalAssets`) :
+   * images préchargées et décodées, première image des vidéos, sons prêts à démarrer, polices des
+   * textes. Si tout est déjà là (cache), rien ne change : pas d'écran, pas d'attente. Sinon : écran de
+   * chargement avec progression, lecture suspendue puis reprise (ou lancée) une fois prêt — ou après
+   * `SEQUENCE_LOAD_TIMEOUT_MS` au pire, pour ne jamais rester bloqué. Prête, la séquence suivante est
+   * préchargée en arrière-plan : y passer est alors instantané.
+   */
+  private prepareSequence(): void {
+    const token = ++this.loadToken;
+    if (!this.splash) return;
+    const tasks = this.pendingLoads();
+    if (tasks.length === 0) {
+      this.finishLoading(token);
+      return;
+    }
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.loading = { token, resume: wasPlaying ? 'play' : null };
+    this.splash.show();
+    let settled = 0;
+    const all = Promise.all(
+      tasks.map((task) =>
+        task().then(() => {
+          settled++;
+          if (this.loading?.token === token) this.splash?.setProgress(settled / tasks.length);
+        }),
+      ),
+    );
+    void withTimeout(all, SEQUENCE_LOAD_TIMEOUT_MS).then(() => this.finishLoading(token));
+  }
+
+  /** Fin du chargement de la séquence `token` (ignorée si une autre séquence a été demandée entre-temps). */
+  private finishLoading(token: number): void {
+    if (token !== this.loadToken) return;
+    const resume = this.loading?.resume ?? null;
+    this.loading = null;
+    this.splash?.hide();
+    this.prefetchNextSequence();
+    if (resume === 'start') this.start();
+    else if (resume === 'play') this.play();
+  }
+
+  /** Chargements encore à attendre pour le début de la séquence courante (vide si tout est prêt). */
+  private pendingLoads(): (() => Promise<void>)[] {
+    const sequence = this.sequence;
+    const until = criticalWindowEnd(sequence, this.options.mode);
+    const tasks: (() => Promise<void>)[] = [];
+    const coverId = this.time <= 0 ? this.effectiveCover()?.assetId : undefined;
+    for (const { asset, firstUse } of criticalAssets(this.project, sequence, until, coverId)) {
+      if (asset.type === 'image') {
+        const url = this.resolveUrl(asset);
+        if (!this.preloader.isSettled(url)) tasks.push(() => this.preloader.load(url, firstUse));
+        continue;
+      }
+      // Vidéo/son : on attend l'élément du moteur lui-même (aucun second téléchargement).
+      for (const layer of sequence.layers) {
+        if (layer.assetId !== asset.id) continue;
+        const media = this.renderer.mediaElement(layer.id);
+        if (media && !mediaReady(media)) tasks.push(() => withTimeout(waitForMedia(media), MEDIA_LOAD_TIMEOUT_MS));
+      }
+    }
+    // Polices des textes affichés au début (polices BD intégrées, polices importées) : sans elles, le texte
+    // apparaîtrait d'abord dans une police de secours puis « sauterait ».
+    const fonts = this.root.ownerDocument.fonts as FontFaceSet | undefined;
+    if (fonts && typeof fonts.check === 'function') {
+      const families = new Set(sequence.layers.filter((l) => l.kind === 'text' && l.text && l.visible && l.start < until).map((l) => l.text!.fontFamily));
+      for (const family of families) {
+        const font = `16px ${family}`;
+        try {
+          if (!fonts.check(font)) tasks.push(() => withTimeout(fonts.load(font), MEDIA_LOAD_TIMEOUT_MS));
+        } catch {
+          // famille CSS invalide : rien à attendre
+        }
+      }
+    }
+    return tasks;
+  }
+
+  /**
+   * Précharge en arrière-plan (priorité basse) les images de la séquence suivante — celle où mènera le
+   * prochain « suivant » —, et ne garde décodées que celles de la séquence courante et de la suivante.
+   */
+  private prefetchNextSequence(): void {
+    const current = this.sequence;
+    const nextIndex = this.isLastSequence() ? (this.options.loop ? 0 : -1) : this.seqIndex + 1;
+    const next = nextIndex >= 0 && nextIndex !== this.seqIndex ? this.project.sequences[nextIndex] : undefined;
+    const imageUrls = (sequence: Sequence, index: number) =>
+      criticalAssets(this.project, sequence, sequence.duration, this.effectiveCover(index)?.assetId)
+        .filter(({ asset }) => asset.type === 'image')
+        .map(({ asset, firstUse }) => ({ url: this.resolveUrl(asset), firstUse }));
+    const currentUrls = imageUrls(current, this.seqIndex);
+    const nextUrls = next ? imageUrls(next, nextIndex) : [];
+    this.preloader.retain([...currentUrls, ...nextUrls].map((i) => i.url));
+    // Après tout ce que la séquence courante pourrait encore demander (priorités < 1e6).
+    for (const { url, firstUse } of nextUrls) void this.preloader.load(url, 1e6 + firstUse);
   }
 
   private dismissStartOverlay(): void {

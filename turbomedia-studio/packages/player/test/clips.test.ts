@@ -114,7 +114,7 @@ describe('clips dans le lecteur (horloge de fond)', () => {
 
   const start = () => {
     const { project, layer } = buildProject();
-    const player = new TurboMediaPlayer(host, project, { startOverlay: false, controls: false });
+    const player = new TurboMediaPlayer(host, project, { startOverlay: false, controls: false, preload: false });
     const renderer = (player as unknown as { renderer: SceneRenderer }).renderer;
     loadImage(renderer, layer.id);
     return { player, renderer, layer };

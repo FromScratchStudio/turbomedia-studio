@@ -28,6 +28,7 @@ import {
   type Shape,
 } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
+import { fontStackFamilies } from './comicFontFamilies';
 import { blendModeCss, needsInvertSandwich } from './blend';
 import { DeformSurface, WebGLMeshRasterizer, type DeformBackend, type DeformStats } from './deform';
 import { isCapturableKind, layerCaptureBounds } from './capture';
@@ -46,6 +47,12 @@ export interface RendererOptions {
   mode: 'player' | 'editor';
   /** Rendu des images déformées (voir `DeformBackend`) ; `auto` par défaut. */
   deformBackend?: DeformBackend;
+  /**
+   * Règles `@font-face` à intégrer aux captures PNG pour ces familles (une capture est une image SVG
+   * isolée : elle ne voit pas les polices du document). L'éditeur y fournit les polices BD utilisées ;
+   * sans cette option, les captures retombent sur les polices de repli.
+   */
+  captureFontCss?: (families: string[]) => Promise<string> | string;
 }
 
 interface LayerNode {
@@ -414,8 +421,8 @@ export class SceneRenderer {
   /**
    * Charge et enregistre (`document.fonts`) les polices importées par l'utilisateur référencées par ce
    * projet — à la demande, uniquement celles réellement présentes dans `project.customFonts`, jamais au
-   * démarrage du player : contrairement au catalogue intégré (embarqué dans le bundle, voir
-   * `comicFonts.ts`), ces polices sont le fichier propre de l'utilisateur et vivent avec le projet.
+   * démarrage du player. C'est aussi par ce chemin que le player reçoit les polices du catalogue BD
+   * utilisées par un projet exporté (intégrées en `data:` à l'export, voir `embeddedComicFonts`).
    */
   private syncCustomFonts(customFonts: CustomFont[]): void {
     const doc = this.stage.ownerDocument;
@@ -756,7 +763,7 @@ export class SceneRenderer {
     // de `<foreignObject>` : son contenu doit former un seul arbre XHTML cohérent, pas des enfants
     // d'espaces de noms mélangés — la plupart des moteurs de rendu l'acceptent mal sinon.
     const style = doc.createElement('style');
-    style.textContent = PLAYER_CSS;
+    style.textContent = PLAYER_CSS + (await this.captureFonts(onlyLayerId));
     clone.insertBefore(style, clone.firstChild);
     // Le document XML qui enveloppe ce clone est, lui, dans l'espace de noms SVG : sans cette déclaration
     // explicite, un sérialiseur strict peut laisser son contenu être interprété comme SVG plutôt que
@@ -821,6 +828,28 @@ export class SceneRenderer {
         }
       }),
     );
+  }
+
+  /** Polices des textes capturés (tous, ou le seul calque `onlyLayerId`), via `captureFontCss`. */
+  private async captureFonts(onlyLayerId?: string): Promise<string> {
+    if (!this.options.captureFontCss) return '';
+    const families = new Set<string>();
+    for (const node of this.nodes.values()) {
+      if (onlyLayerId && node.layer.id !== onlyLayerId) continue;
+      if (node.layer.text) for (const family of fontStackFamilies(node.layer.text.fontFamily)) families.add(family);
+    }
+    if (families.size === 0) return '';
+    try {
+      return `
+${await this.options.captureFontCss([...families])}`;
+    } catch {
+      return ''; // polices indisponibles : la capture se fait quand même, en police de repli
+    }
+  }
+
+  /** Élément `<video>`/`<audio>` du calque dans la scène courante (pour attendre son chargement), ou `null`. */
+  mediaElement(layerId: string): HTMLMediaElement | null {
+    return this.nodes.get(layerId)?.media ?? null;
   }
 
   destroy(): void {

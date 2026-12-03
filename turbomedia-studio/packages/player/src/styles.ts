@@ -1,9 +1,8 @@
 import { HINOIA_LOGO_DATA_URI } from './brand';
-import { COMIC_FONTS_CSS } from './comicFonts';
 
 const STYLE_ID = 'turbomedia-player-styles';
 
-export const PLAYER_CSS = `${COMIC_FONTS_CSS}
+export const PLAYER_CSS = `
 .tm-stage{position:relative;overflow:hidden;transform-origin:0 0;isolation:isolate}
 .tm-layer{position:absolute;left:0;top:0;box-sizing:border-box;transform-origin:50% 50%;margin:0;border:0;max-width:none}
 .tm-layer--audio{display:none!important}
@@ -14,8 +13,8 @@ export const PLAYER_CSS = `${COMIC_FONTS_CSS}
 .tm-layer--deform{overflow:visible}
 .tm-deform-canvas{position:absolute;left:0;top:0;display:block;pointer-events:none;max-width:none}
 .tm-border-overlay{position:absolute;left:0;top:0;pointer-events:none;box-sizing:border-box;display:none}
-.tm-player{--tm-bg:#000;--tm-fg:#fff;--tm-bar:rgba(0,0,0,.65);--tm-btn:rgba(255,255,255,.15);--tm-btn-hover:rgba(255,255,255,.3);--tm-tint:rgba(0,0,0,.45);color-scheme:dark;position:relative;width:100%;max-height:100%;overflow:hidden;background:var(--tm-bg);color:var(--tm-fg);outline:none;user-select:none;-webkit-user-select:none;cursor:pointer;font-family:system-ui,sans-serif;touch-action:manipulation}
-.tm-player--light{--tm-bg:#f4f3ef;--tm-fg:#1b1c20;--tm-bar:rgba(244,243,239,.85);--tm-btn:rgba(0,0,0,.07);--tm-btn-hover:rgba(0,0,0,.15);--tm-tint:rgba(244,243,239,.5);color-scheme:light}
+.tm-player{--tm-bg:#000;--tm-fg:#fff;--tm-bar:rgba(0,0,0,.65);--tm-btn:rgba(255,255,255,.15);--tm-btn-hover:rgba(255,255,255,.3);--tm-tint:rgba(0,0,0,.45);--tm-track:rgba(255,255,255,.16);color-scheme:dark;position:relative;width:100%;max-height:100%;overflow:hidden;background:var(--tm-bg);color:var(--tm-fg);outline:none;user-select:none;-webkit-user-select:none;cursor:pointer;font-family:system-ui,sans-serif;touch-action:manipulation}
+.tm-player--light{--tm-bg:#f4f3ef;--tm-fg:#1b1c20;--tm-bar:rgba(244,243,239,.85);--tm-btn:rgba(0,0,0,.07);--tm-btn-hover:rgba(0,0,0,.15);--tm-tint:rgba(244,243,239,.5);--tm-track:rgba(0,0,0,.12);color-scheme:light}
 .tm-player:fullscreen{max-height:none;height:100%;aspect-ratio:auto!important}
 .tm-viewport{position:absolute;left:0;top:0;transform-origin:0 0}
 .tm-cover{position:absolute;left:0;top:0;object-fit:cover;z-index:15;pointer-events:none}
@@ -29,6 +28,19 @@ export const PLAYER_CSS = `${COMIC_FONTS_CSS}
 .tm-controls .tm-counter{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.85}
 .tm-progress{position:absolute;left:0;bottom:0;height:3px;background:var(--tm-fg);opacity:.8;z-index:11;pointer-events:none;transition:width .1s linear}
 .tm-brand{flex:none;display:inline-block;width:22px;height:22px;margin-left:4px;background:currentColor;opacity:.8;-webkit-mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;pointer-events:none}
+.tm-splash{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:var(--tm-bg);color:var(--tm-fg);cursor:progress;transition:opacity .45s ease,visibility 0s linear 0s}
+.tm-splash--done{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .45s ease,visibility 0s linear .45s}
+.tm-splash__content{display:flex;flex-direction:column;align-items:center;gap:clamp(14px,4vmin,28px);width:100%;animation:tm-splash-in .5s ease .2s both}
+.tm-splash--done .tm-splash__content{animation:none}
+.tm-splash__logo{display:block;width:clamp(44px,18%,132px);aspect-ratio:1;background:currentColor;-webkit-mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;animation:tm-splash-breathe 2.4s ease-in-out infinite}
+.tm-splash__track{position:relative;width:clamp(64px,22%,180px);height:2px;border-radius:2px;overflow:hidden;background:var(--tm-track)}
+.tm-splash__bar{position:absolute;left:0;top:0;bottom:0;width:100%;border-radius:inherit;background:currentColor;transform-origin:0 50%;transform:scaleX(.04);transition:transform .45s cubic-bezier(.2,.7,.2,1)}
+.tm-splash--indeterminate .tm-splash__bar{width:35%;transition:none;animation:tm-splash-slide 1.3s ease-in-out infinite}
+@keyframes tm-splash-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes tm-splash-breathe{0%,100%{opacity:.92}50%{opacity:.55}}
+@keyframes tm-splash-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media (prefers-reduced-motion:reduce){.tm-splash__logo,.tm-splash--indeterminate .tm-splash__bar,.tm-splash__content{animation:none}.tm-splash__bar{transition:none}}
+.tm-player--placeholder{aspect-ratio:16/9;cursor:progress}
 .tm-start .tm-brand{position:absolute;right:16px;bottom:16px;width:44px;height:44px;margin:0;opacity:.55}
 `;
 

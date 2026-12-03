@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./comic-fonts": "./src/comicFonts.ts",
     "./dist/*": "./dist/*"
   },
   "scripts": {

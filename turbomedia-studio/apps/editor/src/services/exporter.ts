@@ -1,5 +1,5 @@
 import { EXPORT_DIR, isExternalUrl, stringifyProject, withFormatVersion, type Asset, type Project } from '@turbomedia/core';
-import type { PlaybackMode, PlayerTheme } from '@turbomedia/player';
+import { usedComicFamilies, type PlaybackMode, type PlayerTheme } from '@turbomedia/player';
 import playerScript from '@turbomedia/player/dist/turbomedia-player.js?raw';
 import type { ProjectFiles } from '../storage/types';
 
@@ -154,6 +154,16 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
     } catch {
       missing.push(font.name || font.src);
     }
+  }
+
+  // Polices BD du catalogue : le player ne les embarque plus (~500 Ko épargnés à chaque spectateur). Seules
+  // celles qu'utilisent les textes du projet sont intégrées au projet exporté, en `data:` (l'export reste
+  // autonome, y compris hors ligne et en file://) — sauf si le projet fournit déjà sa propre police du même nom.
+  const provided = new Set(exported.customFonts.map((f) => f.fontFamily));
+  const families = usedComicFamilies(exported).filter((family) => !provided.has(family));
+  if (families.length > 0) {
+    const { embeddedComicFonts } = await import('@turbomedia/player/comic-fonts');
+    exported.customFonts = [...exported.customFonts, ...embeddedComicFonts(families)];
   }
 
   await write(PLAYER_FILE, playerScript, 'text/javascript');
