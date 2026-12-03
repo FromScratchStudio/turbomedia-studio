@@ -28,13 +28,14 @@ export const PLAYER_CSS = `
 .tm-controls .tm-counter{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.85}
 .tm-progress{position:absolute;left:0;bottom:0;height:3px;background:var(--tm-fg);opacity:.8;z-index:11;pointer-events:none;transition:width .1s linear}
 .tm-brand{flex:none;display:inline-block;width:22px;height:22px;margin-left:4px;background:currentColor;opacity:.8;-webkit-mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;pointer-events:none}
-.tm-splash{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:var(--tm-bg);color:var(--tm-fg);cursor:progress;transition:opacity .45s ease,visibility 0s linear 0s}
-.tm-splash--done{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .45s ease,visibility 0s linear .45s}
+.tm-splash{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:var(--tm-bg);color:var(--tm-fg);cursor:progress;transition:opacity .7s ease,visibility 0s linear 0s}
+.tm-splash--done{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .7s ease,visibility 0s linear .7s}
 .tm-splash__content{display:flex;flex-direction:column;align-items:center;gap:clamp(14px,4vmin,28px);width:100%;animation:tm-splash-in .5s ease .2s both}
-.tm-splash--done .tm-splash__content{animation:none}
+.tm-splash--done .tm-splash__content,.tm-splash--done .tm-splash__logo,.tm-splash--done .tm-splash__bar{animation:none}
 .tm-splash__logo{display:block;width:clamp(44px,18%,132px);aspect-ratio:1;background:currentColor;-webkit-mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;animation:tm-splash-breathe 2.4s ease-in-out infinite}
 .tm-splash__track{position:relative;width:clamp(64px,22%,180px);height:2px;border-radius:2px;overflow:hidden;background:var(--tm-track)}
 .tm-splash__bar{position:absolute;left:0;top:0;bottom:0;width:100%;border-radius:inherit;background:currentColor;transform-origin:0 50%;transform:scaleX(.04);transition:transform .45s cubic-bezier(.2,.7,.2,1)}
+.tm-splash__message{box-sizing:border-box;max-width:min(88%,32em);margin:0;padding:0 12px;font-size:clamp(11px,1.7vmin,14px);line-height:1.5;letter-spacing:.01em;text-align:center;text-wrap:balance;opacity:.62}
 .tm-splash--indeterminate .tm-splash__bar{width:35%;transition:none;animation:tm-splash-slide 1.3s ease-in-out infinite}
 @keyframes tm-splash-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes tm-splash-breathe{0%,100%{opacity:.92}50%{opacity:.55}}

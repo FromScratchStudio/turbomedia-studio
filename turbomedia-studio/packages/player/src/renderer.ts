@@ -29,6 +29,7 @@ import {
 } from '@turbomedia/core';
 import { LayerAudioChain } from './audio';
 import { fontStackFamilies } from './comicFontFamilies';
+import { isAutoplayRefusal, needsWebAudio, webAudioCanRead } from './mediaPolicy';
 import { blendModeCss, needsInvertSandwich } from './blend';
 import { DeformSurface, WebGLMeshRasterizer, type DeformBackend, type DeformStats } from './deform';
 import { isCapturableKind, layerCaptureBounds } from './capture';
@@ -98,6 +99,16 @@ interface LayerNode {
    * avant ses overlays de bordure, qui restent peints normalement). Voir `needsInvertSandwich`.
    */
   invertVeils?: { before: HTMLDivElement; after: HTMLDivElement };
+  /** Calque mobile pendant la lecture (voir `isMovingLayer`) : promu en couche GPU tant que la lecture dure. */
+  moving?: boolean;
+  /** Lecture avec son refusée (autoplay, pas encore de geste) : le média joue MUET jusqu'au premier geste (`unlockAudio`). */
+  autoplayMuted?: boolean;
+  /** `play()` en cours (promesse non résolue) : ne pas le redemander à chaque image. */
+  playPending?: boolean;
+  /** Instant (`performance.now()`) du dernier recalage en lecture (voir `RESYNC_COOLDOWN_MS`). */
+  lastResyncAt?: number;
+  /** Effets audio demandés mais illisibles par Web Audio (CORS / file://) : signalé une seule fois. */
+  webAudioWarned?: boolean;
   gradeFilter: SVGFilterElement;
   gradeFilterId: string;
   gradeLight: SVGFEColorMatrixElement;
@@ -189,6 +200,28 @@ let rendererInstanceCounter = 0;
 /** Tolérances de resynchronisation des médias (secondes). */
 const DRIFT_WHILE_PLAYING = 0.3;
 const DRIFT_WHILE_PAUSED = 0.04;
+/**
+ * Délai minimal entre deux recalages d'un média en lecture (ms). Un recalage (`currentTime = …`) vide le
+ * tampon du décodeur : la vidéo cale le temps de le remplir. Sans ce délai, une image lente (grande
+ * fenêtre, machine chargée) creusait l'écart, déclenchait un recalage, qui creusait l'écart à son tour…
+ * — la vidéo restait figée puis saccadait en boucle.
+ */
+const RESYNC_COOLDOWN_MS = 1000;
+/** Propriétés animées par image d'un calque « mobile » (voir `isMovingLayer`). */
+const MOTION_PROPS = ['x', 'y', 'rotation', 'scale', 'opacity', 'shakeIntensity', 'blinkAmount'] as const;
+
+/**
+ * Le calque bouge-t-il pendant la lecture (transform/opacité changent d'une image à l'autre) ? Ces calques
+ * sont promus en couche GPU le temps de la lecture (`will-change`) : déplacer/zoomer/fondre devient une
+ * simple composition, au lieu de repeindre toute la scène à chaque image — coût qui grandit avec la
+ * surface affichée (fenêtre agrandie, plein écran, écran haute densité).
+ */
+function isMovingLayer(layer: Layer, groups: Map<string, Group>): boolean {
+  if (layer.motionPath) return true;
+  if (MOTION_PROPS.some((p) => (layer.tracks[p]?.length ?? 0) > 1 || (p === 'shakeIntensity' || p === 'blinkAmount' ? layer.props[p] > 0 : false))) return true;
+  const group = layer.groupId ? groups.get(layer.groupId) : undefined;
+  return Boolean(group && (MOTION_PROPS.some((p) => (group.tracks[p]?.length ?? 0) > 1) || group.props.shakeIntensity > 0 || group.props.blinkAmount > 0));
+}
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -200,6 +233,15 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Rendu PNG impossible (toBlob a renvoyé null — image trop grande, ou contexte indisponible)'))), 'image/png');
   });
+}
+
+/** `media.play()` toujours sous forme de promesse (anciens navigateurs : pas de valeur de retour, ou exception synchrone). */
+function attemptPlay(media: HTMLMediaElement): Promise<void> {
+  try {
+    return Promise.resolve(media.play());
+  } catch (error) {
+    return Promise.reject(error);
+  }
 }
 
 function getAudioContextClass(): typeof AudioContext | undefined {
@@ -260,6 +302,9 @@ export class SceneRenderer {
   /** Dimensions intrinsèques des assets (rectangle du contenu d'une image pliée par le squelette de son groupe). */
   private assetSizes = new Map<string, { width: number; height: number }>();
 
+  /** Retrait des écouteurs de geste posés sur le document (voir `unlockAudio`). */
+  private readonly removeGestureListeners: () => void;
+
   constructor(
     host: HTMLElement,
     private readonly options: RendererOptions,
@@ -267,6 +312,15 @@ export class SceneRenderer {
     this.stage = host.ownerDocument.createElement('div');
     this.stage.className = 'tm-stage';
     host.appendChild(this.stage);
+
+    // Le son n'est autorisé qu'à partir d'un geste de l'utilisateur, et certains navigateurs (Safari/iOS)
+    // exigent que le contexte audio soit relancé PENDANT ce geste : on l'écoute sur tout le document
+    // (contrôles du player, mais aussi boutons de la page hôte qui pilotent le player par son API).
+    const doc = host.ownerDocument;
+    const unlock = () => this.unlockAudio();
+    const gestures = ['pointerdown', 'keydown', 'touchend'] as const;
+    for (const type of gestures) doc.addEventListener(type, unlock, { capture: true, passive: true });
+    this.removeGestureListeners = () => gestures.forEach((type) => doc.removeEventListener(type, unlock, { capture: true }));
 
     // Hôte invisible (géométrie pure, jamais peint) pour les requêtes `getPointAtLength` des
     // trajectoires de mouvement — technique standard pour échantillonner un point le long d'une
@@ -476,6 +530,8 @@ export class SceneRenderer {
       const state = this.withGroup(node.layer, positioned, t, groupFrames, true);
       node.lastLocal = positioned;
       style.display = '';
+      const willChange = playing && node.moving ? 'transform, opacity' : '';
+      if (style.willChange !== willChange) style.willChange = willChange;
       style.width = `${state.width}px`;
       style.height = `${state.height}px`;
       style.opacity = String(clamp01(state.opacity) * blinkMultiplier(node.layer.id, t, state.blinkAmount, state.blinkSpeed, state.blinkChaos));
@@ -633,7 +689,7 @@ export class SceneRenderer {
       const effective = muted || node.layer.muted;
       const chain = this.audioChains.get(node.layer.id);
       if (chain) chain.setMuted(effective);
-      else node.media.muted = effective;
+      else node.media.muted = effective || Boolean(node.autoplayMuted);
     }
   }
 
@@ -852,7 +908,21 @@ ${await this.options.captureFontCss([...families])}`;
     return this.nodes.get(layerId)?.media ?? null;
   }
 
+  /**
+   * À appeler pendant un geste de l'utilisateur (fait automatiquement, voir le constructeur) : relance le
+   * contexte Web Audio suspendu et rend le son aux médias lancés muets faute d'autorisation.
+   */
+  unlockAudio(): void {
+    if (this.audioContext?.state === 'suspended') void this.audioContext.resume().catch(() => undefined);
+    for (const node of this.nodes.values()) {
+      if (!node.media || !node.autoplayMuted) continue;
+      node.autoplayMuted = false;
+      node.media.muted = this.audioChains.has(node.layer.id) ? false : this.muted || node.layer.muted;
+    }
+  }
+
   destroy(): void {
+    this.removeGestureListeners();
     for (const node of this.nodes.values()) this.dispose(node);
     this.nodes.clear();
     this.stage.remove();
@@ -893,7 +963,7 @@ ${await this.options.captureFontCss([...families])}`;
         media.preload = 'auto';
         if (media instanceof HTMLVideoElement) media.playsInline = true;
         el = media;
-        this.attachAudioChain(layer.id, media);
+        // Pas de graphe Web Audio d'office : seulement si le calque a des effets/panoramique (voir `syncMedia`).
         break;
       }
       case 'html':
@@ -1009,6 +1079,7 @@ ${await this.options.captureFontCss([...families])}`;
   private configure(node: LayerNode, index: number): void {
     const { el, layer } = node;
     el.style.zIndex = String(index + 1);
+    node.moving = isMovingLayer(layer, this.groups);
     this.configureBlend(node);
     const interactive = this.options.mode === 'player' && layer.interactive;
     el.classList.toggle('tm-layer--interactive', interactive);
@@ -1019,7 +1090,7 @@ ${await this.options.captureFontCss([...families])}`;
     if (node.deform) el.style.overflow = layer.fit === 'cover' ? 'hidden' : 'visible';
     if (node.media) {
       node.media.loop = false; // la boucle est calculée dans syncMedia
-      if (!this.audioChains.has(layer.id)) node.media.muted = this.muted || layer.muted;
+      if (!this.audioChains.has(layer.id)) node.media.muted = this.muted || layer.muted || Boolean(node.autoplayMuted);
       if (node.media instanceof HTMLVideoElement) node.media.controls = interactive;
     }
     if (layer.kind === 'text' && layer.text) {
@@ -1311,20 +1382,28 @@ ${await this.options.captureFontCss([...families])}`;
     const known = Number.isFinite(duration) && duration > 0;
     if (known) target = layer.loop ? target % duration : Math.min(target, duration);
 
-    const chain = this.audioChains.get(layer.id);
+    const effects = getAudioEffects(layer);
+    let chain = this.audioChains.get(layer.id);
+    if (!chain && needsWebAudio(effects, state.pan)) chain = this.attachAudioChainIfReadable(node, media);
     const effectiveMuted = this.muted || layer.muted;
-    if (chain) chain.update(getAudioEffects(layer), state.volume, state.pan, effectiveMuted);
+    if (chain) chain.update(effects, state.volume, state.pan, effectiveMuted);
     else {
       media.volume = clamp01(state.volume);
-      media.muted = effectiveMuted;
+      media.muted = effectiveMuted || Boolean(node.autoplayMuted);
     }
 
     const drift = Math.abs(media.currentTime - target);
     try {
       if (playing) {
-        if (drift > DRIFT_WHILE_PLAYING) media.currentTime = target;
+        // Recalage seulement si l'écart est net, pas pendant un recalage en cours, et pas plus d'une fois
+        // par `RESYNC_COOLDOWN_MS` (voir sa description : évite la boucle « figé puis saccadé »).
+        const now = performance.now();
+        if (drift > DRIFT_WHILE_PLAYING && !media.seeking && now - (node.lastResyncAt ?? Number.NEGATIVE_INFINITY) >= RESYNC_COOLDOWN_MS) {
+          media.currentTime = target;
+          node.lastResyncAt = now;
+        }
         const finished = known && !layer.loop && target >= duration - 0.05;
-        if (media.paused && !finished) void media.play().catch(() => undefined);
+        if (media.paused && !finished) this.playMedia(node, media);
       } else {
         if (!media.paused) media.pause();
         if (drift > DRIFT_WHILE_PAUSED) media.currentTime = target;
@@ -1374,17 +1453,51 @@ ${await this.options.captureFontCss([...families])}`;
     }
   }
 
-  /** Relie le média au graphe Web Audio partagé ; repli silencieux sur le volume natif si indisponible. */
-  private attachAudioChain(layerId: string, media: HTMLMediaElement): void {
+  /**
+   * Lance la lecture d'un média. Si le navigateur refuse le son (politique d'autoplay : aucun geste de
+   * l'utilisateur encore), relance MUET plutôt que de laisser la vidéo figée ; le son revient au premier
+   * geste (`unlockAudio`).
+   */
+  private playMedia(node: LayerNode, media: HTMLMediaElement): void {
+    if (node.playPending) return;
+    node.playPending = true;
+    const settle = () => (node.playPending = false);
+    void attemptPlay(media).then(settle, (error: unknown) => {
+      settle();
+      if (!isAutoplayRefusal(error) || media.muted) return;
+      node.autoplayMuted = true;
+      media.muted = true;
+      void attemptPlay(media).catch(() => undefined);
+    });
+  }
+
+  /**
+   * Relie le média au graphe Web Audio partagé (effets/panoramique demandés), seulement si Web Audio
+   * peut le lire — sinon il n'en sortirait que du silence (voir `webAudioCanRead`) : on garde alors le
+   * son natif, sans les effets, et on le signale une fois en console.
+   */
+  private attachAudioChainIfReadable(node: LayerNode, media: HTMLMediaElement): LayerAudioChain | undefined {
+    const view = this.stage.ownerDocument.defaultView;
+    if (!webAudioCanRead(media.currentSrc || media.src, view?.location?.origin ?? null)) {
+      if (!node.webAudioWarned) {
+        node.webAudioWarned = true;
+        console.info(`TurboMedia : effets audio de « ${node.layer.name} » ignorés — média d'une autre origine sans CORS, ou page ouverte en file:// (le son est joué sans effets).`);
+      }
+      return undefined;
+    }
     try {
       if (!this.audioContext) {
         const Ctx = getAudioContextClass();
-        if (!Ctx) return;
+        if (!Ctx) return undefined;
         this.audioContext = new Ctx();
       }
-      this.audioChains.set(layerId, new LayerAudioChain(this.audioContext, media));
+      const chain = new LayerAudioChain(this.audioContext, media);
+      this.audioChains.set(node.layer.id, chain);
+      // Le son passe désormais par le contexte : l'élément lui-même ne doit plus être muet.
+      media.muted = Boolean(node.autoplayMuted);
+      return chain;
     } catch {
-      // Web Audio indisponible ou média déjà relié : syncMedia utilisera le volume natif de l'élément.
+      return undefined; // Web Audio indisponible ou média déjà relié : volume natif de l'élément
     }
   }
 }

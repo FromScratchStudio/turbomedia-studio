@@ -108,7 +108,7 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
   const splashVisible = (player: TurboMediaPlayer) => !splash(player).classList.contains('tm-splash--done');
 
   it('attend les images du début avant de lancer la lecture, écran de chargement affiché', async () => {
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, splashMinMs: 0 });
     expect(player.loadingSequence).toBe(true);
     expect(splashVisible(player)).toBe(true);
     expect(player.state.playing).toBe(false);
@@ -123,7 +123,7 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
   it('la progression suit les ressources chargées', async () => {
     const project = buildProject();
     project.cover = { ...defaultCover('b'), useAsIntro: true };
-    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false, splashMinMs: 0 });
     expect(splash(player).getAttribute('aria-valuenow')).toBe('0');
     fireLoad('b');
     await flush();
@@ -134,14 +134,14 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
   it('sans ressource à attendre : aucun écran, lecture immédiate (synchrone)', () => {
     const project = createProject({ title: 'Texte', width: 800, height: 600 });
     project.sequences[0]!.layers.push(createTextLayer(project.stage, { start: 0, end: 1000 }));
-    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false, splashMinMs: 0 });
     expect(player.loadingSequence).toBe(false);
     expect(splashVisible(player)).toBe(false);
     expect(player.state.playing).toBe(true);
   });
 
   it('avec l’écran « lecture » : prêt ne lance pas la lecture tout seul', async () => {
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject());
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { splashMinMs: 0 });
     fireLoad('a');
     await flush();
     expect(player.state.playing).toBe(false);
@@ -149,7 +149,7 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
   });
 
   it('un clic pendant le chargement est mémorisé : la lecture part dès que c’est prêt', async () => {
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject());
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { splashMinMs: 0 });
     player.next();
     expect(player.state.playing).toBe(false);
     fireLoad('a');
@@ -160,14 +160,14 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
 
   it('ne reste jamais bloqué : affiche la séquence après le délai maximal', async () => {
     vi.useFakeTimers();
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, splashMinMs: 0 });
     await vi.advanceTimersByTimeAsync(SEQUENCE_LOAD_TIMEOUT_MS);
     expect(player.loadingSequence).toBe(false);
     expect(player.state.playing).toBe(true);
   });
 
   it('prête, précharge la séquence suivante ; y aller est alors immédiat', async () => {
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, splashMinMs: 0 });
     fireLoad('a');
     await flush();
     expect(preloadFor('b').length).toBeGreaterThan(0);
@@ -178,7 +178,7 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
   });
 
   it('détruit pendant le chargement : rien ne repart ensuite', async () => {
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, splashMinMs: 0 });
     player.destroy();
     fireLoad('a');
     await flush();
@@ -186,7 +186,7 @@ describe('TurboMediaPlayer — chargement de séquence et écran de chargement',
   });
 
   it('preload: false — affichage immédiat, sans écran de chargement', () => {
-    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, preload: false });
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, splashMinMs: 0, preload: false });
     expect(player.root.querySelector('.tm-splash')).toBeNull();
     expect(player.state.playing).toBe(true);
   });
@@ -220,7 +220,7 @@ describe('TurboMediaPlayer.load — écran provisoire pendant le téléchargemen
 describe('TurboMediaPlayer — lecture continue vers une séquence pas encore chargée', () => {
   it('suspend la lecture pendant le chargement, puis la reprend', async () => {
     const project = buildProject();
-    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false, mode: 'continuous' });
+    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false, splashMinMs: 0, mode: 'continuous' });
     fireLoad('a');
     fireLoad('late');
     await flush();
@@ -233,5 +233,67 @@ describe('TurboMediaPlayer — lecture continue vers une séquence pas encore ch
     await flush();
     expect(player.loadingSequence).toBe(false);
     expect(player.state.playing).toBe(true);
+  });
+});
+
+describe('Écran de chargement — message', () => {
+  it('affiche la phrase sous la barre de progression', () => {
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false, splashMinMs: 0 });
+    const content = player.root.querySelector('.tm-splash__content')!;
+    const track = content.querySelector('.tm-splash__track')!;
+    const message = content.querySelector('.tm-splash__message')!;
+    expect(message.textContent).toBe('Le temps est précieux. Si tu as quelque chose d’important ou de mieux à faire, fais-le maintenant.');
+    expect(track.nextElementSibling).toBe(message);
+  });
+});
+
+describe('Écran de chargement — durée minimale à l’ouverture', () => {
+  const splashHidden = (player: TurboMediaPlayer) => player.root.querySelector('.tm-splash')!.classList.contains('tm-splash--done');
+  const textOnly = () => {
+    const project = createProject({ title: 'Texte', width: 800, height: 600 });
+    project.sequences[0]!.layers.push(createTextLayer(project.stage, { start: 0, end: 1000 }));
+    return project;
+  };
+
+  it('reste affiché 2 s même sans rien à charger, puis lance la lecture', async () => {
+    vi.useFakeTimers();
+    const player = new TurboMediaPlayer(document.createElement('div'), textOnly(), { startOverlay: false });
+    expect(splashHidden(player)).toBe(false);
+    expect(player.state.playing).toBe(false);
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(splashHidden(player)).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(splashHidden(player)).toBe(true);
+    expect(player.state.playing).toBe(true);
+  });
+
+  it('la barre se remplit avec le temps (jamais pleine avant la fin)', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(performance, 'now').mockImplementation(() => Date.now()); // les faux minuteurs simulent Date, pas performance
+    const player = new TurboMediaPlayer(document.createElement('div'), textOnly(), { startOverlay: false });
+    const value = () => Number(player.root.querySelector('.tm-splash')!.getAttribute('aria-valuenow'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(value()).toBeGreaterThanOrEqual(40);
+    expect(value()).toBeLessThan(100);
+  });
+
+  it('attend aussi les ressources si elles dépassent 2 s', async () => {
+    vi.useFakeTimers();
+    const player = new TurboMediaPlayer(document.createElement('div'), buildProject(), { startOverlay: false });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(splashHidden(player)).toBe(false);
+    fireLoad('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(splashHidden(player)).toBe(true);
+  });
+
+  it('ne concerne que l’ouverture : passer à la séquence suivante n’impose aucun délai', async () => {
+    vi.useFakeTimers();
+    const project = textOnly();
+    project.sequences.push({ ...createSequence('Suite'), duration: 1000 });
+    const player = new TurboMediaPlayer(document.createElement('div'), project, { startOverlay: false });
+    await vi.advanceTimersByTimeAsync(2000);
+    player.goToSequence(1);
+    expect(player.loadingSequence).toBe(false);
   });
 });

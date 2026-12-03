@@ -36,7 +36,25 @@ export interface PlayerOptions {
    * précharge ensuite la séquence suivante en arrière-plan. `false` : affichage immédiat, sans écran.
    */
   preload?: boolean;
+  /**
+   * Durée minimale (ms) de l'écran de chargement à l'ouverture du player (défaut 2000) : même si tout est
+   * déjà prêt, il reste affiché ce temps-là (la barre se remplit en même temps), puis s'efface en fondu.
+   * Ne concerne que le démarrage, pas les changements de séquence. `0` : seulement le temps nécessaire.
+   */
+  splashMinMs?: number;
 }
+
+/** Durée minimale par défaut de l'écran de chargement à l'ouverture (ms). */
+export const SPLASH_MIN_MS = 2000;
+
+/**
+ * Avance maximale de l'horloge pour UNE image (ms). Au-delà (pause du ramasse-miettes, image très lente),
+ * le temps n'avance que de cette valeur. Elle était de 100 ms : sur une grande fenêtre, des images plus
+ * lentes que ça faisaient prendre du retard à l'horloge sur les vidéos/sons (qui, eux, jouent en temps
+ * réel) — lecture ralentie puis recalages en boucle. Le retour d'un onglet masqué (rAF suspendu) est
+ * traité à part, en repartant de l'instant présent (voir `bindEvents`).
+ */
+export const MAX_FRAME_STEP_MS = 250;
 
 /** Attente maximale d'une séquence : passé ce délai, elle s'affiche quoi qu'il arrive (le reste continue de charger). */
 export const SEQUENCE_LOAD_TIMEOUT_MS = 10_000;
@@ -100,7 +118,10 @@ export class TurboMediaPlayer {
   readonly root: HTMLDivElement;
   private readonly viewport: HTMLDivElement;
   private readonly renderer: SceneRenderer;
-  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme'>>;
+  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme' | 'splashMinMs'>>;
+  private readonly splashMinMs: number;
+  /** L'écran d'ouverture (durée minimale) a-t-il déjà été joué ? Seul le premier chargement le subit. */
+  private introShown = false;
   private readonly preloader: ImagePreloader;
   private readonly splash: Splash | null;
   /**
@@ -174,6 +195,7 @@ export class TurboMediaPlayer {
       loop: options.loop ?? false,
       preload: options.preload ?? true,
     };
+    this.splashMinMs = Math.max(0, options.splashMinMs ?? SPLASH_MIN_MS);
     const baseUrl = options.baseUrl ?? doc.baseURI;
     const resolveUrl = options.resolveUrl ?? ((asset) => (isExternalUrl(asset.src) ? asset.src : new URL(asset.src, baseUrl).href));
     this.resolveUrl = resolveUrl;
@@ -422,7 +444,7 @@ export class TurboMediaPlayer {
   private readonly clipTick = (now: number): void => {
     this.clipRafId = 0;
     if (this.playing || !this.onScreen) return;
-    const dt = Math.min(Math.max(0, now - this.clipLastFrame), 100);
+    const dt = Math.min(Math.max(0, now - this.clipLastFrame), MAX_FRAME_STEP_MS);
     this.clipLastFrame = now;
     const active = this.advanceClips(dt);
     this.renderer.renderClipLayers(Math.min(this.time, this.sequence.duration - EPS));
@@ -511,9 +533,9 @@ export class TurboMediaPlayer {
 
   private readonly tick = (now: number): void => {
     if (!this.playing) return;
-    // L'horodatage rAF peut précéder le performance.now() pris au lancement : on borne à [0, 100] ms
-    // (sinon le temps reculerait sous l'arrêt courant ; la borne haute évite un saut après un onglet masqué).
-    const elapsed = Math.min(Math.max(0, now - this.lastFrame), 100);
+    // L'horodatage rAF peut précéder le performance.now() pris au lancement : on borne à [0, MAX_FRAME_STEP_MS]
+    // (sinon le temps reculerait sous l'arrêt courant ; la borne haute évite un saut après une longue pause).
+    const elapsed = Math.min(Math.max(0, now - this.lastFrame), MAX_FRAME_STEP_MS);
     this.lastFrame = now;
     this.advanceClips(elapsed);
     if (this.coverRemaining > 0) {
@@ -597,8 +619,11 @@ export class TurboMediaPlayer {
   private prepareSequence(): void {
     const token = ++this.loadToken;
     if (!this.splash) return;
+    // Ouverture du player : l'écran reste au moins `splashMinMs`, même sans rien à charger.
+    const minMs = this.introShown ? 0 : this.splashMinMs;
+    this.introShown = true;
     const tasks = this.pendingLoads();
-    if (tasks.length === 0) {
+    if (tasks.length === 0 && minMs === 0) {
       this.finishLoading(token);
       return;
     }
@@ -606,16 +631,30 @@ export class TurboMediaPlayer {
     if (wasPlaying) this.pause();
     this.loading = { token, resume: wasPlaying ? 'play' : null };
     this.splash.show();
+    const startedAt = performance.now();
     let settled = 0;
+    // Barre = le plus lent de deux avancements : ressources chargées, temps écoulé sur la durée minimale
+    // (elle se remplit donc régulièrement et n'atteint 100 % que lorsque tout est prêt).
+    const refresh = () => {
+      if (this.loading?.token !== token) return;
+      const loaded = tasks.length > 0 ? settled / tasks.length : 1;
+      const timed = minMs > 0 ? Math.min(1, (performance.now() - startedAt) / minMs) : 1;
+      this.splash?.setProgress(Math.min(loaded, timed));
+    };
+    const ticker = minMs > 0 ? setInterval(refresh, 100) : undefined;
     const all = Promise.all(
       tasks.map((task) =>
         task().then(() => {
           settled++;
-          if (this.loading?.token === token) this.splash?.setProgress(settled / tasks.length);
+          refresh();
         }),
       ),
     );
-    void withTimeout(all, SEQUENCE_LOAD_TIMEOUT_MS).then(() => this.finishLoading(token));
+    const minimum = minMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, minMs)) : Promise.resolve();
+    void Promise.all([withTimeout(all, SEQUENCE_LOAD_TIMEOUT_MS), minimum]).then(() => {
+      clearInterval(ticker);
+      this.finishLoading(token);
+    });
   }
 
   /** Fin du chargement de la séquence `token` (ignorée si une autre séquence a été demandée entre-temps). */
@@ -737,6 +776,17 @@ export class TurboMediaPlayer {
       observer.observe(this.root);
       this.cleanups.push(() => observer.disconnect());
     }
+
+    // Onglet masqué puis réaffiché : rAF était suspendu ; on repart de maintenant plutôt que de « rattraper »
+    // tout le temps passé ailleurs (ce que faisait implicitement l'ancienne borne de 100 ms).
+    const doc = this.root.ownerDocument;
+    const onVisibility = () => {
+      if (doc.visibilityState !== 'visible') return;
+      this.lastFrame = performance.now();
+      this.clipLastFrame = this.lastFrame;
+    };
+    doc.addEventListener('visibilitychange', onVisibility);
+    this.cleanups.push(() => doc.removeEventListener('visibilitychange', onVisibility));
 
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement;

@@ -104,7 +104,7 @@ describe('TurboMediaPlayer (mode pas-à-pas)', () => {
 
   it('s\'arrête à chaque point d\'arrêt puis à la fin', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false, splashMinMs: 0 });
     const steps: number[] = [];
     player.on('step', (s) => steps.push(s.time));
     const ended = vi.fn();
@@ -131,7 +131,7 @@ describe('TurboMediaPlayer (mode pas-à-pas)', () => {
     // Régression : une image à 999,5 ms faisait sauter l'arrêt de 1000 ms (tolérance de 1 ms), puis la
     // lecture dépassait la fin de la séquence sans jamais s'arrêter.
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false, splashMinMs: 0 });
     for (let i = 0; i < 9; i++) raf.advance(100); // un pas est borné à 100 ms
     raf.advance(99.5);
     expect(player.state.time).toBe(999.5);
@@ -148,7 +148,7 @@ describe('TurboMediaPlayer (mode pas-à-pas)', () => {
 
   it('ne recule pas si l\'horodatage rAF précède le lancement', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });
+    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false, splashMinMs: 0 });
     for (let i = 0; i < 20; i++) raf.advance(100);
     expect(player.state.time).toBe(1000);
     player.next();
@@ -160,7 +160,7 @@ describe('TurboMediaPlayer (mode pas-à-pas)', () => {
 
   it('attend un clic quand l\'écran de lancement est actif', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProject());
+    const player = new TurboMediaPlayer(container, buildProject(), { splashMinMs: 0 });
     raf.advance(500);
     expect(player.state.playing).toBe(false);
     container.querySelector<HTMLButtonElement>('.tm-start')!.click();
@@ -185,7 +185,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
   // l'attente de chargement est testée à part, dans preload.test.ts).
   it('affiche la couverture 1 s avant de lancer la lecture de la première séquence', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false, preload: false });
+    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false, splashMinMs: 0, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
     expect(coverEl.hidden).toBe(false);
     expect(coverEl.src).toContain('cover.png');
@@ -202,7 +202,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('un clic (next) pendant la couverture la passe immédiatement, sans avancer dans la séquence', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false, preload: false });
+    const player = new TurboMediaPlayer(container, buildProjectWithCover(), { startOverlay: false, splashMinMs: 0, preload: false });
     player.next();
     expect(container.querySelector<HTMLImageElement>('.tm-cover')!.hidden).toBe(true);
     expect(player.state.time).toBe(0);
@@ -212,7 +212,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
     const project = buildProjectWithCover();
     project.cover!.useAsIntro = false;
     const container = document.createElement('div');
-    new TurboMediaPlayer(container, project, { startOverlay: false });
+    new TurboMediaPlayer(container, project, { startOverlay: false, splashMinMs: 0 });
     expect(container.querySelector('.tm-cover')).toBeNull();
   });
 
@@ -220,7 +220,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
     const project = buildProjectWithCover();
     project.sequences.push(createSequence('Séquence 2', 2000));
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, project, { startOverlay: false, mode: 'continuous' });
+    const player = new TurboMediaPlayer(container, project, { startOverlay: false, splashMinMs: 0, mode: 'continuous' });
     player.goToSequence(1, 0);
     expect(container.querySelector<HTMLImageElement>('.tm-cover')!.hidden).toBe(true);
   });
@@ -232,13 +232,13 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
     project.sequences[0]!.cover = { ...defaultCover('cov'), useAsIntro: true };
     project.sequenceCoversEnabled = false;
     const container = document.createElement('div');
-    new TurboMediaPlayer(container, project, { startOverlay: false });
+    new TurboMediaPlayer(container, project, { startOverlay: false, splashMinMs: 0 });
     expect(container.querySelector('.tm-cover')).toBeNull();
   });
 
   it('respecte une durée d\'intro personnalisée', () => {
     const container = document.createElement('div');
-    const player = new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 2000 }), { startOverlay: false, preload: false });
+    const player = new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 2000 }), { startOverlay: false, splashMinMs: 0, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
 
     for (let i = 0; i < 11; i++) raf.advance(100); // 1100 ms : aurait suffi pour l'ancienne durée fixe (1 s)
@@ -252,7 +252,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('applique un fondu d\'entrée et de sortie à l\'opacité de la couverture', () => {
     const container = document.createElement('div');
-    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 1000, fadeInMs: 200, fadeOutMs: 200 }), { startOverlay: false, preload: false });
+    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 1000, fadeInMs: 200, fadeOutMs: 200 }), { startOverlay: false, splashMinMs: 0, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
     expect(coverEl.style.opacity).toBe('0'); // tout début du fondu d'entrée
 
@@ -268,7 +268,7 @@ describe('TurboMediaPlayer — couverture d’intro', () => {
 
   it('borne les fondus demandés à la durée totale de l\'intro', () => {
     const container = document.createElement('div');
-    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 500, fadeInMs: 5000, fadeOutMs: 5000 }), { startOverlay: false, preload: false });
+    new TurboMediaPlayer(container, buildProjectWithCover({ durationMs: 500, fadeInMs: 5000, fadeOutMs: 5000 }), { startOverlay: false, splashMinMs: 0, preload: false });
     const coverEl = container.querySelector<HTMLImageElement>('.tm-cover')!;
     // Fondu d'entrée borné à 500 ms (la durée totale) : opacité 0 au tout début, jamais de division explosive.
     expect(coverEl.style.opacity).toBe('0');

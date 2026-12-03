@@ -1,8 +1,12 @@
+/** Phrase affichée sous la barre de progression de l'écran de chargement. */
+export const SPLASH_MESSAGE = 'Le temps est précieux. Si tu as quelque chose d’important ou de mieux à faire, fais-le maintenant.';
+
 /**
- * Écran de chargement du player : logo HINOIA centré (qui « respire » doucement) et fine barre de
- * progression. Le fond est opaque d'emblée (couleur des bandes du player : aucune rupture visuelle),
- * mais logo et barre n'apparaissent qu'après un court délai (CSS) — un chargement quasi instantané
- * (ressources en cache) ne produit donc pas de flash. Disparition en fondu (CSS, sans minuterie JS).
+ * Écran de chargement du player : logo HINOIA centré (qui « respire » doucement), fine barre de
+ * progression et phrase en dessous (`SPLASH_MESSAGE`). Le fond est opaque d'emblée (couleur des bandes
+ * du player : aucune rupture visuelle), mais le contenu n'apparaît qu'après un court délai (CSS) — un
+ * chargement quasi instantané (ressources en cache) ne produit donc pas de flash. Disparition en fondu
+ * (CSS, sans minuterie JS).
  */
 export class Splash {
   readonly el: HTMLDivElement;
@@ -25,7 +29,10 @@ export class Splash {
     this.bar = doc.createElement('div');
     this.bar.className = 'tm-splash__bar';
     track.appendChild(this.bar);
-    content.append(logo, track);
+    const message = doc.createElement('p');
+    message.className = 'tm-splash__message';
+    message.textContent = SPLASH_MESSAGE;
+    content.append(logo, track, message);
     this.el.appendChild(content);
   }
 
