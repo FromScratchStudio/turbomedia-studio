@@ -14,6 +14,9 @@ import {
   setMotionPath,
   setPanelPath,
   setPanelPoints,
+  shotAt,
+  shotLabel,
+  shotRanges,
   stageDeltaToLayerDelta,
   updateCrop,
   updateMask,
@@ -255,6 +258,17 @@ export function StageCanvas() {
   /** État effectif du calque (composé avec son groupe s'il en a un) : sa position réelle à l'écran, celle que voient les outils de tracé et la sélection. */
   const effectiveState = (layer: Layer, t = clock.time) => computeLayerStateInSequence(selectSequence(store.getState()), layer, t);
 
+  /**
+   * Couleur/épaisseur du prochain trait de croquis, en unités de scène : le croquis est dessiné sur son
+   * plan de travail (`rough.width`) étiré sur le cadre réel du calque — l'épaisseur affichée l'est d'autant.
+   */
+  const roughDraftStyle = (layer: Layer): DraftStrokeStyle => {
+    const rough = layer.rough ?? defaultRough(project.stage);
+    const s = effectiveState(layer);
+    const stretch = (s.width * (s.scale || 1)) / Math.max(1, rough.width);
+    return { color: rough.color, width: rough.strokeWidth * stretch };
+  };
+
   /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
   const gesture = (e: ReactPointerEvent, apply: (dx: number, dy: number, ev: PointerEvent) => void) => {
     let recorded = false;
@@ -446,11 +460,10 @@ export function StageCanvas() {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
         }
-        const rough = selectedLayer.rough ?? defaultRough(project.stage);
         startFreehandDraw(
           e,
           (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)),
-          { color: rough.color, width: rough.strokeWidth },
+          roughDraftStyle(selectedLayer),
         );
       } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
@@ -696,6 +709,7 @@ export function StageCanvas() {
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
+      <ShotCaption />
       <div className="canvas__toolbar">
         <select value={String(zoomChoice)} onChange={(e) => setZoomChoice(e.target.value === 'fit' ? 'fit' : Number(e.target.value))} aria-label="Zoom">
           <option value="fit">Ajuster ({Math.round(fitZoom * 100)} %)</option>
@@ -923,6 +937,28 @@ function PolygonDraftOverlay({ draft, zoom }: { draft: { state: LayerState; poin
         ))}
       </svg>
     </div>
+  );
+}
+
+/**
+ * Guide d'édition : le plan du découpage sous la tête de lecture (titre et description), sous la scène
+ * — on lit ce que la scène doit contenir pendant qu'on la compose. Clic : sélectionne le plan pour
+ * l'éditer. Rien sans découpage. Composant isolé (re-rendu à chaque image).
+ */
+function ShotCaption() {
+  const { store } = useSession();
+  const sequence = useEditor(selectSequence);
+  const { time } = useClock();
+  if (sequence.shots.length === 0) return null;
+  const range = shotAt(sequence, time);
+  if (!range) return null;
+  return (
+    <button type="button" className="canvas__shot" onClick={() => store.selectShot(range.shot.id)} title="Plan du découpage à la tête de lecture — cliquer pour l’éditer">
+      <span className="canvas__shot-label">
+        🎬 {range.index + 1}/{shotRanges(sequence).length} · {shotLabel(range)}
+      </span>
+      <span className="canvas__shot-text">{range.shot.text || 'Pas encore de description.'}</span>
+    </button>
   );
 }
 

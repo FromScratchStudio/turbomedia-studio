@@ -53,7 +53,7 @@ export function createProject(options: NewProjectOptions, now = new Date()): Pro
 }
 
 export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATION): Sequence {
-  return { id: createId(), name, duration, background: 'transparent', layers: [], markers: [], groups: [] };
+  return { id: createId(), name, duration, background: 'transparent', layers: [], markers: [], groups: [], shots: [] };
 }
 
 /** Palette tournante des pastilles de groupe (voir `createGroup`) — pas de signification au-delà de distinguer les groupes entre eux. */

@@ -19,6 +19,10 @@ import {
   removeKeyframesAt,
   removeLayer,
   removeMarker,
+  removeShot,
+  MIN_SHOT_DURATION,
+  splitShotAt,
+  startShots,
   samplePropertyAt,
   setLayerValues,
   splitLayer,
@@ -173,11 +177,47 @@ export function createActions(store: EditorStore, clock: PlaybackClock) {
       if (markerId) store.selectMarker(markerId);
     },
 
-    /** Supprime la sélection la plus précise : image clé (de calque ou de groupe), puis point d'arrêt, puis groupe (et ses calques), puis calque. */
+    /** Coupe le plan du découpage à la tête de lecture (crée le découpage s'il n'existe pas) et sélectionne le nouveau plan. */
+    splitShotAtPlayhead() {
+      let shotId: string | undefined;
+      updateSequence((s) => {
+        const result = splitShotAt(s, clock.time);
+        shotId = result.shot?.id;
+        return result.sequence;
+      });
+      if (shotId) store.selectShot(shotId);
+      else notify(`Impossible de couper ici : chaque plan doit durer au moins ${MIN_SHOT_DURATION} ms (et la coupe être dans la séquence).`, 'error');
+    },
+
+    /** Coupe le plan à un instant précis (outil lame sur la piste « Découpage »). */
+    splitShotAtTime(t: number) {
+      let shotId: string | undefined;
+      updateSequence((s) => {
+        const result = splitShotAt(s, t);
+        shotId = result.shot?.id;
+        return result.sequence;
+      });
+      if (shotId) store.selectShot(shotId);
+    },
+
+    /** Commence un découpage : un seul plan couvrant toute la séquence, sélectionné pour être décrit tout de suite. */
+    startShots() {
+      let shotId: string | undefined;
+      updateSequence((s) => {
+        const result = startShots(s);
+        shotId = result.shot?.id;
+        return result.sequence;
+      });
+      if (shotId) store.selectShot(shotId);
+    },
+
+    /** Supprime la sélection la plus précise : image clé (de calque ou de groupe), puis point d'arrêt, puis plan du découpage (fusionné avec son voisin), puis groupe (et ses calques), puis calque. */
     deleteSelection() {
       const state = store.getState();
-      const { selectedKeyframe: key, selectedGroupKeyframe: groupKey, selectedMarkerId, selectedGroupId, selectedLayerId } = state;
-      if (key) {
+      const { selectedKeyframe: key, selectedGroupKeyframe: groupKey, selectedMarkerId, selectedShotId, selectedGroupId, selectedLayerId } = state;
+      if (selectedShotId) {
+        updateSequence((s) => removeShot(s, selectedShotId));
+      } else if (key) {
         updateLayer(key.layerId, (l) => (key.prop ? removeKeyframeAt(l, key.prop, key.t) : removeKeyframesAt(l, key.t)));
         store.selectKeyframe(null);
       } else if (groupKey) {

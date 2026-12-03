@@ -187,6 +187,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .canvas__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 5px 10px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
 /* `flex: none` : une barre chargée passe à la ligne plutôt que d'écraser les listes jusqu'à n'en laisser que la flèche. */
 .canvas__toolbar select { width: auto; flex: none; }
+.canvas__shot { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 10px; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: #16181d; text-align: left; font-size: 12px; cursor: pointer; }
+.canvas__shot-label { flex: none; font-weight: 600; }
+.canvas__shot-text { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .canvas__toolbar button.active { background: var(--accent-soft); color: var(--accent); }
 
 /* ─── Loupe ───────────────────────────────────────────────────────────────── */
@@ -321,6 +324,23 @@ input[type='checkbox'] { accent-color: var(--accent); }
 }
 .tl-subrow { height: calc(var(--tl-row-h, 28px) * 0.785); background: rgba(0, 0, 0, 0.15); }
 .tl-label--sub { padding-left: 46px; color: var(--text-muted); font-size: 11px; }
+
+/* Piste « Découpage » : collée en bas de la zone défilante, toujours visible comme repère de la séquence. */
+.tl-shots { position: sticky; bottom: 0; z-index: 5; background: var(--bg-elevated); border-top: 1px solid var(--border); }
+.tl-shots--expanded { height: calc(var(--tl-row-h, 28px) * 3); }
+.tl-shots__label { background: var(--bg-elevated); }
+.tl-shots__empty { position: absolute; left: 8px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 11px; color: var(--text-muted); cursor: pointer; white-space: nowrap; }
+.tl-shot { position: absolute; top: 3px; bottom: 3px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 2px 8px 2px 10px; overflow: hidden; background: #2d3a2f; border: 1px solid #4b6650; border-radius: 3px; cursor: pointer; font-size: 11px; touch-action: none; }
+.tl-shot--alt { background: #2f3540; border-color: #4f5a6e; }
+.tl-shot--selected { box-shadow: 0 0 0 1.5px var(--accent); z-index: 1; }
+.tl-shot__title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tl-shot__text { color: var(--text-muted); white-space: pre-wrap; overflow: hidden; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; pointer-events: none; }
+.tl-shot__cut { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 2; touch-action: none; }
+.tl-shot__cut:hover { background: rgba(255, 255, 255, 0.3); }
+.tl-shots__playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); pointer-events: none; z-index: 3; }
+@media (pointer: coarse) {
+  .tl-shot__cut { width: 16px; }
+}
 
 .tl-hover-preview {
   position: fixed;
