@@ -1,5 +1,5 @@
 import { EXPORT_DIR, isExternalUrl, stringifyProject, withFormatVersion, type Asset, type Project } from '@turbomedia/core';
-import type { PlaybackMode } from '@turbomedia/player';
+import type { PlaybackMode, PlayerTheme } from '@turbomedia/player';
 import playerScript from '@turbomedia/player/dist/turbomedia-player.js?raw';
 import type { ProjectFiles } from '../storage/types';
 
@@ -11,6 +11,8 @@ export interface ExportOptions {
   mode: PlaybackMode;
   controls: boolean;
   startOverlay: boolean;
+  /** Thème de l'habillage du player ; absent = 'dark' (défaut du player, attribut omis). */
+  theme?: PlayerTheme;
 }
 
 export interface ExportResult {
@@ -37,6 +39,7 @@ function dataAttributes(options: ExportOptions): string {
   const attrs = [`data-mode="${options.mode}"`];
   if (!options.controls) attrs.push('data-controls="false"');
   if (!options.startOverlay) attrs.push('data-start-overlay="false"');
+  if (options.theme && options.theme !== 'dark') attrs.push(`data-theme="${options.theme}"`);
   return attrs.join(' ');
 }
 
@@ -70,6 +73,8 @@ function demoPage(project: Project, options: ExportOptions): string {
 <title>${title}</title>
 ${coverMetaTags(project)}<style>
   html, body { margin: 0; height: 100%; background: #111; }
+  /* La page suit le thème du player (clair : choisi, ou automatique sur un système en clair). */
+  body:has(.tm-player--light) { background: #e9e8e3; }
   main { height: 100%; display: flex; align-items: center; justify-content: center; }
   .turbomedia { width: 100%; height: 100%; }
 </style>

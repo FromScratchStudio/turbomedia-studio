@@ -2,6 +2,7 @@ import { isExternalUrl, parseProject, stepStops, type Cover, type PlayClipOption
 import { DEFORM_BACKENDS, type DeformBackend } from './deform';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
+import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
 
 export type PlaybackMode = 'step' | 'continuous';
 
@@ -21,6 +22,11 @@ export interface PlayerOptions {
   resolveUrl?: AssetUrlResolver;
   /** Rendu des images déformées (`auto` par défaut ; `webgl`/`canvas2d` pour diagnostiquer un appareil). */
   deformBackend?: DeformBackend;
+  /**
+   * Thème de l'habillage (bandes, contrôles, logo) : `dark` (défaut, comme avant), `light`, ou `auto`
+   * (préférence du système). Le spectateur peut le basculer avec le bouton ☀/☾ des contrôles.
+   */
+  theme?: PlayerTheme;
 }
 
 export const isDeformBackend = (v: unknown): v is DeformBackend => (DEFORM_BACKENDS as readonly unknown[]).includes(v);
@@ -54,10 +60,13 @@ export class TurboMediaPlayer {
   readonly root: HTMLDivElement;
   private readonly viewport: HTMLDivElement;
   private readonly renderer: SceneRenderer;
-  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend'>>;
+  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme'>>;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly cleanups: (() => void)[] = [];
-  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement } | null = null;
+  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement } | null = null;
+  private themeSetting: PlayerTheme = 'dark';
+  /** Préférence « clair » du système, suivie en direct pour le thème `auto` (`null` hors navigateur). */
+  private readonly lightScheme: MediaQueryList | null;
 
   private seqIndex = 0;
   private time = 0;
@@ -123,7 +132,15 @@ export class TurboMediaPlayer {
     this.root.appendChild(this.viewport);
     this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
 
+    this.lightScheme = lightSchemeQuery(doc.defaultView);
+    if (this.lightScheme) {
+      const onSchemeChange = () => this.themeSetting === 'auto' && this.applyTheme();
+      this.lightScheme.addEventListener('change', onSchemeChange);
+      this.cleanups.push(() => this.lightScheme?.removeEventListener('change', onSchemeChange));
+    }
+
     if (this.options.controls) this.buildControls();
+    this.setTheme(options.theme ?? 'dark');
     container.appendChild(this.root);
     this.bindEvents();
 
@@ -133,6 +150,34 @@ export class TurboMediaPlayer {
   }
 
   // ─── API publique ──────────────────────────────────────────────────────────
+
+  /** Thème demandé (`auto` compris) ; voir `resolvedTheme` pour celui effectivement affiché. */
+  get theme(): PlayerTheme {
+    return this.themeSetting;
+  }
+
+  /** Thème effectivement affiché (`auto` résolu selon la préférence du système). */
+  get resolvedTheme(): ResolvedTheme {
+    return resolveTheme(this.themeSetting, this.lightScheme?.matches ?? false);
+  }
+
+  /** Change le thème de l'habillage (bandes, contrôles, logo) ; la scène n'est jamais affectée. */
+  setTheme(theme: PlayerTheme): void {
+    this.themeSetting = theme;
+    this.applyTheme();
+  }
+
+  private applyTheme(): void {
+    const resolved = this.resolvedTheme;
+    this.root.classList.toggle('tm-player--light', resolved === 'light');
+    this.root.dataset['theme'] = resolved;
+    if (this.controls) {
+      const label = resolved === 'light' ? 'Passer en thème sombre' : 'Passer en thème clair';
+      this.controls.theme.textContent = resolved === 'light' ? '☾' : '☀';
+      this.controls.theme.title = label;
+      this.controls.theme.setAttribute('aria-label', label);
+    }
+  }
 
   get state(): PlayerState {
     const step = this.stops.filter((s) => s <= this.time + EPS).length;
@@ -544,6 +589,7 @@ export class TurboMediaPlayer {
       this.root.focus();
       this.start();
     });
+    button.appendChild(this.brandMark());
     this.root.appendChild(button);
   }
 
@@ -570,12 +616,25 @@ export class TurboMediaPlayer {
     const counter = doc.createElement('span');
     counter.className = 'tm-counter';
     bar.appendChild(counter);
+    // Libellé/infobulle posés par `applyTheme` (dépendent du thème affiché).
+    const theme = button('☀', 'Thème clair / sombre', () => this.setTheme(this.resolvedTheme === 'light' ? 'dark' : 'light'));
     button('⛶', 'Plein écran', () => this.toggleFullscreen());
+    bar.appendChild(this.brandMark());
 
     const progress = doc.createElement('div');
     progress.className = 'tm-progress';
     this.root.append(bar, progress);
-    this.controls = { bar, play, counter, progress };
+    this.controls = { bar, play, counter, progress, theme };
+  }
+
+  /** Logo HINOIA (masque CSS teinté par `currentColor` : inversé avec le thème, voir `HINOIA_LOGO_DATA_URI`). */
+  private brandMark(): HTMLSpanElement {
+    const mark = this.root.ownerDocument.createElement('span');
+    mark.className = 'tm-brand';
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', 'HINOIA');
+    mark.title = 'HINOIA';
+    return mark;
   }
 
   private updateControls(): void {

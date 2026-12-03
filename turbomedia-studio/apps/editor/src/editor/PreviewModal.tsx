@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { TurboMediaPlayer, type PlaybackMode, type PlayerEvent, type PlayerState } from '@turbomedia/player';
 import { Dialog } from '../components/Dialog';
+import { currentTheme, useTheme } from '../components/theme';
 import { useSession } from '../state/context';
 
 const STATUS_EVENTS: PlayerEvent[] = ['play', 'pause', 'step', 'sequencechange', 'end'];
@@ -16,6 +17,8 @@ export function PreviewModal({ onClose }: { onClose: () => void }) {
   const [fromCurrent, setFromCurrent] = useState(true);
   const [status, setStatus] = useState<PlayerState | null>(null);
   const [ended, setEnded] = useState(false);
+  const theme = useTheme();
+  const playerRef = useRef<TurboMediaPlayer | null>(null);
 
   useEffect(() => {
     clock.pause();
@@ -26,7 +29,10 @@ export function PreviewModal({ onClose }: { onClose: () => void }) {
       // L'ouverture de l'aperçu est déjà un geste utilisateur : le son est autorisé.
       startOverlay: false,
       resolveUrl: assetUrls.resolve,
+      // L'habillage de l'aperçu suit le thème de l'éditeur (voir l'effet ci-dessous pour les bascules).
+      theme: currentTheme(),
     });
+    playerRef.current = player;
     player.root.focus();
     setEnded(false);
     const unsubscribers = STATUS_EVENTS.map((event) =>
@@ -39,8 +45,12 @@ export function PreviewModal({ onClose }: { onClose: () => void }) {
     return () => {
       unsubscribers.forEach((off) => off());
       player.destroy();
+      playerRef.current = null;
     };
   }, [mode, fromCurrent, store, assetUrls, clock]);
+
+  // Bascule du thème de l'éditeur pendant l'aperçu : appliquée au player sans le recréer (lecture conservée).
+  useEffect(() => playerRef.current?.setTheme(theme), [theme]);
 
   return (
     <Dialog title="Aperçu" onClose={onClose} className="dialog--preview" floating>

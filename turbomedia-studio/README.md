@@ -76,7 +76,7 @@ Copiez le contenu de `export/` sur votre site, puis :
 
 API des clips : `player.playClip(layerId, nom)`, `stopClip`, `pauseClips`, `resumeClips`, `setClipSpeed`, `clipState`, événement `clipend` (voir [docs/animation.md](docs/animation.md#api-du-lecteur)).
 
-Attributs : `data-mode` (`step` | `continuous`), `data-deform-backend` (`auto` | `webgl` | `canvas2d`, rendu des images déformées), `data-controls`, `data-start-overlay`, `data-keyboard`, `data-loop`, `data-click-to-advance` (`"false"` pour désactiver), `data-sequence` (id ou index), `data-base-url`. Variante sans requête réseau : `data-turbomedia-json="#id-d-un-script-json"`.
+Attributs : `data-mode` (`step` | `continuous`), `data-deform-backend` (`auto` | `webgl` | `canvas2d`, rendu des images déformées), `data-controls`, `data-start-overlay`, `data-keyboard`, `data-loop`, `data-click-to-advance` (`"false"` pour désactiver), `data-sequence` (id ou index), `data-base-url`, `data-theme` (`dark` par défaut | `light` | `auto` = thème du système : habillage du lecteur et logo HINOIA, jamais la scène ; le spectateur peut basculer avec ☀/☾, et `player.setTheme(...)` le change par programme). Variante sans requête réseau : `data-turbomedia-json="#id-d-un-script-json"`.
 
 API JavaScript :
 

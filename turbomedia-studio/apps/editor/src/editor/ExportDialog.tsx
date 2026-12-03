@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { EXPORT_DIR } from '@turbomedia/core';
+import type { PlayerTheme } from '@turbomedia/player';
 import { Dialog } from '../components/Dialog';
 import { downloadBlob } from '../components/download';
 import { Field } from '../components/fields';
@@ -11,7 +12,7 @@ import { useSession } from '../state/context';
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const { store, files, ref, mode, saveNow } = useSession();
-  const [options, setOptions] = useState<ExportOptions>({ mode: 'step', controls: true, startOverlay: true });
+  const [options, setOptions] = useState<ExportOptions>({ mode: 'step', controls: true, startOverlay: true, theme: 'auto' });
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
@@ -85,6 +86,17 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
           <select value={options.mode} onChange={(e) => set({ mode: e.target.value as ExportOptions['mode'] })}>
             <option value="step">Pas à pas (clic pour avancer)</option>
             <option value="continuous">Continue</option>
+          </select>
+        </Field>
+        <Field label="Thème du lecteur">
+          <select
+            value={options.theme ?? 'dark'}
+            onChange={(e) => set({ theme: e.target.value as PlayerTheme })}
+            title="Habillage du lecteur (bandes, contrôles, logo) ; la scène elle-même ne change pas. Le spectateur peut aussi basculer avec ☀/☾."
+          >
+            <option value="auto">Automatique (thème du système)</option>
+            <option value="dark">Sombre</option>
+            <option value="light">Clair</option>
           </select>
         </Field>
       </div>

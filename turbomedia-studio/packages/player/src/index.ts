@@ -3,6 +3,8 @@ export { DeformSurface, DEFORM_BACKENDS, WebGLMeshRasterizer, shelfLayout, drawM
 export { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 export { panelGeometry, scalePercentPath, type PanelGeometry } from './panel';
 export { roughStrokeGeometry, type RoughStrokeGeometry } from './rough';
+export { HINOIA_LOGO_DATA_URI } from './brand';
+export { isPlayerTheme, PLAYER_THEMES, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
 export { blendModeCss, needsInvertSandwich } from './blend';
 export { blinkMultiplier, nativeGradeFilterParts, shakeOffset, type ShakeOffset } from './effects';
 export { isCapturableKind, layerCaptureBounds, type CaptureBounds } from './capture';
