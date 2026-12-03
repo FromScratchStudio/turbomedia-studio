@@ -3,6 +3,7 @@ import {
   addRoughStroke,
   canDeform,
   computeGroupProps,
+  defaultRough,
   computeLayerState,
   computeLayerStateInSequence,
   enableDeform,
@@ -25,6 +26,7 @@ import { isCapturableKind, SceneRenderer, scalePercentPath, type ClipPreview } f
 import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
+import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
 import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
 import { folderNameFor } from '../screens/NewProjectDialog';
@@ -265,26 +267,50 @@ export function StageCanvas() {
     });
   };
 
-  /** Dessine le `d` courant (ou l'efface si `points` est vide) sur le tracé en cours, sans re-rendu React. */
-  const updateDraftPath = (points: StagePoint[]) => {
-    draftPathRef.current?.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
+  /**
+   * Dessine le tracé en cours (ou l'efface si `points` est vide), sans re-rendu React. Avec `style`
+   * (croquis), l'aperçu a la couleur, l'épaisseur et la modulation au stylet du trait final ; sans
+   * (trajectoire, contour de panneau), c'est le trait guide blanc fin de la feuille de style.
+   */
+  const updateDraftPath = (points: StagePoint[], style?: DraftStrokeStyle) => {
+    const path = draftPathRef.current;
+    if (!path) return;
+    if (!style || points.length === 0) {
+      path.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
+      path.removeAttribute('style');
+      return;
+    }
+    const attrs = roughDraftAttributes(points, style);
+    path.setAttribute('d', attrs.d);
+    // Styles en ligne : priment sur la règle `.canvas__path-draft path` (blanc, 2 px, non mis à l'échelle).
+    path.style.fill = attrs.fill;
+    path.style.stroke = attrs.stroke;
+    path.style.strokeWidth = attrs.strokeWidth;
+    path.style.strokeLinecap = 'round';
+    path.style.strokeLinejoin = 'round';
+    path.style.setProperty('vector-effect', 'none'); // l'épaisseur suit le zoom, comme le trait rendu
   };
 
   /**
    * Capture un tracé à main levée (souris, doigt ou stylet) puis le lisse en courbe, pour l'outil
    * trajectoire comme pour le croquis. Au stylet (`pointerType === 'pen'`), capte aussi la pression
    * à chaque point ; `onCommit` reçoit alors les facteurs d'épaisseur correspondants (voir
-   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin.
+   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin. `style` : aperçu du
+   * trait de croquis dans sa couleur/épaisseur réelles (voir `updateDraftPath`).
    */
-  const startFreehandDraw = (e: ReactPointerEvent<HTMLDivElement>, onCommit: (d: string, widths: number[] | undefined, points: StagePoint[]) => void) => {
+  const startFreehandDraw = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    onCommit: (d: string, widths: number[] | undefined, points: StagePoint[]) => void,
+    style?: DraftStrokeStyle,
+  ) => {
     const pen = e.pointerType === 'pen';
     const points: StagePoint[] = [{ ...toStage(e), pressure: pen ? e.pressure : undefined }];
-    updateDraftPath(points);
+    updateDraftPath(points, style);
     startDrag(
       e,
       (_dx, _dy, ev) => {
         points.push({ ...toStage(ev), pressure: pen ? ev.pressure : undefined });
-        updateDraftPath(points);
+        updateDraftPath(points, style);
       },
       (moved) => {
         updateDraftPath([]);
@@ -420,7 +446,12 @@ export function StageCanvas() {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
         }
-        startFreehandDraw(e, (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)));
+        const rough = selectedLayer.rough ?? defaultRough(project.stage);
+        startFreehandDraw(
+          e,
+          (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)),
+          { color: rough.color, width: rough.strokeWidth },
+        );
       } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
       } else if (cropToolActive) {
