@@ -28,6 +28,7 @@ import type {
   Cover,
   CustomFont,
   Easing,
+  BlendMode,
   Fit,
   Group,
   Layer,
@@ -327,7 +328,7 @@ export function duplicateLayer(sequence: Sequence, layerId: string): { sequence:
 
 /**
  * « Mise en page » copiable d'un calque vers un autre : tout ce qui définit son apparence et son
- * animation (position/taille/rotation/échelle/opacité et leurs images clés/transitions, recadrage,
+ * animation (position/taille/rotation/échelle/opacité et leurs images clés/transitions, mode de fusion, recadrage,
  * bordure, masque, effets audio, trajectoire, style de texte) — jamais son identité, son contenu ni
  * sa place dans la timeline (id, nom, type, asset, texte, début/fin, verrouillage…).
  */
@@ -336,6 +337,8 @@ export interface LayerStyle {
   tracks: Tracks;
   fit: Fit;
   loop: boolean;
+  /** Mode de fusion ; absent = `normal`. */
+  blendMode?: BlendMode;
   crop?: Shape;
   border?: Border;
   mask?: Mask;
@@ -347,6 +350,7 @@ export interface LayerStyle {
 
 export function copyLayerStyle(layer: Layer): LayerStyle {
   const style: LayerStyle = { props: { ...layer.props }, tracks: { ...layer.tracks }, fit: layer.fit, loop: layer.loop };
+  if (layer.blendMode) style.blendMode = layer.blendMode;
   if (layer.crop) style.crop = layer.crop;
   if (layer.border) style.border = layer.border;
   if (layer.mask) style.mask = layer.mask;
@@ -361,8 +365,9 @@ export function copyLayerStyle(layer: Layer): LayerStyle {
 
 /** Applique une mise en page copiée : remplace entièrement (pas de fusion) crop/bordure/masque/effets/trajectoire du calque cible. */
 export function pasteLayerStyle(layer: Layer, style: LayerStyle): Layer {
-  const { crop, border, mask, audioEffects, motionPath, ...rest } = layer;
+  const { blendMode, crop, border, mask, audioEffects, motionPath, ...rest } = layer;
   const next: Layer = { ...rest, props: { ...style.props }, tracks: { ...style.tracks }, fit: style.fit, loop: style.loop };
+  if (style.blendMode) next.blendMode = style.blendMode;
   if (style.crop) next.crop = style.crop;
   if (style.border) next.border = style.border;
   if (style.mask) next.mask = style.mask;

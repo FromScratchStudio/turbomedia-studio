@@ -3,6 +3,7 @@ export { DeformSurface, DEFORM_BACKENDS, WebGLMeshRasterizer, shelfLayout, drawM
 export { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 export { panelGeometry, scalePercentPath, type PanelGeometry } from './panel';
 export { roughStrokeGeometry, type RoughStrokeGeometry } from './rough';
+export { blendModeCss, needsInvertSandwich } from './blend';
 export { blinkMultiplier, nativeGradeFilterParts, shakeOffset, type ShakeOffset } from './effects';
 export { isCapturableKind, layerCaptureBounds, type CaptureBounds } from './capture';
 export { TurboMediaPlayer, type LayerClipState, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';

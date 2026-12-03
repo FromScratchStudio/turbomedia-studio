@@ -176,6 +176,34 @@ export type Tracks = Partial<Record<AnimatableProp, Keyframe[]>>;
 export const FITS = ['fill', 'contain', 'cover'] as const;
 export type Fit = (typeof FITS)[number];
 
+/**
+ * Mode de fusion d'un calque avec ce qui est peint sous lui (les calques inférieurs et le fond de la
+ * scène), comme dans les logiciels de retouche. Ordre et familles calqués sur Photoshop : normal ;
+ * obscurcir ; éclaircir ; contraste ; comparaison ; composantes. `add` = densité linéaire − (ajout),
+ * `subtract` = soustraction (calque retranché du fond) ; les autres portent leur nom CSS standard.
+ */
+export const BLEND_MODES = [
+  'normal',
+  'darken',
+  'multiply',
+  'color-burn',
+  'lighten',
+  'screen',
+  'color-dodge',
+  'add',
+  'overlay',
+  'soft-light',
+  'hard-light',
+  'difference',
+  'exclusion',
+  'subtract',
+  'hue',
+  'saturation',
+  'color',
+  'luminosity',
+] as const;
+export type BlendMode = (typeof BLEND_MODES)[number];
+
 export const TEXT_ALIGNS = ['left', 'center', 'right'] as const;
 export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
@@ -287,6 +315,8 @@ export interface Layer {
   /** Muet dans le mixeur, indépendamment de `visible` (qui masque aussi l'image d'une vidéo). */
   muted: boolean;
   fit: Fit;
+  /** Mode de fusion avec les calques inférieurs ; absent = `normal` (anciens projets inchangés). */
+  blendMode?: BlendMode;
   /** Décalage de lecture du média (ms) au début du calque. */
   mediaOffset: number;
   loop: boolean;
