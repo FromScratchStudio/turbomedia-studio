@@ -82,4 +82,13 @@ export const SHORTCUTS: [string, string][] = [
   ['G', 'Nouveau calque de réglages'],
   [', / .', 'Image précédente / suivante'],
   ['Début / Fin', 'Aller au début / à la fin'],
+  ['Outil 🕸 Déformer : Maj+clic', 'Ajouter/retirer un sommet de la sélection (glisser dans le vide : sélection par rectangle)'],
+  ['Outil 🕸 Déformer : Flèches (+Maj)', 'Déplacer les sommets sélectionnés de 1 px (10 px)'],
+  ['Outil 🕸 Déformer : Suppr / Alt+clic', 'Remettre la sélection au repos / retirer le point souple (ne supprime jamais le calque)'],
+  ['Outil 🕸 Déformer : Échap', 'Désélectionner, puis quitter l’outil'],
+  ['Outil 🦴 Squelette (créer) : glisser', 'Tracer un os ; partir de l’extrémité d’un os pour y accrocher le suivant'],
+  ['Outil 🦴 Squelette (poser) : glisser / Maj', 'Faire pivoter l’os autour de son articulation / par pas de 15°'],
+  ['Outil 🦴 Squelette (poser) : ← → (+Maj)', 'Rotation fine de l’os sélectionné, 1° (10°)'],
+  ['Outil 🦴 Squelette (poids) : glisser / Alt', 'Renforcer / diminuer l’influence de l’os sélectionné'],
+  ['Outil 🦴 Squelette : Suppr / Échap', 'Supprimer l’os (pose : le remettre au repos ; jamais le calque) / désélectionner, puis quitter'],
 ];

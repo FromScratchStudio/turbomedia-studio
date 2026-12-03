@@ -19,6 +19,16 @@
     "start": "npm run build && npm run serve",
     "serve": "node apps/server/src/index.js",
     "test": "vitest run",
+    "bench:deform": "node packages/player/bench/run-bench.mjs",
+    "bench:skinning": "node packages/core/bench/skinning-bench.mjs",
+    "demo:warp": "npm run build:player && node packages/player/bench/demo.mjs --demo=warp",
+    "demo:rig": "npm run build:player && node packages/player/bench/demo.mjs --demo=rig",
+    "demo:anim": "npm run build:player && node packages/player/bench/demo.mjs --demo=anim",
+    "demo:hybrid": "npm run build:player && node packages/player/bench/demo.mjs --demo=hybrid",
+    "e2e:warp": "npm run build && node scripts/e2e-warp.mjs",
+    "e2e:rig": "npm run build && node scripts/e2e-rig.mjs",
+    "e2e:anim": "npm run build && node scripts/e2e-anim.mjs",
+    "e2e:hybrid": "npm run build && node scripts/e2e-hybrid.mjs",
     "typecheck": "tsc -p packages/core && tsc -p packages/player && tsc -p apps/editor && tsc -p apps/server"
   },
   "devDependencies": {

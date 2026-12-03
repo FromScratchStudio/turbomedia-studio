@@ -10,31 +10,49 @@ import {
   DEFAULT_AUDIO_EFFECTS,
   DEFAULT_TEXT,
 } from './factory';
+import { clampDivisions, meshVertexCount } from './deform/mesh';
+import { MAX_SOFT_RADIUS, MIN_SOFT_RADIUS } from './deform/edit';
+import { MIN_BONE_LENGTH } from './deform/rig';
+import { orderBones } from './deform/skeleton';
+import { DEFAULT_CLIP_BLEND, DEFAULT_CLIP_DURATION, MAX_CLIP_SPEED, MIN_CLIP_SPEED } from './deform/animate';
+import { channelExists, type ChannelHost } from './deform/channels';
 import { layersBox } from './group';
+import { requiredFormatVersion } from './version';
 import { normalizeShots } from './shots';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
+  DEFAULT_BEZIER,
   AUDIO_FILTER_TYPES,
   BORDER_STYLES,
+  DEFORMER_KINDS,
   EASINGS,
   FITS,
   FORMAT_ID,
   FORMAT_VERSION,
   LAYER_KINDS,
+  MAX_BONE_INFLUENCES,
   MASK_MODES,
   PANEL_SHAPE_KINDS,
   SHAPE_KINDS,
   TEXT_ALIGNS,
+  type AnimationClip,
   type Asset,
   type AssetReplacement,
   type AudioEffects,
+  type Bone,
+  type BonePose,
   type Border,
   type Cover,
   type CustomFont,
+  type Deformer,
+  type DeformMesh,
   type Group,
+  type GroupRig,
+  type IkChain,
   type Keyframe,
   type Layer,
+  type LayerDeform,
   type Marker,
   type Mask,
   type MotionPath,
@@ -44,6 +62,7 @@ import {
   type RoughStroke,
   type Sequence,
   type Shape,
+  type Skeleton,
   type Shot,
   type Stage,
   type TextContent,
@@ -130,6 +149,10 @@ class Reader {
   raw(key: string): unknown {
     return this.value[key];
   }
+
+  keys(): string[] {
+    return Object.keys(this.value);
+  }
 }
 
 function parseStage(r: Reader): Stage {
@@ -189,7 +212,39 @@ function parseCover(r: Reader | undefined, assetIds: Set<string>): Cover | undef
 
 function parseKeyframe(value: unknown, path: string): Keyframe {
   const r = Reader.of(value, path);
-  return { t: Math.max(0, r.number('t')), v: r.number('v'), ease: r.oneOf('ease', EASINGS, 'linear') };
+  const key: Keyframe = { t: Math.max(0, r.number('t')), v: r.number('v'), ease: r.oneOf('ease', EASINGS, 'linear') };
+  if (key.ease === 'bezier') {
+    // Courbe absente ou incomplète : courbe par défaut ; abscisses ramenées dans [0, 1] (comme `cubic-bezier()` en CSS).
+    const raw = parseNumberArray(r.raw('bezier'), `${path}.bezier`);
+    const c = raw?.length === 4 ? raw : DEFAULT_BEZIER;
+    key.bezier = [Math.min(1, Math.max(0, c[0]!)), c[1]!, Math.min(1, Math.max(0, c[2]!)), c[3]!];
+  }
+  return key;
+}
+
+/** Pistes de canaux de déformation : canal mal formé ou dont la cible n'existe pas ignoré (fichier édité à la main), clés triées. */
+function parseChannelTracks(r: Reader | undefined, deform: ChannelHost): Record<string, Keyframe[]> {
+  const tracks: Record<string, Keyframe[]> = {};
+  if (!r) return tracks;
+  for (const channel of r.keys()) {
+    if (!channelExists(deform, channel)) continue;
+    const keys = r.array(channel, parseKeyframe).sort((a, b) => a.t - b.t);
+    if (keys.length > 0) tracks[channel] = keys;
+  }
+  return tracks;
+}
+
+function parseClip(value: unknown, path: string, deform: LayerDeform): AnimationClip {
+  const r = Reader.of(value, path);
+  return {
+    id: r.string('id'),
+    name: r.string('name', 'Clip'),
+    duration: Math.max(1, r.number('duration', DEFAULT_CLIP_DURATION)),
+    loop: r.boolean('loop', true),
+    speed: Math.min(MAX_CLIP_SPEED, Math.max(MIN_CLIP_SPEED, r.number('speed', 1))),
+    blendIn: Math.max(0, r.number('blendIn', DEFAULT_CLIP_BLEND)),
+    tracks: parseChannelTracks(r.child('tracks'), deform),
+  };
 }
 
 function parseTracks(r: Reader | undefined): Tracks {
@@ -292,6 +347,169 @@ function parsePoints(raw: unknown, path: string): [number, number][] | undefined
     return [p[0], p[1]] as [number, number];
   });
   return points.length >= 3 ? points : undefined;
+}
+
+/** Tableau de nombres finis (ou `undefined` s'il est absent). */
+function parseNumberArray(raw: unknown, path: string): number[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new ProjectValidationError(path, 'tableau de nombres attendu');
+  return raw.map((v, i) => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new ProjectValidationError(`${path}[${i}]`, 'nombre fini attendu');
+    return v;
+  });
+}
+
+function parseDeformer(value: unknown, path: string): Deformer {
+  const r = Reader.of(value, path);
+  r.oneOf('kind', DEFORMER_KINDS);
+  return {
+    kind: 'soft',
+    id: r.string('id'),
+    u: r.number('u'),
+    v: r.number('v'),
+    dx: r.number('dx', 0),
+    dy: r.number('dy', 0),
+    radius: Math.min(MAX_SOFT_RADIUS, Math.max(MIN_SOFT_RADIUS, r.number('radius'))),
+  };
+}
+
+/**
+ * Déformation d'un calque image. Une densité hors bornes est ramenée dans les bornes ; des
+ * déplacements directs dont le nombre ne correspond pas à la grille signalent en revanche un fichier
+ * corrompu (impossible de savoir à quels sommets ils s'appliquent) : erreur localisée plutôt que
+ * déformation silencieusement fausse.
+ */
+function parseDeform(r: Reader | undefined): LayerDeform | undefined {
+  if (!r) return undefined;
+  const meshReader = r.child('mesh');
+  if (!meshReader) throw new ProjectValidationError(`${r.path}.mesh`, 'champ obligatoire');
+  const mesh: DeformMesh = {
+    cols: clampDivisions(meshReader.number('cols')),
+    rows: clampDivisions(meshReader.number('rows')),
+    trim: meshReader.boolean('trim', false),
+  };
+  const cellCount = mesh.cols * mesh.rows;
+  const cull = parseNumberArray(meshReader.raw('cull'), `${meshReader.path}.cull`);
+  if (cull) {
+    const valid = [...new Set(cull.filter((c) => Number.isInteger(c) && c >= 0 && c < cellCount))].sort((a, b) => a - b);
+    if (valid.length > 0) mesh.cull = valid;
+  }
+  const deform: LayerDeform = { mesh, deformers: r.array('deformers', parseDeformer, []) };
+  const offsets = parseNumberArray(r.raw('offsets'), `${r.path}.offsets`);
+  if (offsets) {
+    const expected = meshVertexCount(mesh) * 2;
+    if (offsets.length !== expected) {
+      throw new ProjectValidationError(`${r.path}.offsets`, `${expected} valeurs attendues pour une grille ${mesh.cols}×${mesh.rows} (${offsets.length} trouvées)`);
+    }
+    if (offsets.some((v) => v !== 0)) deform.offsets = offsets;
+  }
+  const skeleton = parseSkeleton(r.child('skeleton'), meshVertexCount(mesh));
+  if (skeleton) deform.skeleton = skeleton;
+  // Animation (après os et points souples : les canaux sont validés contre eux).
+  const tracks = parseChannelTracks(r.child('tracks'), deform);
+  if (Object.keys(tracks).length > 0) deform.tracks = tracks;
+  const clips = r.array('clips', (v, p) => parseClip(v, p, deform), []);
+  const clipIds = new Set<string>();
+  for (const [i, c] of clips.entries()) {
+    if (clipIds.has(c.id)) throw new ProjectValidationError(`${r.path}.clips[${i}].id`, `id de clip en double « ${c.id} »`);
+    clipIds.add(c.id);
+  }
+  if (clips.length > 0) deform.clips = clips;
+  const autoplay = r.optionalString('autoplayClipId');
+  if (autoplay && clipIds.has(autoplay)) deform.autoplayClipId = autoplay;
+  return deform;
+}
+
+function parseBone(value: unknown, path: string): Bone {
+  const r = Reader.of(value, path);
+  const bone: Bone = {
+    id: r.string('id'),
+    name: r.string('name', 'Os'),
+    x: r.number('x', 0),
+    y: r.number('y', 0),
+    rotation: r.number('rotation', 0),
+    length: Math.max(MIN_BONE_LENGTH, r.number('length')),
+  };
+  const parentId = r.optionalString('parentId');
+  if (parentId) bone.parentId = parentId;
+  const min = r.optionalNumber('minRotation');
+  const max = r.optionalNumber('maxRotation');
+  if (min !== undefined) bone.minRotation = max !== undefined ? Math.min(min, max) : min;
+  if (max !== undefined) bone.maxRotation = min !== undefined ? Math.max(min, max) : max;
+  return bone;
+}
+
+/** Chaîne IK : ignorée si son os terminal n'existe pas ou n'a pas de parent (rien à résoudre). */
+function parseIkChain(value: unknown, path: string): IkChain {
+  const r = Reader.of(value, path);
+  return {
+    id: r.string('id'),
+    name: r.string('name', 'IK'),
+    boneId: r.string('boneId'),
+    x: r.number('x'),
+    y: r.number('y'),
+    bend: r.number('bend', 1) < 0 ? -1 : 1,
+    enabled: r.boolean('enabled', true),
+  };
+}
+
+/**
+ * Squelette d'une image. Tolérant pour la hiérarchie (parent inconnu ou cycle : l'os devient une
+ * racine ; os remis en ordre « parents d'abord »), pose d'un os inconnu ignorée ; strict pour les poids
+ * peints, dont le nombre doit correspondre au maillage (sinon impossible de savoir à quels sommets ils
+ * s'appliquent) — un index d'os hors bornes vide simplement l'emplacement.
+ */
+function parseSkeleton(r: Reader | undefined, vertexCount: number | null): Skeleton | undefined {
+  if (!r) return undefined;
+  const aspect = r.number('aspect', 1);
+  const raw = r.array('bones', parseBone, []);
+  const seen = new Set<string>();
+  for (const [i, b] of raw.entries()) {
+    if (seen.has(b.id)) throw new ProjectValidationError(`${r.path}.bones[${i}].id`, `id d'os en double « ${b.id} »`);
+    seen.add(b.id);
+  }
+  // Les poids référencent les os par leur index d'ORIGINE : on les ré-indexe si la remise en ordre les a déplacés.
+  const bones = orderBones(raw);
+  const skeleton: Skeleton = { aspect: aspect > 0 ? aspect : 1, bones };
+  const poseReader = r.child('pose');
+  if (poseReader) {
+    const pose: Record<string, BonePose> = {};
+    for (const id of seen) {
+      const p = poseReader.child(id);
+      if (!p) continue;
+      const entry: BonePose = {};
+      for (const key of ['rotation', 'x', 'y'] as const) {
+        const v = p.number(key, 0);
+        if (v !== 0) entry[key] = v;
+      }
+      if (Object.keys(entry).length > 0) pose[id] = entry;
+    }
+    if (Object.keys(pose).length > 0) skeleton.pose = pose;
+  }
+  const ik = r.array('ik', parseIkChain, []).filter((c) => bones.find((b) => b.id === c.boneId)?.parentId);
+  const ikIds = new Set<string>();
+  for (const [i, c] of ik.entries()) {
+    if (ikIds.has(c.id)) throw new ProjectValidationError(`${r.path}.ik[${i}].id`, `id de chaîne IK en double « ${c.id} »`);
+    ikIds.add(c.id);
+  }
+  if (ik.length > 0) skeleton.ik = ik;
+  // Squelette de groupe (`vertexCount` null) : pas de poids, les calques s'attachent par `Layer.bind`.
+  const skinReader = vertexCount === null ? undefined : r.child('skin');
+  if (skinReader && vertexCount !== null) {
+    const expected = vertexCount * MAX_BONE_INFLUENCES;
+    const boneIdx = parseNumberArray(skinReader.raw('bones'), `${skinReader.path}.bones`) ?? [];
+    const weights = parseNumberArray(skinReader.raw('weights'), `${skinReader.path}.weights`) ?? [];
+    for (const [key, list] of [['bones', boneIdx], ['weights', weights]] as const) {
+      if (list.length !== expected) throw new ProjectValidationError(`${skinReader.path}.${key}`, `${expected} valeurs attendues (${MAX_BONE_INFLUENCES} par sommet, ${vertexCount} sommets ; ${list.length} trouvées)`);
+    }
+    const newIndex = new Map(bones.map((b, i) => [b.id, i]));
+    const remap = raw.map((b) => newIndex.get(b.id)!);
+    skeleton.skin = {
+      bones: boneIdx.map((b) => (Number.isInteger(b) && b >= 0 && b < raw.length ? remap[b]! : -1)),
+      weights: weights.map((w, i) => (Number.isInteger(boneIdx[i]) && boneIdx[i]! >= 0 && boneIdx[i]! < raw.length ? Math.max(0, w) : 0)),
+    };
+  }
+  return skeleton;
 }
 
 function parseShape(r: Reader | undefined, fallback: Shape): Shape {
@@ -408,9 +626,24 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
   const mask = parseMask(r.child('mask'));
   if (mask) layer.mask = mask;
 
+  // Déformation : calques image seulement (voir `canDeform`) — ignorée sur un autre genre plutôt que rejetée.
+  if (kind === 'image') {
+    const deform = parseDeform(r.child('deform'));
+    if (deform) layer.deform = deform;
+  }
+
   // Tolérant : un `groupId` qui ne référence plus un groupe connu (fichier corrompu/édité à la main) est simplement ignoré, pas rejeté.
   const groupId = r.optionalString('groupId');
   if (groupId && groupIds.has(groupId)) layer.groupId = groupId;
+  const bindReader = r.child('bind');
+  if (bindReader && layer.groupId) {
+    // Os vérifiés une fois les groupes lus (voir `resolveBindings`).
+    const bones = bindReader.array('bones', (v, p) => {
+      if (typeof v !== 'string') throw new ProjectValidationError(p, 'id d’os attendu');
+      return v;
+    }, []);
+    if (bones.length > 0) layer.bind = { bones };
+  }
 
   if (kind === 'text') {
     layer.text = parseText(r.child('text'));
@@ -461,7 +694,32 @@ function parseGroup(r: Reader, members: readonly Layer[]): Group {
     originY: r.number('originY', box.y),
     props,
     tracks: parseTracks(r.child('tracks')),
+    ...parseGroupRig(r.child('rig')),
   };
+}
+
+/** Squelette d'un groupe et ses pistes (canaux validés contre lui, comme pour une image). */
+function parseGroupRig(r: Reader | undefined): { rig?: GroupRig } {
+  const skeleton = r ? parseSkeleton(r.child('skeleton'), null) : undefined;
+  if (!r || !skeleton) return {};
+  const rig: GroupRig = { skeleton: { ...skeleton, aspect: 1 } };
+  const tracks = parseChannelTracks(r.child('tracks'), rig);
+  if (Object.keys(tracks).length > 0) rig.tracks = tracks;
+  return { rig };
+}
+
+/**
+ * Rattachements aux os : seulement pour un calque membre d'un groupe riggé, et seulement les os qui
+ * existent dans son squelette (fichier édité à la main : le reste est ignoré, pas rejeté).
+ */
+function resolveBindings(layers: Layer[], groups: readonly Group[]): Layer[] {
+  return layers.map((l) => {
+    if (!l.bind) return l;
+    const bones = groups.find((g) => g.id === l.groupId)?.rig?.skeleton.bones;
+    const ids = bones ? l.bind.bones.filter((id) => bones.some((b) => b.id === id)).slice(0, MAX_BONE_INFLUENCES) : [];
+    const { bind: _old, ...rest } = l;
+    return ids.length > 0 ? { ...rest, bind: { bones: ids } } : rest;
+  });
 }
 
 /**
@@ -493,12 +751,13 @@ function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set
   const groupIds = new Set(groupReaders.map((g) => g.string('id')));
   const layers = normalizeGroupContiguity(r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds, groupIds), []));
   const groups = groupReaders.map((g) => parseGroup(g, layers.filter((l) => l.groupId === g.string('id'))));
+  const boundLayers = resolveBindings(layers, groups);
   const sequence: Sequence = {
     id: r.string('id'),
     name: r.string('name', 'Séquence'),
     duration: Math.max(1, r.number('duration')),
     background: r.string('background', 'transparent'),
-    layers,
+    layers: boundLayers,
     markers: r.array('markers', parseMarker, []).sort((a, b) => a.t - b.t),
     // Pas de groupe orphelin : un groupe dont tous les membres ont été ignorés (tolérance ci-dessus) ne doit pas réapparaître vide.
     groups: groups.filter((g) => layers.some((l) => l.groupId === g.id)),
@@ -533,7 +792,8 @@ export function parseProject(input: unknown): Project {
   const now = new Date().toISOString();
   const project: Project = {
     format: FORMAT_ID,
-    version: FORMAT_VERSION,
+    // Recalculée d'après le contenu (voir `requiredFormatVersion`), pas recopiée du fichier.
+    version: requiredFormatVersion({ sequences }),
     id: r.string('id'),
     title: r.string('title', 'Sans titre'),
     createdAt: r.string('createdAt', now),

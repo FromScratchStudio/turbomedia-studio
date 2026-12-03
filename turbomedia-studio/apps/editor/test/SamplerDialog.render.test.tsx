@@ -10,6 +10,9 @@ import { createActions } from '../src/state/actions';
 import { AssetUrlCache } from '../src/state/assetUrls';
 import { PlaybackClock } from '../src/state/clock';
 import { SessionProvider, type EditorSession } from '../src/state/context';
+import { ClipEditStore } from '../src/state/clipEdit';
+import { RigToolStore } from '../src/state/rigTool';
+import { WarpToolStore } from '../src/state/warpTool';
 import { EditorStore } from '../src/state/store';
 import { ThumbnailCache } from '../src/state/thumbnails';
 import type { ProjectFiles } from '../src/storage/types';
@@ -51,6 +54,9 @@ function buildSession(): EditorSession {
     assetUrls: new AssetUrlCache(files),
     thumbnails: new ThumbnailCache(),
     actions: createActions(store, clock),
+    warp: new WarpToolStore(),
+    rig: new RigToolStore(),
+    clipEdit: new ClipEditStore(),
     saveNow: () => Promise.resolve(),
   };
 }

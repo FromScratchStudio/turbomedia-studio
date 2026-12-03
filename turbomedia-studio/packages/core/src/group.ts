@@ -1,5 +1,6 @@
 import { computeLayerState, findKeyframe, samplePropertyAt } from './animation';
 import type { Box } from './factory';
+import { applyGroupBinding } from './deform/groupRig';
 import { ANIMATABLE_PROPS, type AnimatableProp, type Easing, type Group, type Keyframe, type Layer, type LayerProps, type LayerState, type Sequence } from './types';
 
 /** Valeurs des propriétés du groupe à l'instant `t` (même échantillonnage que pour un calque). */
@@ -73,7 +74,8 @@ export function findLayerGroup(sequence: Sequence, layer: Layer): Group | undefi
 export function computeLayerStateInSequence(sequence: Sequence, layer: Layer, t: number): LayerState {
   const local = computeLayerState(layer, t);
   const group = findLayerGroup(sequence, layer);
-  return group ? composeGroupState(local, group, computeGroupProps(group, t)) : local;
+  // Un calque rattaché à un os du squelette du groupe le suit (avant la transformation du groupe).
+  return group ? composeGroupState(applyGroupBinding(layer, local, group, t), group, computeGroupProps(group, t)) : local;
 }
 
 /**
@@ -158,18 +160,23 @@ export function groupHasCollectiveJitter(group: Group): boolean {
  * ces instants, approché entre eux. Le tremblement/clignotement du groupe ne sont pas reportés
  * (voir `groupHasCollectiveJitter`).
  */
-export function bakeGroupIntoLayer(layer: Layer, group: Group): Layer {
-  if (isGroupNeutral(group)) return layer;
-  const composedAt = (t: number) => composeGroupState(computeLayerState(layer, t), group, computeGroupProps(group, t));
+export function bakeGroupIntoLayer(input: Layer, group: Group): Layer {
+  // Le rattachement à un os n'a plus de sens hors du groupe : la position que l'os donnait au calque
+  // est reportée comme le reste (pièce rigide ; un pliage entre plusieurs os ne peut pas l'être).
+  const bound = !!(input.bind && group.rig);
+  const { bind: _bind, ...layer } = input;
+  if (isGroupNeutral(group) && !bound) return input.bind ? layer : input;
+  const composedAt = (t: number) => composeGroupState(applyGroupBinding(input, computeLayerState(input, t), group, t), group, computeGroupProps(group, t));
 
   const times: number[] = [];
   const addTime = (t: number) => {
     if (!times.some((x) => Math.abs(x - t) < 1)) times.push(t);
   };
   for (const prop of COMPOSED_PROPS) for (const k of layer.tracks[prop] ?? []) addTime(k.t);
-  const groupAnimated = Object.values(group.tracks).some((keys) => (keys?.length ?? 0) > 0);
+  const rigTracks = bound ? Object.values(group.rig?.tracks ?? {}) : [];
+  const groupAnimated = Object.values(group.tracks).some((keys) => (keys?.length ?? 0) > 0) || rigTracks.some((keys) => keys.length > 0);
   if (groupAnimated) {
-    for (const keys of Object.values(group.tracks)) for (const k of keys ?? []) if (k.t > layer.start && k.t < layer.end) addTime(k.t);
+    for (const keys of [...Object.values(group.tracks), ...rigTracks]) for (const k of keys ?? []) if (k.t > layer.start && k.t < layer.end) addTime(k.t);
     addTime(layer.start);
     addTime(Math.max(layer.start, layer.end - 1));
   }

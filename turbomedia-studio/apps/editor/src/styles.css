@@ -184,8 +184,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .canvas__path-overlay, .canvas__path-draft { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .canvas__path-overlay path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
 .canvas__path-draft path { fill: none; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
-.canvas__toolbar { display: flex; align-items: center; gap: 10px; padding: 5px 10px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
-.canvas__toolbar select { width: auto; }
+.canvas__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 5px 10px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
+/* `flex: none` : une barre chargée passe à la ligne plutôt que d'écraser les listes jusqu'à n'en laisser que la flèche. */
+.canvas__toolbar select { width: auto; flex: none; }
 .canvas__shot { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 10px; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: #16181d; text-align: left; font-size: 12px; cursor: pointer; }
 .canvas__shot-label { flex: none; font-weight: 600; }
 .canvas__shot-text { flex: 1; min-width: 0; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -206,6 +207,35 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .selection__handle--ne { right: -5px; top: -5px; cursor: nesw-resize; }
 .selection__handle--sw { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .selection__handle--se { right: -5px; bottom: -5px; cursor: nwse-resize; }
+/* ─── Outil de déformation (warp) ──────────────────────────────────────────── */
+.warp-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: all; cursor: crosshair; touch-action: none; }
+.warp-overlay--locked { cursor: not-allowed; }
+.warp-overlay__edges { fill: none; stroke: rgba(255, 255, 255, 0.55); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.warp-overlay__vertex { fill: #fff; stroke: #15161a; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
+.warp-overlay__vertex--selected { fill: var(--accent); stroke: #fff; }
+.warp-overlay__soft line { stroke: var(--key); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.warp-overlay__radius { fill: rgba(255, 193, 77, 0.08); stroke: rgba(255, 193, 77, 0.7); stroke-width: 1; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.warp-overlay__handle { fill: var(--key); stroke: #15161a; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
+.warp-overlay__soft--selected .warp-overlay__handle { fill: var(--accent); stroke: #fff; }
+.warp-overlay__soft--selected .warp-overlay__radius { stroke: var(--accent); fill: var(--accent-soft); }
+.warp-overlay__box { fill: rgba(255, 255, 255, 0.1); stroke: #fff; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.rig-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: all; cursor: crosshair; touch-action: none; }
+.rig-overlay--locked { cursor: not-allowed; }
+.rig-overlay--pose, .rig-overlay--setup { cursor: default; }
+.rig-overlay__heat { stroke: none; pointer-events: none; }
+.rig-overlay__bone polygon { fill-opacity: 0.55; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.rig-overlay__bone--selected polygon { fill-opacity: 0.9; stroke: var(--accent); stroke-width: 2; }
+.rig-overlay__joint { fill: #fff; stroke: #15161a; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
+.rig-overlay__tip { fill: #15161a; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
+.rig-overlay__bone--selected .rig-overlay__joint { fill: var(--accent); }
+.rig-overlay__draft { stroke: #fff; stroke-width: 2; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.rig-overlay__brush { fill: rgba(255, 59, 48, 0.08); stroke: #fff; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.bone-list { list-style: none; margin: 6px 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border, #333); border-radius: 4px; }
+.bone-list__item { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: none; border-radius: 0; background: transparent; }
+.bone-list__item.active { background: var(--accent-soft); }
+.bone-list__swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.bone-list__posed { margin-left: auto; color: var(--key); font-size: 10px; }
+.bone-props { border-left: 2px solid var(--accent-soft); padding-left: 8px; margin-bottom: 6px; }
 .shape-draft { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; pointer-events: none; }
 .shape-draft__box { position: absolute; outline: 2px dashed #fff; background: rgba(255, 255, 255, 0.12); }
 .shape-draft__polygon { position: absolute; left: 0; top: 0; overflow: visible; }
@@ -427,3 +457,19 @@ input[type='checkbox'] { accent-color: var(--accent); }
 
 /* ─── Composant via code HTML ────────────────────────────────────────────── */
 .code-textarea { width: 100%; min-height: 160px; font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; font-size: 12px; white-space: pre; }
+/* Animation des déformations (étape 4) */
+.animated-field { display: flex; align-items: flex-end; gap: 6px; }
+.animated-field > :first-child { flex: 1; }
+.animated-field .key-toggle { margin-bottom: 4px; }
+.clip-scrubber { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; }
+.clip-scrubber input[type='range'] { flex: 1; }
+.clip-keys { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.clip-keys .key-toggle { width: auto; padding: 0 6px; font-size: 11px; }
+.bezier-field__graph { display: block; width: 176px; height: 176px; margin: 4px auto; overflow: visible; }
+.bezier-field__box { fill: rgba(255, 255, 255, 0.04); stroke: var(--border); stroke-width: 1; }
+.bezier-field__handle { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.bezier-field__curve { fill: none; stroke: var(--accent); stroke-width: 2; }
+/* Cinématique inverse (étape 5) */
+.rig-overlay__ik circle:first-child { fill: rgba(255, 193, 77, 0.15); stroke: var(--key); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: grab; }
+.rig-overlay__ik circle:last-child { fill: var(--key); stroke: none; pointer-events: none; }
+.ik-chain { border-top: 1px dashed var(--border); margin-top: 6px; padding-top: 6px; }

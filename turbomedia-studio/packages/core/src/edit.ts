@@ -14,6 +14,8 @@ import {
 } from './animation';
 import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
 import { bakeGroupIntoLayer, groupTimeRange, layersBox } from './group';
+import { moveDeformKeyframesAt, removeDeformKeyframesAt, setDeformKeyframesEaseAt, shiftDeformTracks, withEase } from './deform/animate';
+import type { ChannelHost } from './deform/channels';
 import { createId } from './ids';
 import type {
   AnimatableProp,
@@ -21,6 +23,7 @@ import type {
   Asset,
   AssetReplacement,
   AudioEffects,
+  BezierCurve,
   Border,
   Cover,
   CustomFont,
@@ -123,18 +126,45 @@ export function removeKeyframeAt<T extends Animated>(layer: T, prop: AnimatableP
   return findKeyframe(layer.tracks[prop], t) ? toggleKeyframe(layer, prop, t) : layer;
 }
 
-/** Supprime toutes les clés situées à `t`, toutes propriétés confondues. */
+/** Applique `fn` à la déformation de l'élément s'il s'agit d'un calque déformé (les groupes n'en ont pas). */
+/**
+ * Applique `fn` au porteur des canaux animés de l'élément : la déformation d'un calque image, ou le
+ * squelette d'un groupe riggé (leurs images clés sont sur la même timeline que les propriétés).
+ */
+function mapItemDeform<T extends Animated>(item: T, fn: <H extends ChannelHost>(host: H) => H): T {
+  const deform = (item as Partial<Layer>).deform;
+  if (deform) {
+    const next = fn(deform);
+    return next === deform ? item : { ...item, deform: next };
+  }
+  const rig = (item as Partial<Group>).rig;
+  if (rig) {
+    const next = fn(rig);
+    return next === rig ? item : { ...item, rig: next };
+  }
+  return item;
+}
+
+/** Supprime toutes les clés situées à `t`, toutes propriétés confondues (canaux de déformation compris). */
 export function removeKeyframesAt<T extends Animated>(layer: T, t: number): T {
   let next = layer;
   for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) next = removeKeyframeAt(next, prop, t);
-  return next;
+  return mapItemDeform(next, (d) => removeDeformKeyframesAt(d, t));
 }
 
-export function setKeyframeEase<T extends Animated>(layer: T, prop: AnimatableProp, t: number, ease: Easing): T {
+/** Courbe de la clé de `prop` située à `t` (`bezier` : courbe personnalisée, pour `ease: 'bezier'`). */
+export function setKeyframeEase<T extends Animated>(layer: T, prop: AnimatableProp, t: number, ease: Easing, bezier?: BezierCurve): T {
   const keys = layer.tracks[prop];
   if (!findKeyframe(keys, t)) return layer;
-  const updated = (keys ?? []).map((k) => (Math.abs(k.t - t) < KEYFRAME_EPSILON ? { ...k, ease } : k));
+  const updated = (keys ?? []).map((k) => (Math.abs(k.t - t) < KEYFRAME_EPSILON ? withEase(k, ease, bezier) : k));
   return { ...layer, tracks: { ...layer.tracks, [prop]: updated } };
+}
+
+/** Courbe de toutes les clés situées à `t` (propriétés et canaux de déformation). */
+export function setKeyframesEaseAt<T extends Animated>(layer: T, t: number, ease: Easing, bezier?: BezierCurve): T {
+  let next = layer;
+  for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) next = setKeyframeEase(next, prop, t, ease, bezier);
+  return mapItemDeform(next, (d) => setDeformKeyframesEaseAt(d, t, ease, bezier));
 }
 
 export function moveLayerKeyframe<T extends Animated>(layer: T, prop: AnimatableProp, from: number, to: number): T {
@@ -147,7 +177,7 @@ export function moveKeyframesAt<T extends Animated>(layer: T, from: number, to: 
   for (const prop of Object.keys(layer.tracks) as AnimatableProp[]) {
     if (findKeyframe(layer.tracks[prop], from)) next = moveLayerKeyframe(next, prop, from, to);
   }
-  return next;
+  return mapItemDeform(next, (d) => moveDeformKeyframesAt(d, from, to));
 }
 
 /** Modifie la chaîne d'effets audio du calque, à partir des valeurs neutres si elle n'en a pas encore. */
@@ -264,7 +294,8 @@ export function moveLayerInTime(layer: Layer, newStart: number): Layer {
   const start = Math.max(0, Math.round(newStart));
   const delta = start - layer.start;
   if (delta === 0) return layer;
-  return { ...layer, start, end: layer.end + delta, tracks: shiftTracks(layer.tracks, delta) };
+  const moved: Layer = { ...layer, start, end: layer.end + delta, tracks: shiftTracks(layer.tracks, delta) };
+  return layer.deform ? { ...moved, deform: shiftDeformTracks(layer.deform, delta) } : moved;
 }
 
 export function setLayerRange(layer: Layer, start: number, end: number): Layer {
@@ -524,7 +555,7 @@ export function shiftGroupInTime(sequence: Sequence, groupId: string, deltaMs: n
   const clamped = Math.max(deltaMs, -minStart);
   if (clamped === 0) return sequence;
   // Les images clés du groupe suivent ses calques, comme celles d'un calque suivent son déplacement (`moveLayerInTime`).
-  const shifted = updateGroup(sequence, groupId, (g) => ({ ...g, tracks: shiftTracks(g.tracks, clamped) }));
+  const shifted = updateGroup(sequence, groupId, (g) => ({ ...g, tracks: shiftTracks(g.tracks, clamped), ...(g.rig ? { rig: shiftDeformTracks(g.rig, clamped) } : {}) }));
   return updateGroupLayers(shifted, groupId, (l) => moveLayerInTime(l, l.start + clamped));
 }
 

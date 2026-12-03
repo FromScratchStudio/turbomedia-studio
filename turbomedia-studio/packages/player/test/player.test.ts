@@ -127,6 +127,25 @@ describe('TurboMediaPlayer (mode pas-à-pas)', () => {
     expect(container.children).toHaveLength(0);
   });
 
+  it('ne saute pas un arrêt quand une image tombe à moins d\'1 ms avant lui (puis s\'arrête à la fin)', () => {
+    // Régression : une image à 999,5 ms faisait sauter l'arrêt de 1000 ms (tolérance de 1 ms), puis la
+    // lecture dépassait la fin de la séquence sans jamais s'arrêter.
+    const container = document.createElement('div');
+    const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });
+    for (let i = 0; i < 9; i++) raf.advance(100); // un pas est borné à 100 ms
+    raf.advance(99.5);
+    expect(player.state.time).toBe(999.5);
+    raf.advance(16);
+    expect(player.state.time).toBe(1000);
+    expect(player.state.playing).toBe(false);
+    player.next();
+    raf.advance(16);
+    for (let i = 0; i < 40; i++) raf.advance(49.99); // atterrissages fractionnaires jusqu'à la fin
+    expect(player.state.time).toBe(3000);
+    expect(player.state.playing).toBe(false);
+    player.destroy();
+  });
+
   it('ne recule pas si l\'horodatage rAF précède le lancement', () => {
     const container = document.createElement('div');
     const player = new TurboMediaPlayer(container, buildProject(), { startOverlay: false });

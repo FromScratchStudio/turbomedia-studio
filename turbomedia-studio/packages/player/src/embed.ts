@@ -1,5 +1,5 @@
 import { catalog, type CatalogOptions, type TurboMediaCatalog } from './catalog';
-import { TurboMediaPlayer, type PlaybackMode, type PlayerOptions } from './player';
+import { isDeformBackend, TurboMediaPlayer, type PlaybackMode, type PlayerOptions } from './player';
 
 const READY_ATTR = 'data-turbomedia-ready';
 const players = new WeakMap<HTMLElement, TurboMediaPlayer>();
@@ -41,6 +41,7 @@ export function readDatasetOptions(el: HTMLElement): PlayerOptions {
   if (dataset['mode'] === 'step' || dataset['mode'] === 'continuous') options.mode = dataset['mode'] as PlaybackMode;
   if (dataset['sequence']) options.sequence = dataset['sequence'];
   if (dataset['baseUrl']) options.baseUrl = dataset['baseUrl'];
+  if (isDeformBackend(dataset['deformBackend'])) options.deformBackend = dataset['deformBackend'];
   const flags = { controls: 'controls', startOverlay: 'startOverlay', keyboard: 'keyboard', loop: 'loop', clickToAdvance: 'clickToAdvance' } as const;
   for (const [option, key] of Object.entries(flags) as [keyof typeof flags, string][]) {
     const value = asBoolean(dataset[key]);

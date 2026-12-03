@@ -7,3 +7,5 @@ export * from './shots';
 export * from './factory';
 export * from './validate';
 export * from './edit';
+export * from './version';
+export * from './deform';

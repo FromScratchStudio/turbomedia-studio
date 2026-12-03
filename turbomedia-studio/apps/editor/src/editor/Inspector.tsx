@@ -20,6 +20,10 @@ import {
   removeGroupAndLayers,
   samplePropertyAt,
   setKeyframeEase,
+  setKeyframesEaseAt,
+  channelLabel,
+  DEFAULT_BEZIER,
+  type BezierCurve,
   setLayerRange,
   setMotionPath,
   setProjectCover,
@@ -53,6 +57,8 @@ import {
   type TextContent,
   type TransitionPreset,
 } from '@turbomedia/core';
+import { BezierField } from '../components/BezierField';
+import { EASING_LABELS } from '../components/easing';
 import { ColorField, Field, FontField, NumberField, Section, TextField } from '../components/fields';
 import { ASSET_ICONS, formatTime } from '../components/format';
 import { StageFormatPicker } from '../components/StageFormatPicker';
@@ -60,6 +66,10 @@ import { notifyError } from '../components/notify';
 import { importFont } from '../services/assetImport';
 import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
 import { AudioEffectsFields } from './AudioEffectsFields';
+import { DeformSection } from './DeformSection';
+import { ClipSection } from './ClipSection';
+import { BindingSection } from './BindingSection';
+import { isInRiggedGroup, RigSection } from './RigSection';
 import { BorderSection, CropSection, MaskSection, PanelSection } from './ShapeFields';
 
 interface PropSpec {
@@ -125,14 +135,6 @@ const MASK_TRANSITION_GROUP: [string, TransitionPreset[]] = [
   'Masque',
   ['mask-iris-in', 'mask-iris-out', 'mask-wipe-left', 'mask-wipe-right', 'mask-wipe-top', 'mask-wipe-bottom', 'mask-feather-in', 'mask-feather-out'],
 ];
-
-const EASING_LABELS: Record<Easing, string> = {
-  linear: 'Linéaire',
-  'ease-in': 'Accélération',
-  'ease-out': 'Décélération',
-  'ease-in-out': 'Accélération + décélération',
-  hold: 'Maintien (saut)',
-};
 
 export function Inspector() {
   const layer = useEditor(selectLayer);
@@ -311,6 +313,8 @@ function GroupInspector({ group }: { group: Group }) {
         <p className="hint">{members.length} calque(s) : {members.map((l) => l.name).join(', ')}.</p>
       </Section>
 
+      <RigSection target={group} rigRef={{ kind: 'group', id: group.id }} />
+
       <AnimationSection
         target={group}
         specs={GROUP_PROPS}
@@ -324,7 +328,9 @@ function GroupInspector({ group }: { group: Group }) {
           target={group}
           t={selectedGroupKeyframe.t}
           prop={selectedGroupKeyframe.prop}
-          onSetEase={(props, ease) => update((g) => props.reduce((acc, p) => setKeyframeEase(acc, p, selectedGroupKeyframe.t, ease), g))}
+          onSetEase={(props, ease, bezier) =>
+            update((g) => (selectedGroupKeyframe.prop ? setKeyframeEase(g, selectedGroupKeyframe.prop, selectedGroupKeyframe.t, ease, bezier) : setKeyframesEaseAt(g, selectedGroupKeyframe.t, ease, bezier)))
+          }
           onDeselect={() => store.selectGroupKeyframe(null)}
         />
       )}
@@ -606,6 +612,7 @@ function CoverPicker({
 // ─── Calque ───────────────────────────────────────────────────────────────────
 
 function LayerInspector({ layer }: { layer: Layer }) {
+  const riggedGroup = isInRiggedGroup(layer, useEditor(selectSequence).groups);
   const { actions, clock, store, files, assetUrls } = useSession();
   const project = useEditor((s) => s.project);
   const selectedKeyframe = useEditor((s) => s.selectedKeyframe);
@@ -692,7 +699,9 @@ function LayerInspector({ layer }: { layer: Layer }) {
           target={layer}
           t={selectedKeyframe.t}
           prop={selectedKeyframe.prop}
-          onSetEase={(props, ease) => update((l) => props.reduce((acc, p) => setKeyframeEase(acc, p, selectedKeyframe.t, ease), l))}
+          onSetEase={(_props, ease, bezier) =>
+            update((l) => (selectedKeyframe.prop ? setKeyframeEase(l, selectedKeyframe.prop, selectedKeyframe.t, ease, bezier) : setKeyframesEaseAt(l, selectedKeyframe.t, ease, bezier)))
+          }
           onDeselect={() => store.selectKeyframe(null)}
         />
       )}
@@ -724,6 +733,11 @@ function LayerInspector({ layer }: { layer: Layer }) {
           )}
         </Section>
       )}
+
+      {layer.kind === 'image' && <DeformSection layer={layer} />}
+      {layer.kind === 'image' && <RigSection target={layer} rigRef={{ kind: 'layer', id: layer.id }} />}
+      {riggedGroup && <BindingSection layer={layer} group={riggedGroup} />}
+      {layer.kind === 'image' && layer.deform && <ClipSection layer={layer} />}
 
       {layer.kind !== 'audio' && (
         <>
@@ -892,7 +906,10 @@ function AnimationSection({
   );
 }
 
-/** Courbe d'une image clé sélectionnée (de calque ou de groupe) : `prop` null = toutes les propriétés ayant une clé à `t`. */
+/**
+ * Courbe d'une image clé sélectionnée (de calque ou de groupe) : `prop` null = toutes les propriétés ayant
+ * une clé à `t`, canaux de déformation (os, points souples) compris.
+ */
 function KeyframeSection({
   target,
   t,
@@ -903,16 +920,20 @@ function KeyframeSection({
   target: Animated;
   t: number;
   prop: AnimatableProp | null;
-  onSetEase: (props: AnimatableProp[], ease: Easing) => void;
+  onSetEase: (props: AnimatableProp[], ease: Easing, bezier?: BezierCurve) => void;
   onDeselect: () => void;
 }) {
   const { actions } = useSession();
   const props = prop ? [prop] : (Object.keys(target.tracks) as AnimatableProp[]).filter((p) => findKeyframe(target.tracks[p], t));
-  const first = props.map((p) => findKeyframe(target.tracks[p], t)).find(Boolean);
+  const deform = (target as Partial<Layer>).deform;
+  const channels = prop ? [] : Object.keys(deform?.tracks ?? {}).filter((c) => findKeyframe(deform!.tracks![c], t));
+  const first = [...props.map((p) => findKeyframe(target.tracks[p], t)), ...channels.map((c) => findKeyframe(deform!.tracks![c], t))].find(Boolean);
   if (!first) return null;
+  const count = props.length + channels.length;
 
   return (
-    <Section title={`Image clé ${formatTime(t)}${prop ? ` · ${prop}` : ` · ${props.length} propriété(s)`}`}>
+    <Section title={`Image clé ${formatTime(t)}${prop ? ` · ${prop}` : ` · ${count} propriété(s)`}`}>
+      {channels.length > 0 && <p className="hint">Dont {channels.map((c) => channelLabel(deform!, c)).join(', ')}.</p>}
       <Field label="Courbe vers la clé suivante">
         <select value={first.ease} onChange={(e) => onSetEase(props, e.target.value as Easing)}>
           {EASINGS.map((e) => (
@@ -922,6 +943,7 @@ function KeyframeSection({
           ))}
         </select>
       </Field>
+      {first.ease === 'bezier' && <BezierField value={first.bezier ?? DEFAULT_BEZIER} onChange={(curve) => onSetEase(props, 'bezier', curve)} />}
       <div className="button-row">
         <button type="button" onClick={() => actions.deleteSelection()}>
           Supprimer

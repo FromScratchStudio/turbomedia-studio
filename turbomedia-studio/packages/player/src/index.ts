@@ -1,10 +1,11 @@
-export { SceneRenderer, type AssetUrlResolver, type RendererOptions } from './renderer';
+export { SceneRenderer, type AssetUrlResolver, type ClipPreview, type LayerClipEnd, type RendererOptions } from './renderer';
+export { DeformSurface, DEFORM_BACKENDS, WebGLMeshRasterizer, shelfLayout, drawMeshCanvas2D, triangleAffine, type DeformBackend, type DeformRenderPath, type DeformStats } from './deform';
 export { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 export { panelGeometry, scalePercentPath, type PanelGeometry } from './panel';
 export { roughStrokeGeometry, type RoughStrokeGeometry } from './rough';
 export { blinkMultiplier, nativeGradeFilterParts, shakeOffset, type ShakeOffset } from './effects';
 export { isCapturableKind, layerCaptureBounds, type CaptureBounds } from './capture';
-export { TurboMediaPlayer, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
+export { TurboMediaPlayer, type LayerClipState, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
 export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
 export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';
 export { catalog, TurboMediaCatalog, type CatalogEvent, type CatalogManifest, type CatalogOptions, type CatalogProject } from './catalog';

@@ -1,9 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   addRoughStroke,
+  canDeform,
   computeGroupProps,
+  defaultRough,
   computeLayerState,
   computeLayerStateInSequence,
+  enableDeform,
+  enableGroupRig,
+  enableRig,
   findAsset,
   setMaskPoints,
   setMotionPath,
@@ -20,21 +25,24 @@ import {
   type LayerState,
   type Sequence,
 } from '@turbomedia/core';
-import { isCapturableKind, roughStrokeGeometry, SceneRenderer, scalePercentPath } from '@turbomedia/player';
+import { isCapturableKind, SceneRenderer, scalePercentPath, type ClipPreview } from '@turbomedia/player';
 import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
+import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
 import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
 import { folderNameFor } from '../screens/NewProjectDialog';
 import { createZip } from '../services/zip';
-import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession } from '../state/context';
+import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useRigTool, useSession, useWarpTool } from '../state/context';
+import type { ClipEditState } from '../state/clipEdit';
+import { isRestMode, RIG_MODE_LABELS, RIG_MODES, type RigMode } from '../state/rigTool';
 import { ASSET_DRAG_TYPE } from './AssetPanel';
+import { RigOverlay } from './RigOverlay';
+import { WarpOverlay } from './WarpOverlay';
 
 type Point = { x: number; y: number };
 type Handle = 'nw' | 'ne' | 'sw' | 'se';
-/** Apparence du trait de croquis en cours de tracé (voir `updateDraftPath`) ; `width` en unités de scène. */
-type DraftStroke = { color: string; width: number; pen: boolean };
 
 const ZOOM_LEVELS = [0.25, 0.5, 0.75, 1, 1.5, 2];
 const FIT_MARGIN = 48;
@@ -88,8 +96,12 @@ function groupContainsPoint(group: Group, p: Point, t: number): boolean {
   return containsPoint(computeGroupProps(group, t), p);
 }
 
+const clipPreviewOf = (s: ClipEditState): ClipPreview | null => (s.layerId && s.clipId ? { layerId: s.layerId, clipId: s.clipId, time: s.time } : null);
+
 export function StageCanvas() {
-  const { store, clock, assetUrls, actions } = useSession();
+  const { store, clock, assetUrls, actions, warp, rig, clipEdit } = useSession();
+  const warpTool = useWarpTool();
+  const rigTool = useRigTool();
   const project = useEditor((s) => s.project);
   const sequence = useEditor(selectSequence);
   const urlsVersion = useAssetUrlsVersion();
@@ -119,6 +131,21 @@ export function StageCanvas() {
   const pinchAnchorRef = useRef<{ stage: Point; client: ClientPoint } | null>(null);
   const { width: stageWidth, height: stageHeight } = project.stage;
   const selectedLayer = useEditor(selectLayer);
+  const selectedGroupForRig = useEditor(selectGroup);
+  /** Groupe ciblé par l'outil Squelette (cas multicouche) : groupe sélectionné, aucun calque sélectionné. */
+  const rigGroup = !selectedLayer ? selectedGroupForRig : undefined;
+
+  // Changer de calque vide la sélection de points de l'outil de déformation (elle désignait les sommets de l'ancien).
+  useEffect(() => warp.clearSelection(), [selectedLayer?.id, warp]);
+  useEffect(() => rig.clearSelection(), [selectedLayer?.id, rig]);
+  // L'édition d'un clip concerne un calque : elle se termine quand on en sélectionne un autre.
+  useEffect(() => {
+    if (clipEdit.getSnapshot().layerId !== (selectedLayer?.id ?? null)) clipEdit.close();
+  }, [selectedLayer?.id, clipEdit]);
+
+  // Les modes qui travaillent au repos (maillage, création/ajustement du squelette, poids) montrent l'image riggée au repos.
+  const restPoseLayerId = selectedLayer?.deform?.skeleton && (warpTool.active || (rigTool.active && isRestMode(rigTool.mode))) ? selectedLayer.id : null;
+  const restPoseGroupId = rigGroup?.rig && rigTool.active && isRestMode(rigTool.mode) ? rigGroup.id : null;
 
   useEffect(() => {
     const renderer = new SceneRenderer(hostRef.current!, { mode: 'editor', resolveUrl: assetUrls.resolve });
@@ -133,8 +160,23 @@ export function StageCanvas() {
     const renderer = rendererRef.current;
     if (!renderer) return;
     renderer.setScene(project, sequence);
+    renderer.setRestPoseLayer(restPoseLayerId);
+    renderer.setRestPoseGroup(restPoseGroupId);
+    renderer.setClipPreview(clipPreviewOf(clipEdit.getSnapshot()));
     renderer.render(clock.time, clock.playing);
-  }, [project, sequence, urlsVersion, clock]);
+  }, [project, sequence, urlsVersion, clock, restPoseLayerId, restPoseGroupId, clipEdit]);
+
+  // Aperçu du clip en cours d'édition : rendu impératif à chaque changement de son temps local (lecture d'aperçu comprise).
+  useEffect(
+    () =>
+      clipEdit.subscribe(() => {
+        const renderer = rendererRef.current;
+        if (!renderer) return;
+        renderer.setClipPreview(clipPreviewOf(clipEdit.getSnapshot()));
+        renderer.render(clock.time, clock.playing);
+      }),
+    [clipEdit, clock],
+  );
 
   // Rendu impératif à chaque image : pas de re-rendu React du canvas pendant la lecture.
   useEffect(() => clock.subscribe(() => rendererRef.current?.render(clock.time, clock.playing)), [clock]);
@@ -220,11 +262,11 @@ export function StageCanvas() {
    * Couleur/épaisseur du prochain trait de croquis, en unités de scène : le croquis est dessiné sur son
    * plan de travail (`rough.width`) étiré sur le cadre réel du calque — l'épaisseur affichée l'est d'autant.
    */
-  const roughDraftStroke = (layer: Layer): Omit<DraftStroke, 'pen'> | undefined => {
-    if (!layer.rough) return undefined;
+  const roughDraftStyle = (layer: Layer): DraftStrokeStyle => {
+    const rough = layer.rough ?? defaultRough(project.stage);
     const s = effectiveState(layer);
-    const stretch = (s.width * (s.scale || 1)) / Math.max(1, layer.rough.width);
-    return { color: layer.rough.color, width: layer.rough.strokeWidth * stretch };
+    const stretch = (s.width * (s.scale || 1)) / Math.max(1, rough.width);
+    return { color: rough.color, width: rough.strokeWidth * stretch };
   };
 
   /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
@@ -240,53 +282,49 @@ export function StageCanvas() {
   };
 
   /**
-   * Dessine le tracé en cours, sans re-rendu React. Sans `stroke` : guide neutre (trajectoire, contour
-   * de panneau — règle CSS `.canvas__path-draft`). Avec `stroke` (croquis) : le trait tel qu'il sera
-   * rendu — sa couleur, son épaisseur et, au stylet, sa largeur variable selon la pression (même
-   * géométrie que le rendu final, `roughStrokeGeometry`). Styles posés en ligne : ils priment sur la
-   * règle CSS du guide, et sont remis à vide pour lui rendre la main.
+   * Dessine le tracé en cours (ou l'efface si `points` est vide), sans re-rendu React. Avec `style`
+   * (croquis), l'aperçu a la couleur, l'épaisseur et la modulation au stylet du trait final ; sans
+   * (trajectoire, contour de panneau), c'est le trait guide blanc fin de la feuille de style.
    */
-  const updateDraftPath = (points: StagePoint[], stroke?: DraftStroke) => {
-    const el = draftPathRef.current;
-    if (!el) return;
-    if (points.length === 0 || !stroke) {
-      el.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
-      Object.assign(el.style, { fill: '', stroke: '', strokeWidth: '', strokeLinecap: '', strokeLinejoin: '', vectorEffect: '' });
+  const updateDraftPath = (points: StagePoint[], style?: DraftStrokeStyle) => {
+    const path = draftPathRef.current;
+    if (!path) return;
+    if (!style || points.length === 0) {
+      path.setAttribute('d', points.length > 0 ? pointsToSmoothPath(points) : '');
+      path.removeAttribute('style');
       return;
     }
-    const d = pointsToSmoothPath(points);
-    const geometry = roughStrokeGeometry({ d, color: stroke.color, width: stroke.width, widths: stroke.pen ? pointsToWidths(points) : undefined });
-    el.setAttribute('d', geometry.d);
-    // Épaisseur en unités de scène (pas `non-scaling-stroke`) : elle suit le zoom, comme le trait définitif.
-    Object.assign(
-      el.style,
-      geometry.fill
-        ? { fill: stroke.color, stroke: 'none', strokeWidth: '', strokeLinecap: '', strokeLinejoin: '', vectorEffect: 'none' }
-        : { fill: 'none', stroke: stroke.color, strokeWidth: String(stroke.width), strokeLinecap: 'round', strokeLinejoin: 'round', vectorEffect: 'none' },
-    );
+    const attrs = roughDraftAttributes(points, style);
+    path.setAttribute('d', attrs.d);
+    // Styles en ligne : priment sur la règle `.canvas__path-draft path` (blanc, 2 px, non mis à l'échelle).
+    path.style.fill = attrs.fill;
+    path.style.stroke = attrs.stroke;
+    path.style.strokeWidth = attrs.strokeWidth;
+    path.style.strokeLinecap = 'round';
+    path.style.strokeLinejoin = 'round';
+    path.style.setProperty('vector-effect', 'none'); // l'épaisseur suit le zoom, comme le trait rendu
   };
 
   /**
    * Capture un tracé à main levée (souris, doigt ou stylet) puis le lisse en courbe, pour l'outil
    * trajectoire comme pour le croquis. Au stylet (`pointerType === 'pen'`), capte aussi la pression
    * à chaque point ; `onCommit` reçoit alors les facteurs d'épaisseur correspondants (voir
-   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin. `stroke` : couleur et
-   * épaisseur du trait en cours (croquis), pour l'afficher tel qu'il sera rendu pendant le tracé.
+   * `addRoughStroke`), ignorés par l'outil trajectoire qui n'en a pas besoin. `style` : aperçu du
+   * trait de croquis dans sa couleur/épaisseur réelles (voir `updateDraftPath`).
    */
   const startFreehandDraw = (
     e: ReactPointerEvent<HTMLDivElement>,
     onCommit: (d: string, widths: number[] | undefined, points: StagePoint[]) => void,
-    stroke?: Omit<DraftStroke, 'pen'>,
+    style?: DraftStrokeStyle,
   ) => {
     const pen = e.pointerType === 'pen';
-    const draftStroke = stroke && { ...stroke, pen };
     const points: StagePoint[] = [{ ...toStage(e), pressure: pen ? e.pressure : undefined }];
-    updateDraftPath(points, draftStroke);
+    updateDraftPath(points, style);
     startDrag(
       e,
       (_dx, _dy, ev) => {
         points.push({ ...toStage(ev), pressure: pen ? ev.pressure : undefined });
-        updateDraftPath(points, draftStroke);
+        updateDraftPath(points, style);
       },
       (moved) => {
         updateDraftPath([]);
@@ -422,7 +460,11 @@ export function StageCanvas() {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
         }
-        startFreehandDraw(e, (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)), roughDraftStroke(selectedLayer));
+        startFreehandDraw(
+          e,
+          (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)),
+          roughDraftStyle(selectedLayer),
+        );
       } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
       } else if (cropToolActive) {
@@ -498,8 +540,8 @@ export function StageCanvas() {
     actions.addAssetLayer(asset, toStage(e));
   };
 
-  /** Désactive tous les outils/la loupe (clic dans le vide, ou avant d'en activer un autre). */
-  const clearTools = () => {
+  /** Désactive les outils propres à la scène (tracés, loupe). */
+  const clearLocalTools = () => {
     setLoupeActive(false);
     setPathToolActive(false);
     setRoughToolActive(false);
@@ -507,6 +549,68 @@ export function StageCanvas() {
     setMaskToolActive(false);
     setPanelToolActive(false);
     setPolygonDraft(null);
+  };
+
+  /** Désactive tous les outils/la loupe (clic dans le vide, ou avant d'en activer un autre). */
+  const clearTools = () => {
+    clearLocalTools();
+    warp.deactivate();
+    rig.deactivate();
+  };
+
+  // Déformer et Squelette peuvent aussi être activés depuis l'inspecteur : ils restent exclusifs entre eux et avec les autres outils.
+  useEffect(() => {
+    if (!warpTool.active) return;
+    clearLocalTools();
+    rig.deactivate();
+  }, [warpTool.active, rig]);
+  useEffect(() => {
+    if (!rigTool.active) return;
+    clearLocalTools();
+    warp.deactivate();
+  }, [rigTool.active, warp]);
+
+  /**
+   * Outil de déformation : à la première activation sur une image, crée son maillage par défaut
+   * (proportionné à l'image) — c'est ce qui rend l'image « déformable ».
+   */
+  const toggleWarpTool = () => {
+    const next = !warpTool.active;
+    clearTools();
+    if (!next || !selectedLayer || !canDeform(selectedLayer)) return;
+    if (!selectedLayer.deform) {
+      const asset = findAsset(project, selectedLayer.assetId);
+      const aspect = asset?.width && asset.height ? asset.width / asset.height : selectedLayer.props.width / Math.max(1, selectedLayer.props.height);
+      actions.updateLayer(selectedLayer.id, (l) => enableDeform(l, aspect));
+      notify('Maillage créé : l’image est maintenant déformable (réglages dans l’inspecteur, section « Déformation »).');
+    }
+    warp.set({ active: true });
+  };
+
+  /** Outil Squelette : à la première activation sur une image, lui ajoute un squelette vide (et un maillage s'il n'en a pas). */
+  const toggleRigTool = () => {
+    const next = !rigTool.active;
+    clearTools();
+    if (!next) return;
+    // Groupe sélectionné : squelette du groupe (cas multicouche), ses calques s'y rattachent.
+    if (rigGroup) {
+      if (!rigGroup.rig) {
+        actions.updateGroupAnimation(rigGroup.id, enableGroupRig);
+        rig.set({ mode: 'create', selectedBoneId: null });
+        notify('Squelette ajouté au groupe : tracez les os sur la scène, puis rattachez chaque calque à ses os (inspecteur du calque, « Rattachement au squelette »).');
+      } else if (rigTool.mode === 'weights') rig.set({ mode: 'setup' });
+      rig.set({ active: true });
+      return;
+    }
+    if (!selectedLayer || !canDeform(selectedLayer)) return;
+    if (!selectedLayer.deform?.skeleton) {
+      const asset = findAsset(project, selectedLayer.assetId);
+      const aspect = asset?.width && asset.height ? asset.width / asset.height : selectedLayer.props.width / Math.max(1, selectedLayer.props.height);
+      actions.updateLayer(selectedLayer.id, (l) => enableRig(l, aspect));
+      rig.set({ mode: 'create', selectedBoneId: null });
+      notify('Squelette ajouté : glissez sur l’image pour tracer les os (réglages dans l’inspecteur, section « Squelette »).');
+    }
+    rig.set({ active: true });
   };
   const drawToolActive = pathToolActive || roughToolActive || cropToolActive || maskToolActive || panelToolActive;
 
@@ -572,6 +676,8 @@ export function StageCanvas() {
           setMaskToolActive(false);
           setPanelToolActive(false);
           setPolygonDraft(null);
+          warp.deactivate();
+          rig.deactivate();
         }}
       >
         <div
@@ -598,6 +704,8 @@ export function StageCanvas() {
           )}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
           {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
+          <WarpOverlay zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />
+          <RigOverlay zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />
         </div>
       </div>
       <Loupe active={loupeActive} zoom={zoom} frameRef={frameRef} />
@@ -694,6 +802,45 @@ export function StageCanvas() {
         >
           ▱ Forme du panneau
         </button>
+        <button
+          type="button"
+          className={warpTool.active ? 'active' : ''}
+          disabled={!selectedLayer || selectedLayer.locked || !canDeform(selectedLayer)}
+          onClick={toggleWarpTool}
+          title="Déformer : manipulez le maillage de l’image sélectionnée (points du maillage, ou points souples à influence progressive) — Échap pour quitter"
+        >
+          🕸 Déformer
+        </button>
+        {warpTool.active && selectedLayer?.deform && (
+          <>
+            <select value={warpTool.mode} onChange={(e) => warp.setMode(e.target.value as 'direct' | 'soft')} aria-label="Mode de déformation">
+              <option value="direct">Points du maillage</option>
+              <option value="soft">Points souples</option>
+            </select>
+            <label className="checkbox" title="Masquer la grille pour juger le résultat">
+              <input type="checkbox" checked={warpTool.showMesh} onChange={(e) => warp.set({ showMesh: e.target.checked })} />
+              Maillage
+            </label>
+          </>
+        )}
+        <button
+          type="button"
+          className={rigTool.active ? 'active' : ''}
+          disabled={rigGroup ? false : !selectedLayer || selectedLayer.locked || !canDeform(selectedLayer)}
+          onClick={toggleRigTool}
+          title="Squelette : tracez les os de l’image sélectionnée (ou du groupe sélectionné), ajustez-les, posez-les, peignez leur influence, posez des cibles IK — Échap pour quitter"
+        >
+          🦴 Squelette
+        </button>
+        {rigTool.active && (selectedLayer?.deform?.skeleton || rigGroup?.rig) && (
+          <select value={rigTool.mode} onChange={(e) => rig.set({ mode: e.target.value as RigMode })} aria-label="Mode du squelette">
+            {RIG_MODES.filter((m) => !(rigGroup && m === 'weights')).map((m) => (
+              <option key={m} value={m}>
+                {RIG_MODE_LABELS[m]}
+              </option>
+            ))}
+          </select>
+        )}
         {polygonDraft && (
           <>
             <button type="button" disabled={polygonDraft.points.length < 3} onClick={finishPolygon} title="Terminer le polygone (Entrée)">
@@ -873,6 +1020,15 @@ function Loupe({ active, zoom, frameRef }: { active: boolean; zoom: number; fram
     if (!source || !mirror) return;
     const clone = source.cloneNode(true) as HTMLElement;
     clone.style.transform = ''; // on repart des coordonnées natives de la scène ; le grossissement est géré ci-dessous
+    // Un canevas cloné est vide : on recopie l'image courante de chaque image déformée.
+    const canvases = source.querySelectorAll('canvas');
+    clone.querySelectorAll('canvas').forEach((c, i) => {
+      const original = canvases[i];
+      if (!original || original.width === 0 || original.height === 0) return;
+      c.width = original.width;
+      c.height = original.height;
+      c.getContext('2d')?.drawImage(original, 0, 0);
+    });
     const originals = source.querySelectorAll('video');
     clone.querySelectorAll('video').forEach((c, i) => {
       const original = originals[i];

@@ -1,4 +1,4 @@
-import { parseProject, PROJECT_FILE, type Project } from '@turbomedia/core';
+import { parseProject, PROJECT_FILE, stringifyProject, type Project } from '@turbomedia/core';
 
 /** `indexeddb` : stockage interne du navigateur (IndexedDB), sans dossier sur disque — seul mode
  *  possible sur un navigateur sans API d'accès aux fichiers (Safari/iPadOS notamment). */
@@ -48,6 +48,7 @@ export async function readProjectDocument(files: ProjectFiles): Promise<Project>
   return parseProject(JSON.parse(text));
 }
 
+/** Document à écrire sur disque, `version` alignée sur son contenu (v2 seulement s'il utilise des déformations) ; voir `stringifyProject`. */
 export function serializeProject(project: Project): string {
-  return `${JSON.stringify(project, null, 2)}\n`;
+  return stringifyProject(project);
 }

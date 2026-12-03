@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TurboMédia — banc de mesure des images déformées</title>
+<style>
+  body { margin: 0; font: 13px system-ui, sans-serif; background: #1b1b1f; color: #ddd; }
+  #stage { position: relative; height: 640px; overflow: hidden; background: #333; }
+  #stage canvas { position: absolute; }
+  pre { margin: 0; padding: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<pre id="log"></pre>
+<pre id="result"></pre>
+<!-- deform-bench.js est produit par `npm run bench:deform -- --build-only` (ou automatiquement par `npm run bench:deform`). -->
+<script src="deform-bench.js"></script>
+</body>
+</html>
