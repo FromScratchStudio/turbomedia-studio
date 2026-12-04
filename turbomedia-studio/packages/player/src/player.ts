@@ -4,7 +4,7 @@ import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
 import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
 import { criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, mediaReady, waitForMedia, withTimeout } from './preload';
-import { Splash } from './splash';
+import { Splash, type SplashContent } from './splash';
 import { usedComicFamilies } from './comicFontFamilies';
 
 export type PlaybackMode = 'step' | 'continuous';
@@ -92,7 +92,7 @@ function loadingPlaceholder(container: HTMLElement, theme: PlayerTheme): HTMLDiv
   const root = doc.createElement('div');
   const light = resolveTheme(theme, lightSchemeQuery(doc.defaultView)?.matches ?? false) === 'light';
   root.className = `tm-player tm-player--placeholder${light ? ' tm-player--light' : ''}`;
-  const splash = new Splash(doc);
+  const splash = new Splash(doc, { bare: true }); // on ne sait pas encore quel logo/phrase le projet a choisis
   splash.show(true);
   root.appendChild(splash.el);
   container.appendChild(root);
@@ -214,7 +214,7 @@ export class TurboMediaPlayer {
     this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
     this.preloader = new ImagePreloader(doc);
     this.mediaPreloader = new MediaPreloader(doc);
-    this.splash = this.options.preload ? new Splash(doc) : null;
+    this.splash = this.options.preload ? new Splash(doc, this.splashContent()) : null;
     if (this.splash) this.root.appendChild(this.splash.el);
 
     this.lightScheme = lightSchemeQuery(doc.defaultView);
@@ -236,6 +236,15 @@ export class TurboMediaPlayer {
   }
 
   // ─── API publique ──────────────────────────────────────────────────────────
+
+  /** Contenu de l'écran de chargement : réglages du projet (`Project.splash`), valeurs par défaut sinon. */
+  private splashContent(): SplashContent {
+    const config = this.project.splash;
+    if (!config) return {};
+    const logo = config.logoAssetId ? this.project.assets.find((a) => a.id === config.logoAssetId) : undefined;
+    const logoUrl = logo ? this.resolveUrl(logo) : undefined;
+    return { message: config.message, ...(logoUrl ? { logoUrl, logoTint: config.logoTint } : {}) };
+  }
 
   /** Une séquence est-elle en cours de chargement (écran de chargement affiché, lecture suspendue) ? */
   get loadingSequence(): boolean {

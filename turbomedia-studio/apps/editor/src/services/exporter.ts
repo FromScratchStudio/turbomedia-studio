@@ -132,6 +132,7 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
     [
       ...project.sequences.flatMap((s) => s.layers.map((l) => l.assetId)),
       project.cover?.assetId,
+      project.splash?.logoAssetId,
       ...project.sequences.map((s) => s.cover?.assetId),
     ].filter((id): id is string => Boolean(id)),
   );

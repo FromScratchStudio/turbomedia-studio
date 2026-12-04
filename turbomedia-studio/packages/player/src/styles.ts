@@ -33,6 +33,7 @@ export const PLAYER_CSS = `
 .tm-splash__content{display:flex;flex-direction:column;align-items:center;gap:clamp(14px,4vmin,28px);width:100%;animation:tm-splash-in .5s ease .2s both}
 .tm-splash--done .tm-splash__content,.tm-splash--done .tm-splash__logo,.tm-splash--done .tm-splash__bar{animation:none}
 .tm-splash__logo{display:block;width:clamp(44px,18%,132px);aspect-ratio:1;background:currentColor;-webkit-mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;mask:url(${HINOIA_LOGO_DATA_URI}) center/contain no-repeat;animation:tm-splash-breathe 2.4s ease-in-out infinite}
+.tm-splash__logo--image{aspect-ratio:auto;width:auto;height:auto;max-width:clamp(64px,30%,220px);max-height:clamp(48px,30vh,200px);object-fit:contain;background:none;-webkit-mask:none;mask:none}
 .tm-splash__track{position:relative;width:clamp(64px,22%,180px);height:2px;border-radius:2px;overflow:hidden;background:var(--tm-track)}
 .tm-splash__bar{position:absolute;left:0;top:0;bottom:0;width:100%;border-radius:inherit;background:currentColor;transform-origin:0 50%;transform:scaleX(.04);transition:transform .45s cubic-bezier(.2,.7,.2,1)}
 .tm-splash__message{box-sizing:border-box;max-width:min(88%,32em);margin:0;padding:0 12px;font-size:clamp(11px,1.7vmin,14px);line-height:1.5;letter-spacing:.01em;text-align:center;text-wrap:balance;opacity:.62}

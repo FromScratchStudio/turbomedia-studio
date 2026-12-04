@@ -66,6 +66,7 @@ import {
   type Shape,
   type Skeleton,
   type Shot,
+  type SplashConfig,
   type Stage,
   type TextContent,
   type Tracks,
@@ -210,6 +211,20 @@ function parseCover(r: Reader | undefined, assetIds: Set<string>): Cover | undef
     fadeInMs: Math.min(durationMs, Math.max(0, r.number('fadeInMs', fallback.fadeInMs))),
     fadeOutMs: Math.min(durationMs, Math.max(0, r.number('fadeOutMs', fallback.fadeOutMs))),
   };
+}
+
+/** Écran de chargement : un logo qui n'existe plus est ignoré ; rien de personnalisé → `undefined`. */
+function parseSplash(r: Reader | undefined, assetIds: Set<string>): SplashConfig | undefined {
+  if (!r) return undefined;
+  const splash: SplashConfig = {};
+  const message = r.optionalString('message');
+  if (message !== undefined) splash.message = message;
+  const logoAssetId = r.optionalString('logoAssetId');
+  if (logoAssetId && assetIds.has(logoAssetId)) {
+    splash.logoAssetId = logoAssetId;
+    if (r.boolean('logoTint', false)) splash.logoTint = true;
+  }
+  return Object.keys(splash).length > 0 ? splash : undefined;
 }
 
 function parseKeyframe(value: unknown, path: string): Keyframe {
@@ -813,5 +828,7 @@ export function parseProject(input: unknown): Project {
   };
   const cover = parseCover(r.child('cover'), assetIds);
   if (cover) project.cover = cover;
+  const splash = parseSplash(r.child('splash'), assetIds);
+  if (splash) project.splash = splash;
   return project;
 }
