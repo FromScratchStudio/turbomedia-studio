@@ -722,6 +722,19 @@ export interface Stage {
   background: string;
 }
 
+/**
+ * Personnalisation de l'écran de chargement du lecteur pour ce projet. Chaque champ absent garde la
+ * valeur par défaut (logo HINOIA, phrase habituelle).
+ */
+export interface SplashConfig {
+  /** Phrase sous la barre de progression. Absente : phrase par défaut ; chaîne vide : aucune phrase. */
+  message?: string;
+  /** Image (asset du projet) remplaçant le logo HINOIA. */
+  logoAssetId?: string;
+  /** Logo personnalisé : teinté aux couleurs du thème (silhouette, comme le logo HINOIA) plutôt qu'affiché tel quel. */
+  logoTint?: boolean;
+}
+
 export interface Project {
   format: typeof FORMAT_ID;
   /** Version requise par le contenu (voir `FORMAT_VERSION`, `requiredFormatVersion`). */
@@ -737,6 +750,8 @@ export interface Project {
   cover?: Cover;
   /** Active, pour tout le projet, la possibilité de définir une couverture par séquence (`Sequence.cover`). */
   sequenceCoversEnabled: boolean;
+  /** Écran de chargement du lecteur personnalisé pour ce projet ; absent : valeurs par défaut. */
+  splash?: SplashConfig;
   sequences: Sequence[];
 }
 

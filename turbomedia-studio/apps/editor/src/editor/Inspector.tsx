@@ -27,6 +27,7 @@ import {
   setLayerRange,
   setMotionPath,
   setProjectCover,
+  setProjectSplash,
   setSequenceCover,
   setSequenceCoversEnabled,
   TEXT_ALIGNS,
@@ -53,13 +54,14 @@ import {
   type Group,
   type Layer,
   type RoughContent,
+  type SplashConfig,
   type Shot,
   type ShotRange,
   type TextContent,
   type TransitionPreset,
 } from '@turbomedia/core';
 import { BezierField } from '../components/BezierField';
-import { isEmbeddedComicFont } from '@turbomedia/player';
+import { isEmbeddedComicFont, SPLASH_MESSAGE } from '@turbomedia/player';
 import { BLEND_MODE_GROUPS } from './blendModes';
 import { EASING_LABELS } from '../components/easing';
 import { ColorField, Field, FontField, NumberField, Section, TextField } from '../components/fields';
@@ -470,6 +472,15 @@ function SequenceInspector() {
         </label>
       </Section>
 
+      <Section title="Écran de chargement du lecteur">
+        <SplashPicker
+          assets={project.assets}
+          splash={project.splash}
+          assetUrls={assetUrls}
+          onChange={(splash) => store.updateProject((p) => setProjectSplash(p, splash))}
+        />
+      </Section>
+
       <Section title="Points d’arrêt (clics du lecteur)">
         {sequence.markers.length === 0 && <p className="hint">Ajoutez des points d’arrêt (touche M) : la lecture s’y suspend jusqu’au clic suivant.</p>}
         <ul className="marker-list">
@@ -516,6 +527,71 @@ function SequenceInspector() {
 }
 
 /** Sélection d'une image comme couverture (projet ou séquence), avec aperçu et option « intro ». */
+/**
+ * Logo et phrase de l'écran de chargement du lecteur pour ce projet. Sans réglage : logo HINOIA et phrase
+ * habituelle. Phrase vide = valeur par défaut ; la case « Aucune phrase » la supprime.
+ */
+function SplashPicker({
+  assets,
+  splash,
+  assetUrls,
+  onChange,
+}: {
+  assets: Asset[];
+  splash: SplashConfig | undefined;
+  assetUrls: { resolve: (item: { src: string }) => string };
+  onChange: (splash: SplashConfig | undefined) => void;
+}) {
+  const images = assets.filter((a) => a.type === 'image');
+  const logo = splash?.logoAssetId ? images.find((a) => a.id === splash.logoAssetId) : undefined;
+  const thumb = logo ? assetUrls.resolve(logo) : '';
+  const noMessage = splash?.message === '';
+  const patch = (changes: Partial<SplashConfig>) => onChange({ ...splash, ...changes });
+
+  return (
+    <>
+      <Field label="Logo">
+        <select value={logo?.id ?? ''} onChange={(e) => patch({ logoAssetId: e.target.value || undefined, logoTint: e.target.value ? splash?.logoTint : undefined })}>
+          <option value="">Logo HINOIA (par défaut)</option>
+          {images.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {images.length === 0 && <p className="hint">Importez une image (PNG/SVG à fond transparent de préférence) dans les ressources pour remplacer le logo.</p>}
+      {logo && (
+        <>
+          {thumb && <img className="cover-preview" src={thumb} alt="" />}
+          <label className="checkbox" title="Affiche le logo en silhouette, blanche en thème sombre et noire en thème clair, comme le logo HINOIA">
+            <input type="checkbox" checked={splash?.logoTint ?? false} onChange={(e) => patch({ logoTint: e.target.checked })} />
+            Teinter selon le thème (silhouette)
+          </label>
+        </>
+      )}
+      <Field label="Phrase">
+        <TextField
+          multiline
+          value={noMessage ? '' : (splash?.message ?? '')}
+          placeholder={SPLASH_MESSAGE}
+          onCommit={(message) => patch({ message: message.trim() === '' ? undefined : message })}
+        />
+      </Field>
+      <label className="checkbox">
+        <input type="checkbox" checked={noMessage} onChange={(e) => patch({ message: e.target.checked ? '' : undefined })} />
+        Aucune phrase
+      </label>
+      <p className="hint">Affiché pendant le chargement de chaque séquence, sous la barre de progression. Laissez vide pour garder la phrase par défaut.</p>
+      {splash && (
+        <button type="button" onClick={() => onChange(undefined)}>
+          Rétablir logo et phrase par défaut
+        </button>
+      )}
+    </>
+  );
+}
+
 function CoverPicker({
   assets,
   cover,

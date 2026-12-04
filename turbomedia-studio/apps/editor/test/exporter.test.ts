@@ -101,3 +101,16 @@ describe('exportProject — polices BD', () => {
     expect(fonts.map((f) => f.id)).toEqual(['f1']);
   });
 });
+
+describe('exportProject — logo de l’écran de chargement', () => {
+  it('exporte l’image du logo personnalisé même si aucun calque ne l’utilise', async () => {
+    const project = createProject({ title: 'Splash' });
+    project.assets.push({ id: 'logo', type: 'image', name: 'Logo', src: 'assets/logo.png' }, { id: 'inutile', type: 'image', name: 'Inutile', src: 'assets/x.png' });
+    project.splash = { logoAssetId: 'logo', message: 'Patience.' };
+    const files = memoryFiles({ 'assets/logo.png': 'PNG', 'assets/x.png': 'PNG' });
+    await exportProject(project, files, { mode: 'step', controls: true, startOverlay: true });
+    expect(files.written['export/assets/logo.png']).toBe('PNG');
+    expect(files.written['export/assets/x.png']).toBeUndefined();
+    expect((JSON.parse(files.written['export/sequence.json']!) as Project).splash).toEqual({ logoAssetId: 'logo', message: 'Patience.' });
+  });
+});

@@ -40,6 +40,7 @@ import type {
   Project,
   RoughContent,
   Sequence,
+  SplashConfig,
   Shape,
   Stage,
   TextContent,
@@ -601,7 +602,25 @@ export function removeAsset(project: Project, assetId: string): Project {
     }),
   };
   if (next.cover?.assetId === assetId) delete next.cover;
+  if (next.splash?.logoAssetId === assetId) return setProjectSplash(next, { ...next.splash, logoAssetId: undefined, logoTint: undefined });
   return next;
+}
+
+/**
+ * Personnalise l'écran de chargement du lecteur. Les champs vides sont retirés (`undefined`, ou
+ * `logoTint` faux) : une configuration qui ne personnalise rien disparaît, le projet retrouve les
+ * valeurs par défaut. `message: ''` est conservé (il signifie « aucune phrase »).
+ */
+export function setProjectSplash(project: Project, splash: SplashConfig | undefined): Project {
+  const { splash: _previous, ...rest } = project;
+  if (!splash) return rest;
+  const clean: SplashConfig = {};
+  if (splash.message !== undefined) clean.message = splash.message;
+  if (splash.logoAssetId) {
+    clean.logoAssetId = splash.logoAssetId;
+    if (splash.logoTint) clean.logoTint = true;
+  }
+  return Object.keys(clean).length > 0 ? { ...rest, splash: clean } : rest;
 }
 
 export function renameAsset(project: Project, assetId: string, name: string): Project {

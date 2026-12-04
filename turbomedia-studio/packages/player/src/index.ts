@@ -6,7 +6,7 @@ export { roughStrokeGeometry, type RoughStrokeGeometry } from './rough';
 export { HINOIA_LOGO_DATA_URI } from './brand';
 export { COMIC_FONT_FAMILIES, EMBEDDED_FONT_ID_PREFIX, fontStackFamilies, isEmbeddedComicFont, usedComicFamilies } from './comicFontFamilies';
 export { ASSET_TIMEOUT_MS, criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, MEDIA_PRELOAD_TIMEOUT_MS, IMAGE_CONCURRENCY, type CriticalAsset } from './preload';
-export { Splash, SPLASH_MESSAGE } from './splash';
+export { Splash, SPLASH_MESSAGE, splashMessage, type SplashContent } from './splash';
 export { isAutoplayRefusal, needsWebAudio, webAudioCanRead } from './mediaPolicy';
 export { isPlayerTheme, PLAYER_THEMES, resolveTheme, type PlayerTheme, type ResolvedTheme } from './theme';
 export { blendModeCss, needsInvertSandwich } from './blend';
