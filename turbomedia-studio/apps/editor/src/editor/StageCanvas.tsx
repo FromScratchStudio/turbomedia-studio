@@ -31,11 +31,14 @@ import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
 import { loadComicFonts } from '../components/comicFonts';
 import { SketchToolbox } from './SketchToolbox';
+
 import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
 import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
 import { folderNameFor } from '../screens/NewProjectDialog';
 import { createZip } from '../services/zip';
+
+const SKETCH_TOOLBOX_KEY = 'turbomedia.sketchToolbox';
 import { selectGroup, selectLayer, selectSequence, useAssetUrlsVersion, useClock, useEditor, useRigTool, useSession, useWarpTool } from '../state/context';
 import type { ClipEditState } from '../state/clipEdit';
 import { isRestMode, RIG_MODE_LABELS, RIG_MODES, type RigMode } from '../state/rigTool';
@@ -116,6 +119,11 @@ export function StageCanvas() {
   const [loupeActive, setLoupeActive] = useState(false);
   const [pathToolActive, setPathToolActive] = useState(false);
   const [roughToolActive, setRoughToolActive] = useState(false);
+  const [sketchToolbox, setSketchToolbox] = useState(() => localStorage.getItem(SKETCH_TOOLBOX_KEY) !== 'hidden');
+  const toggleSketchToolbox = (open: boolean) => {
+    setSketchToolbox(open);
+    localStorage.setItem(SKETCH_TOOLBOX_KEY, open ? 'shown' : 'hidden');
+  };
   const [cropToolActive, setCropToolActive] = useState(false);
   const [maskToolActive, setMaskToolActive] = useState(false);
   const [panelToolActive, setPanelToolActive] = useState(false);
@@ -711,8 +719,8 @@ export function StageCanvas() {
               <path ref={draftPathRef} />
             </svg>
           )}
-          {roughToolActive && selectedLayer?.kind === 'rough' && (
-            <SketchToolbox layer={selectedLayer} stage={project.stage} update={(fn) => actions.updateLayer(selectedLayer.id, fn)} />
+          {roughToolActive && sketchToolbox && selectedLayer?.kind === 'rough' && (
+            <SketchToolbox layer={selectedLayer} stage={project.stage} update={(fn) => actions.updateLayer(selectedLayer.id, fn)} onClose={() => toggleSketchToolbox(false)} />
           )}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
           {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
@@ -775,6 +783,17 @@ export function StageCanvas() {
         >
           ✏️ Croquis
         </button>
+        {roughToolActive && (
+          <button
+            type="button"
+            className={sketchToolbox ? 'active' : ''}
+            aria-pressed={sketchToolbox}
+            onClick={() => toggleSketchToolbox(!sketchToolbox)}
+            title="Afficher ou masquer la boîte à outils du croquis (calques liés, outils, pinceaux)"
+          >
+            🧰 Outils
+          </button>
+        )}
         <button
           type="button"
           className={cropToolActive ? 'active' : ''}

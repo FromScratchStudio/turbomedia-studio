@@ -89,4 +89,15 @@ describe('renderRough', () => {
     expect(path.getAttribute('stroke-width')).toBe('6');
     expect(path.hasAttribute('filter')).toBe(false);
   });
+
+  it('affiche 7 calques avec leur mode de fusion (le sixième et le septième au-dessus)', () => {
+    const layers = Array.from({ length: 7 }, (_, i) => ({ name: `L${i}`, visible: true, opacity: 1, ...(i === 5 ? { blendMode: 'multiply' as const } : {}) }));
+    const svg = render(base([{ d: D, color: '#123', width: 3, layer: 6, tool: 'ink' }], { layers }));
+    const groups = [...svg.querySelectorAll('g[data-rough-layer]')];
+    expect(groups).toHaveLength(7);
+    expect(groups[5]!.getAttribute('style')).toContain('mix-blend-mode:multiply');
+    expect(groups[0]!.hasAttribute('style')).toBe(false);
+    expect(groups[6]!.querySelectorAll('path')).toHaveLength(1);
+    expect(svg.style.isolation).toBe('isolate');
+  });
 });

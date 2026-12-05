@@ -12,8 +12,8 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { defaultBrushFor, resolveBrush, ROUGH_LAYER_COUNT, type RoughTool } from './roughBrushes';
-import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, roughLayers } from './factory';
+import { defaultBrushFor, resolveBrush, ROUGH_MAX_LAYERS, ROUGH_MIN_LAYERS, type RoughTool } from './roughBrushes';
+import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, defaultRoughLayerName, roughLayers } from './factory';
 import { bakeGroupIntoLayer, groupTimeRange, layersBox } from './group';
 import { moveDeformKeyframesAt, removeDeformKeyframesAt, setDeformKeyframesEaseAt, shiftDeformTracks, withEase } from './deform/animate';
 import type { ChannelHost } from './deform/channels';
@@ -256,13 +256,13 @@ export function addRoughStroke(layer: Layer, stage: Stage, d: string, widths?: n
     if (r.tool || r.brush || r.activeLayer) {
       stroke.tool = tool;
       stroke.brush = resolveBrush(tool, r.brush).id;
-      stroke.layer = clampRoughLayer(r.activeLayer ?? 0);
+      stroke.layer = clampRoughLayer(r.activeLayer ?? 0, roughLayers(r).length);
     }
     return { ...r, strokes: [...r.strokes, stroke] };
   });
 }
 
-const clampRoughLayer = (i: number) => Math.max(0, Math.min(ROUGH_LAYER_COUNT - 1, Math.round(i) || 0));
+const clampRoughLayer = (i: number, count: number) => Math.max(0, Math.min(count - 1, Math.round(i) || 0));
 
 /** Change d'outil pour les prochains traits ; le pinceau revient à celui par défaut de l'outil. */
 export function setRoughTool(layer: Layer, stage: Stage, tool: RoughTool): Layer {
@@ -276,23 +276,49 @@ export function setRoughBrush(layer: Layer, stage: Stage, brushId: string): Laye
 
 /** Calque lié sur lequel dessiner. */
 export function setRoughActiveLayer(layer: Layer, stage: Stage, index: number): Layer {
-  return updateRough(layer, stage, (r) => ({ ...r, activeLayer: clampRoughLayer(index) }));
+  return updateRough(layer, stage, (r) => ({ ...r, activeLayer: clampRoughLayer(index, roughLayers(r).length) }));
 }
 
 /** Nom, visibilité ou opacité d'un calque lié. */
 export function updateRoughSublayer(layer: Layer, stage: Stage, index: number, patch: Partial<RoughSublayer>): Layer {
-  const i = clampRoughLayer(index);
   return updateRough(layer, stage, (r) => {
     const layers = roughLayers(r);
-    layers[i] = { ...layers[i]!, ...patch, opacity: Math.max(0, Math.min(1, patch.opacity ?? layers[i]!.opacity)) };
+    const i = clampRoughLayer(index, layers.length);
+    const merged: RoughSublayer = { ...layers[i]!, ...patch, opacity: Math.max(0, Math.min(1, patch.opacity ?? layers[i]!.opacity)) };
+    if (!merged.blendMode || merged.blendMode === 'normal') delete merged.blendMode;
+    layers[i] = merged;
     return { ...r, layers };
+  });
+}
+
+/** Ajoute un calque lié au-dessus des autres (7 au plus) et le rend actif. Sans effet au maximum. */
+export function addRoughSublayer(layer: Layer, stage: Stage): Layer {
+  return updateRough(layer, stage, (r) => {
+    const layers = roughLayers(r);
+    if (layers.length >= ROUGH_MAX_LAYERS) return r;
+    return { ...r, layers: [...layers, { name: defaultRoughLayerName(layers.length), visible: true, opacity: 1 }], activeLayer: layers.length };
+  });
+}
+
+/** Retire le dernier calque lié ajouté, avec ses traits (jamais en dessous de 5 calques). */
+export function removeRoughSublayer(layer: Layer, stage: Stage): Layer {
+  return updateRough(layer, stage, (r) => {
+    const layers = roughLayers(r);
+    if (layers.length <= ROUGH_MIN_LAYERS) return r;
+    const last = layers.length - 1;
+    return {
+      ...r,
+      layers: layers.slice(0, last),
+      strokes: r.strokes.filter((s) => (s.layer ?? 0) < last),
+      activeLayer: Math.min(r.activeLayer ?? 0, last - 1),
+    };
   });
 }
 
 /** Efface tous les traits d'un seul calque lié. */
 export function clearRoughSublayer(layer: Layer, index: number): Layer {
   if (!layer.rough) return layer;
-  const i = clampRoughLayer(index);
+  const i = clampRoughLayer(index, ROUGH_MAX_LAYERS);
   return { ...layer, rough: { ...layer.rough, strokes: layer.rough.strokes.filter((s) => (s.layer ?? 0) !== i) } };
 }
 

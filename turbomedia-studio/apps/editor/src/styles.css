@@ -560,3 +560,8 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .sketch-toolbox__row { display: flex; align-items: center; gap: 8px; }
 .sketch-toolbox__row > :nth-child(n + 2) { flex: 1; min-width: 0; }
 .sketch-toolbox .hint { margin: 0; color: var(--text-muted); }
+.sketch-toolbox__title { display: flex; align-items: center; justify-content: space-between; }
+.sketch-toolbox__layer-actions { display: flex; gap: 4px; }
+.sketch-toolbox__layer-actions button { flex: 1; padding: 3px 4px; }
+.sketch-toolbox__layers { max-height: 190px; overflow-y: auto; }
+.sketch-toolbox__row select { min-width: 0; }

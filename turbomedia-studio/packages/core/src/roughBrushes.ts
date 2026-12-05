@@ -1,3 +1,4 @@
+import { BLEND_MODES, type BlendMode } from './types';
 /**
  * Outils et pinceaux du croquis. Données pures, partagées par l'éditeur (boîte à outils) et le lecteur
  * (rendu) : un pinceau ne fait que régler l'aspect d'un trait (épaisseur, opacité, bouts, texture) ;
@@ -8,8 +9,9 @@
 export const ROUGH_TOOLS = ['pencil', 'ink', 'paint', 'watercolor', 'eraser'] as const;
 export type RoughTool = (typeof ROUGH_TOOLS)[number];
 
-/** Nombre de calques liés d'un croquis. */
-export const ROUGH_LAYER_COUNT = 5;
+/** Un croquis a au moins `ROUGH_MIN_LAYERS` calques liés, et on peut en ajouter jusqu'à `ROUGH_MAX_LAYERS`. */
+export const ROUGH_MIN_LAYERS = 5;
+export const ROUGH_MAX_LAYERS = 7;
 
 /** Texture appliquée au trait : `grain` crayeux · `wash` lavis irrégulier et fondu · `soft` bord adouci. */
 export type RoughTexture = 'none' | 'grain' | 'wash' | 'soft';
@@ -50,6 +52,9 @@ export const ROUGH_TOOL_LABELS: Record<RoughTool, string> = {
   watercolor: 'Aquarelle',
   eraser: 'Gomme',
 };
+
+/** Modes de fusion offerts aux calques liés : tous sauf « soustraction », qui exige un voile sur la scène entière (calques normaux seulement). */
+export const isRoughBlendMode = (mode: unknown): mode is BlendMode => typeof mode === 'string' && mode !== 'normal' && mode !== 'subtract' && (BLEND_MODES as readonly string[]).includes(mode);
 
 export const isRoughTool = (v: unknown): v is RoughTool => typeof v === 'string' && (ROUGH_TOOLS as readonly string[]).includes(v);
 

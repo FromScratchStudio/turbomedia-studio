@@ -238,7 +238,7 @@ export interface RoughStroke {
   tool?: RoughTool;
   /** Pinceau (voir `ROUGH_BRUSHES`) ; absent ou inconnu : celui par défaut de l'outil. */
   brush?: string;
-  /** Calque lié (0 à `ROUGH_LAYER_COUNT` - 1) qui porte le trait ; absent = 0. */
+  /** Calque lié (0 à nombre de calques - 1) qui porte le trait ; absent = 0. */
   layer?: number;
 }
 
@@ -247,6 +247,8 @@ export interface RoughSublayer {
   name: string;
   visible: boolean;
   opacity: number;
+  /** Mode de fusion du calque avec ceux qui sont dessous ; absent = normal. */
+  blendMode?: BlendMode;
 }
 
 /**
@@ -267,7 +269,7 @@ export interface RoughContent {
   tool?: RoughTool;
   brush?: string;
   activeLayer?: number;
-  /** Les `ROUGH_LAYER_COUNT` calques liés (nom, visibilité, opacité) ; absent = valeurs par défaut (`roughLayers`). */
+  /** Les calques liés, de 5 à 7 (nom, visibilité, opacité, fusion) ; absent = valeurs par défaut (`roughLayers`). */
   layers?: RoughSublayer[];
 }
 

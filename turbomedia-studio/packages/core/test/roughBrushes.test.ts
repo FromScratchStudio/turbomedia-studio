@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   addRoughStroke,
+  addRoughSublayer,
+  removeRoughSublayer,
+  ROUGH_MAX_LAYERS,
   clearRoughSublayer,
   createProject,
   createRoughLayer,
   parseProject,
-  ROUGH_LAYER_COUNT,
+  ROUGH_MIN_LAYERS,
   roughBrushesFor,
   roughLayers,
   ROUGH_TOOLS,
@@ -47,14 +50,14 @@ describe('croquis : outils, pinceaux et 5 calques liés', () => {
   });
 
   it('il y a toujours 5 calques liés ; visibilité et opacité se règlent, bornées', () => {
-    expect(roughLayers({})).toHaveLength(ROUGH_LAYER_COUNT);
+    expect(roughLayers({})).toHaveLength(ROUGH_MIN_LAYERS);
     const l = updateRoughSublayer(fresh(), stage, 1, { visible: false, opacity: 4 });
     expect(roughLayers(l.rough!)[1]).toMatchObject({ visible: false, opacity: 1 });
     expect(roughLayers(l.rough!)[0]!.visible).toBe(true);
   });
 
   it('le calque actif est borné à 0–4', () => {
-    expect(setRoughActiveLayer(fresh(), stage, 99).rough!.activeLayer).toBe(ROUGH_LAYER_COUNT - 1);
+    expect(setRoughActiveLayer(fresh(), stage, 99).rough!.activeLayer).toBe(ROUGH_MIN_LAYERS - 1);
     expect(setRoughActiveLayer(fresh(), stage, -3).rough!.activeLayer).toBe(0);
   });
 
@@ -89,6 +92,48 @@ describe('croquis : outils, pinceaux et 5 calques liés', () => {
     const tolerant = parseProject(raw).sequences[0]!.layers.find((x) => x.kind === 'rough')!.rough!;
     expect(tolerant.tool).toBeUndefined();
     expect(tolerant.strokes[0]!.tool).toBeUndefined();
-    expect(tolerant.strokes[0]!.layer).toBe(ROUGH_LAYER_COUNT - 1);
+    expect(tolerant.strokes[0]!.layer).toBe(ROUGH_MAX_LAYERS - 1);
+  });
+
+  it('on peut ajouter des calques liés jusqu’à 7, pas plus ; l’ajout devient le calque actif', () => {
+    let l = fresh();
+    for (let i = 0; i < 5; i++) l = addRoughSublayer(l, stage);
+    expect(roughLayers(l.rough!)).toHaveLength(ROUGH_MAX_LAYERS);
+    expect(l.rough!.activeLayer).toBe(ROUGH_MAX_LAYERS - 1);
+    expect(roughLayers(l.rough!)[6]!.name).toBe('Calque 7');
+  });
+
+  it('retirer le dernier calque supprime ses traits, jamais en dessous de 5', () => {
+    let l = addRoughSublayer(fresh(), stage); // calque 6, actif
+    l = addRoughStroke(l, stage, D);
+    l = addRoughStroke(setRoughActiveLayer(l, stage, 0), stage, D);
+    l = removeRoughSublayer(l, stage);
+    expect(roughLayers(l.rough!)).toHaveLength(ROUGH_MIN_LAYERS);
+    expect(l.rough!.strokes.map((s) => s.layer ?? 0)).toEqual([0]);
+    expect(removeRoughSublayer(l, stage)).toEqual(l);
+  });
+
+  it('un calque lié a un mode de fusion ; « normal » l’efface ; « soustraction » est refusé à la lecture', () => {
+    let l = updateRoughSublayer(fresh(), stage, 1, { blendMode: 'multiply' });
+    expect(roughLayers(l.rough!)[1]!.blendMode).toBe('multiply');
+    l = updateRoughSublayer(l, stage, 1, { blendMode: 'normal' });
+    expect(roughLayers(l.rough!)[1]!.blendMode).toBeUndefined();
+
+    const project = createProject({ title: 'p' });
+    const withLayer = updateRoughSublayer(createRoughLayer(project.stage, { start: 0, end: 1000 }), project.stage, 0, { blendMode: 'screen' });
+    withLayer.rough!.layers![1] = { name: 'x', visible: true, opacity: 1, blendMode: 'subtract' };
+    project.sequences[0]!.layers.push(withLayer);
+    const back = roughLayers(parseProject(JSON.parse(JSON.stringify(project))).sequences[0]!.layers.find((x) => x.kind === 'rough')!.rough!);
+    expect(back[0]!.blendMode).toBe('screen');
+    expect(back[1]!.blendMode).toBeUndefined();
+  });
+
+  it('un croquis à 7 calques survit à l’enregistrement', () => {
+    const project = createProject({ title: 'p' });
+    let l = createRoughLayer(project.stage, { start: 0, end: 1000 });
+    l = addRoughSublayer(addRoughSublayer(l, project.stage), project.stage);
+    project.sequences[0]!.layers.push(l);
+    const rough = parseProject(JSON.parse(JSON.stringify(project))).sequences[0]!.layers.find((x) => x.kind === 'rough')!.rough!;
+    expect(roughLayers(rough)).toHaveLength(7);
   });
 });

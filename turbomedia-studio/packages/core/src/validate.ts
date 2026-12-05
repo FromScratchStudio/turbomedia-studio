@@ -6,7 +6,7 @@ import {
   defaultMask,
   defaultPanel,
   defaultRough,
-  DEFAULT_ROUGH_LAYER_NAMES,
+  defaultRoughLayerName,
   roughLayers,
   defaultShape,
   DEFAULT_AUDIO_EFFECTS,
@@ -18,7 +18,7 @@ import { MIN_BONE_LENGTH } from './deform/rig';
 import { orderBones } from './deform/skeleton';
 import { DEFAULT_CLIP_BLEND, DEFAULT_CLIP_DURATION, MAX_CLIP_SPEED, MIN_CLIP_SPEED } from './deform/animate';
 import { channelExists, type ChannelHost } from './deform/channels';
-import { isRoughTool, resolveBrush, ROUGH_LAYER_COUNT } from './roughBrushes';
+import { isRoughBlendMode, isRoughTool, resolveBrush, ROUGH_MAX_LAYERS } from './roughBrushes';
 import { layersBox } from './group';
 import { requiredFormatVersion } from './version';
 import { normalizeShots } from './shots';
@@ -343,7 +343,7 @@ function parseRoughStroke(item: unknown, path: string, fallback: RoughContent): 
     if (typeof brush === 'string') stroke.brush = resolveBrush(tool, brush).id;
   }
   const layerIndex = r.raw('layer');
-  if (typeof layerIndex === 'number' && Number.isFinite(layerIndex)) stroke.layer = Math.max(0, Math.min(ROUGH_LAYER_COUNT - 1, Math.round(layerIndex)));
+  if (typeof layerIndex === 'number' && Number.isFinite(layerIndex)) stroke.layer = Math.max(0, Math.min(ROUGH_MAX_LAYERS - 1, Math.round(layerIndex)));
   const widths = r.raw('widths');
   if (Array.isArray(widths) && widths.length > 0 && widths.every((w) => typeof w === 'number' && Number.isFinite(w))) {
     stroke.widths = widths.map((w) => Math.max(0, Math.min(1, w)));
@@ -375,19 +375,20 @@ function parseRoughChoices(r: Reader): Partial<RoughContent> {
     if (typeof brush === 'string') out.brush = resolveBrush(tool, brush).id;
   }
   const active = r.raw('activeLayer');
-  if (typeof active === 'number' && Number.isFinite(active)) out.activeLayer = Math.max(0, Math.min(ROUGH_LAYER_COUNT - 1, Math.round(active)));
+  if (typeof active === 'number' && Number.isFinite(active)) out.activeLayer = Math.max(0, Math.min(ROUGH_MAX_LAYERS - 1, Math.round(active)));
   const layers = r.raw('layers');
   if (Array.isArray(layers)) {
     out.layers = roughLayers({
-      layers: layers.slice(0, ROUGH_LAYER_COUNT).map((item) => {
+      layers: layers.slice(0, ROUGH_MAX_LAYERS).map((item) => {
         const l = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
         return {
           name: typeof l.name === 'string' && l.name.trim() ? l.name : '',
           visible: l.visible !== false,
           opacity: typeof l.opacity === 'number' && Number.isFinite(l.opacity) ? Math.max(0, Math.min(1, l.opacity)) : 1,
+          ...(isRoughBlendMode(l.blendMode) ? { blendMode: l.blendMode } : {}),
         };
       }),
-    }).map((l, i) => ({ ...l, name: l.name || DEFAULT_ROUGH_LAYER_NAMES[i]! }));
+    }).map((l, i) => ({ ...l, name: l.name || defaultRoughLayerName(i) }));
   }
   return out;
 }

@@ -1,5 +1,11 @@
 import {
+  addRoughSublayer,
   clearRoughSublayer,
+  isRoughBlendMode,
+  removeRoughSublayer,
+  ROUGH_MAX_LAYERS,
+  ROUGH_MIN_LAYERS,
+  type BlendMode,
   roughBrushesFor,
   roughLayers,
   ROUGH_TOOLS,
@@ -14,6 +20,10 @@ import {
   type RoughTool,
   type Stage,
 } from '@turbomedia/core';
+import { BLEND_MODE_GROUPS } from './blendModes';
+
+// « Soustraction » exige un voile sur toute la scène : réservé aux calques normaux.
+const SKETCH_BLEND_GROUPS = BLEND_MODE_GROUPS.map((g) => ({ ...g, modes: g.modes.filter((m) => m.mode === 'normal' || isRoughBlendMode(m.mode)) })).filter((g) => g.modes.length > 0);
 
 const TOOL_ICONS: Record<RoughTool, string> = { pencil: '✏️', ink: '🖋', paint: '🪣', watercolor: '💧', eraser: '🧽' };
 const TOOL_HINTS: Record<RoughTool, string> = {
@@ -28,13 +38,15 @@ interface Props {
   layer: Layer;
   stage: Stage;
   update: (fn: (layer: Layer) => Layer) => void;
+  /** Masque la boîte à outils (le réglage courant reste appliqué aux prochains traits). */
+  onClose: () => void;
 }
 
 /**
  * Boîte à outils du croquis (affichée sur la scène quand l'outil croquis est actif) : calque lié actif parmi
  * les cinq, outil (crayon, encre, aplat, aquarelle, gomme), type de pinceau, couleur et épaisseur.
  */
-export function SketchToolbox({ layer, stage, update }: Props) {
+export function SketchToolbox({ layer, stage, update, onClose }: Props) {
   const rough = layer.rough;
   if (!rough) return null;
   const tool = rough.tool ?? 'pencil';
@@ -45,7 +57,14 @@ export function SketchToolbox({ layer, stage, update }: Props) {
 
   return (
     <div className="sketch-toolbox" role="group" aria-label="Boîte à outils du croquis" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="sketch-toolbox__title">Croquis · 5 calques liés</div>
+      <div className="sketch-toolbox__title">
+        <span>
+          Croquis · {sublayers.length} calques liés
+        </span>
+        <button type="button" className="icon-button" onClick={onClose} title="Masquer la boîte à outils (bouton « 🧰 Outils » de la barre de la scène pour la rouvrir)" aria-label="Masquer la boîte à outils">
+          ✕
+        </button>
+      </div>
       <ol className="sketch-toolbox__layers">
         {sublayers
           .map((sub, i) => ({ sub, i }))
@@ -92,6 +111,42 @@ export function SketchToolbox({ layer, stage, update }: Props) {
             </li>
           ))}
       </ol>
+      <div className="sketch-toolbox__layer-actions">
+        <button
+          type="button"
+          disabled={sublayers.length >= ROUGH_MAX_LAYERS}
+          onClick={() => update((l) => addRoughSublayer(l, stage))}
+          title={`Ajouter un calque lié au-dessus des autres (${sublayers.length}/${ROUGH_MAX_LAYERS})`}
+        >
+          ＋ Calque ({sublayers.length}/{ROUGH_MAX_LAYERS})
+        </button>
+        <button
+          type="button"
+          disabled={sublayers.length <= ROUGH_MIN_LAYERS}
+          onClick={() => update((l) => removeRoughSublayer(l, stage))}
+          title="Retirer le dernier calque ajouté, avec ses traits"
+        >
+          − Dernier calque
+        </button>
+      </div>
+      <label className="sketch-toolbox__row">
+        Fusion
+        <select
+          value={sublayers[active]?.blendMode ?? 'normal'}
+          aria-label="Mode de fusion du calque actif"
+          onChange={(e) => update((l) => updateRoughSublayer(l, stage, active, { blendMode: e.target.value as BlendMode }))}
+        >
+          {SKETCH_BLEND_GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.modes.map((m) => (
+                <option key={m.mode} value={m.mode}>
+                  {m.label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
       <div className="sketch-toolbox__tools" role="radiogroup" aria-label="Outil">
         {ROUGH_TOOLS.map((t) => (
           <button

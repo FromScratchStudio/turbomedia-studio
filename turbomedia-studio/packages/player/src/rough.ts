@@ -1,4 +1,5 @@
-import { resolveBrush, roughLayers, ROUGH_LAYER_COUNT, type RoughContent, type RoughStroke, type RoughTexture } from '@turbomedia/core';
+import { blendModeCss } from './blend';
+import { resolveBrush, roughLayers, type RoughContent, type RoughStroke, type RoughTexture } from '@turbomedia/core';
 
 interface Vec {
   x: number;
@@ -141,7 +142,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 let svgCounter = 0;
 
 /**
- * Reconstruit le contenu SVG d'un croquis : les `ROUGH_LAYER_COUNT` calques liés dans l'ordre (le 5ᵉ au-dessus),
+ * Reconstruit le contenu SVG d'un croquis : les calques liés (5 à 7) dans l'ordre (le dernier au-dessus),
  * chacun avec sa visibilité et son opacité ; la gomme masque les traits posés AVANT elle sur son calque, jamais
  * ceux d'après ni ceux des autres calques.
  */
@@ -150,6 +151,7 @@ export function renderRough(svg: SVGSVGElement, rough: RoughContent): void {
   const { width, height } = rough;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
   svg.style.background = rough.background;
+  svg.style.isolation = 'isolate'; // les fusions des calques liés restent entre eux, ce que fait déjà le calque croquis avec la scène
   while (svg.lastChild) svg.lastChild.remove();
 
   const prefix = `tmr${++svgCounter}`;
@@ -204,11 +206,13 @@ export function renderRough(svg: SVGSVGElement, rough: RoughContent): void {
   const sublayers = roughLayers(rough);
   const groups: Element[] = [];
   let maskCount = 0;
-  for (let i = 0; i < ROUGH_LAYER_COUNT; i++) {
+  for (let i = 0; i < sublayers.length; i++) {
     const sub = sublayers[i]!;
     if (!sub.visible) continue;
     const group = el('g', { 'data-rough-layer': String(i) });
     if (sub.opacity < 1) group.setAttribute('opacity', String(sub.opacity));
+    const blend = blendModeCss(sub.blendMode);
+    if (blend) group.setAttribute('style', `mix-blend-mode:${blend}`);
     let nodes: Element[] = [];
     for (const stroke of rough.strokes) {
       if ((stroke.layer ?? 0) !== i) continue;
