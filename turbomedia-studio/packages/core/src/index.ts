@@ -5,6 +5,7 @@ export * from './animation';
 export * from './group';
 export * from './shots';
 export * from './factory';
+export * from './roughBrushes';
 export * from './validate';
 export * from './edit';
 export * from './version';

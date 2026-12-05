@@ -4,6 +4,8 @@
  * Toutes les durées et positions temporelles sont en millisecondes, les positions en pixels de scène.
  */
 
+import type { RoughTool } from './roughBrushes';
+
 export const FORMAT_ID = 'turbomedia';
 /**
  * Version la plus récente que ce logiciel sait lire. Un document n'est écrit en version 2 que s'il
@@ -232,6 +234,19 @@ export interface RoughStroke {
    * constante (`width`) — trait dessiné à la souris/au doigt, sans capteur de pression.
    */
   widths?: number[];
+  /** Outil du trait ; absent = crayon d'origine (trait plein, sans texture) — projets antérieurs aux pinceaux. */
+  tool?: RoughTool;
+  /** Pinceau (voir `ROUGH_BRUSHES`) ; absent ou inconnu : celui par défaut de l'outil. */
+  brush?: string;
+  /** Calque lié (0 à `ROUGH_LAYER_COUNT` - 1) qui porte le trait ; absent = 0. */
+  layer?: number;
+}
+
+/** Un des calques liés d'un croquis : ils se déplacent, s'animent et s'exportent avec le calque « Croquis ». */
+export interface RoughSublayer {
+  name: string;
+  visible: boolean;
+  opacity: number;
 }
 
 /**
@@ -248,6 +263,12 @@ export interface RoughContent {
   color: string;
   strokeWidth: number;
   background: string;
+  /** Outil, pinceau et calque actifs pour le PROCHAIN trait ; absents = crayon, pinceau par défaut, premier calque. */
+  tool?: RoughTool;
+  brush?: string;
+  activeLayer?: number;
+  /** Les `ROUGH_LAYER_COUNT` calques liés (nom, visibilité, opacité) ; absent = valeurs par défaut (`roughLayers`). */
+  layers?: RoughSublayer[];
 }
 
 /** Égaliseur 3 bandes (gains en dB, 0 = plat). */

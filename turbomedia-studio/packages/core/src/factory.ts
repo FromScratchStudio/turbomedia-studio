@@ -16,6 +16,7 @@ import {
   type PanelContent,
   type Project,
   type RoughContent,
+  type RoughSublayer,
   type Sequence,
   type Shape,
   type Stage,
@@ -206,6 +207,13 @@ export function createTextLayer(stage: Stage, timing: LayerTiming): Layer {
   layer.text = { ...DEFAULT_TEXT };
   layer.props = { ...layer.props, x: Math.round((stage.width - width) / 2), y: Math.round((stage.height - height) / 2), width, height };
   return layer;
+}
+
+export const DEFAULT_ROUGH_LAYER_NAMES = ['Esquisse', 'Crayon', 'Encre', 'Couleur', 'Détails'] as const;
+
+/** Les calques liés d'un croquis, toujours au nombre de `ROUGH_LAYER_COUNT` : valeurs enregistrées, complétées par les valeurs par défaut. */
+export function roughLayers(rough: Pick<RoughContent, 'layers'>): RoughSublayer[] {
+  return DEFAULT_ROUGH_LAYER_NAMES.map((name, i) => ({ name, visible: true, opacity: 1, ...rough.layers?.[i] }));
 }
 
 /** Croquis vide, plein cadre : `width`/`height` fixent le plan de travail d'origine du dessin. */

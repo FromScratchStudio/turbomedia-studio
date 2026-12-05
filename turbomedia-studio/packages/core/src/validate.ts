@@ -6,6 +6,8 @@ import {
   defaultMask,
   defaultPanel,
   defaultRough,
+  DEFAULT_ROUGH_LAYER_NAMES,
+  roughLayers,
   defaultShape,
   DEFAULT_AUDIO_EFFECTS,
   DEFAULT_TEXT,
@@ -16,6 +18,7 @@ import { MIN_BONE_LENGTH } from './deform/rig';
 import { orderBones } from './deform/skeleton';
 import { DEFAULT_CLIP_BLEND, DEFAULT_CLIP_DURATION, MAX_CLIP_SPEED, MIN_CLIP_SPEED } from './deform/animate';
 import { channelExists, type ChannelHost } from './deform/channels';
+import { isRoughTool, resolveBrush, ROUGH_LAYER_COUNT } from './roughBrushes';
 import { layersBox } from './group';
 import { requiredFormatVersion } from './version';
 import { normalizeShots } from './shots';
@@ -333,6 +336,14 @@ function parseRoughStroke(item: unknown, path: string, fallback: RoughContent): 
     color: r.string('color', fallback.color),
     width: Math.max(0.5, r.number('width', fallback.strokeWidth)),
   };
+  const tool = r.raw('tool');
+  if (isRoughTool(tool)) {
+    stroke.tool = tool;
+    const brush = r.raw('brush');
+    if (typeof brush === 'string') stroke.brush = resolveBrush(tool, brush).id;
+  }
+  const layerIndex = r.raw('layer');
+  if (typeof layerIndex === 'number' && Number.isFinite(layerIndex)) stroke.layer = Math.max(0, Math.min(ROUGH_LAYER_COUNT - 1, Math.round(layerIndex)));
   const widths = r.raw('widths');
   if (Array.isArray(widths) && widths.length > 0 && widths.every((w) => typeof w === 'number' && Number.isFinite(w))) {
     stroke.widths = widths.map((w) => Math.max(0, Math.min(1, w)));
@@ -350,7 +361,35 @@ function parseRough(r: Reader | undefined, stage: Stage): RoughContent {
     color: r.string('color', fallback.color),
     strokeWidth: r.number('strokeWidth', fallback.strokeWidth),
     background: r.string('background', fallback.background),
+    ...parseRoughChoices(r),
   };
+}
+
+/** Outil/pinceau/calque actifs et calques liés : tout est facultatif, une valeur invalide est simplement ignorée. */
+function parseRoughChoices(r: Reader): Partial<RoughContent> {
+  const out: Partial<RoughContent> = {};
+  const tool = r.raw('tool');
+  if (isRoughTool(tool)) {
+    out.tool = tool;
+    const brush = r.raw('brush');
+    if (typeof brush === 'string') out.brush = resolveBrush(tool, brush).id;
+  }
+  const active = r.raw('activeLayer');
+  if (typeof active === 'number' && Number.isFinite(active)) out.activeLayer = Math.max(0, Math.min(ROUGH_LAYER_COUNT - 1, Math.round(active)));
+  const layers = r.raw('layers');
+  if (Array.isArray(layers)) {
+    out.layers = roughLayers({
+      layers: layers.slice(0, ROUGH_LAYER_COUNT).map((item) => {
+        const l = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+        return {
+          name: typeof l.name === 'string' && l.name.trim() ? l.name : '',
+          visible: l.visible !== false,
+          opacity: typeof l.opacity === 'number' && Number.isFinite(l.opacity) ? Math.max(0, Math.min(1, l.opacity)) : 1,
+        };
+      }),
+    }).map((l, i) => ({ ...l, name: l.name || DEFAULT_ROUGH_LAYER_NAMES[i]! }));
+  }
+  return out;
 }
 
 /** Sommets `[x,y]` (% 0–100) d'un polygone personnalisé (`kind: 'custom'`) ; `undefined` si absent ou invalide (moins de 3 points). */

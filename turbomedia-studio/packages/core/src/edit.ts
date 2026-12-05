@@ -12,7 +12,8 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS } from './factory';
+import { defaultBrushFor, resolveBrush, ROUGH_LAYER_COUNT, type RoughTool } from './roughBrushes';
+import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, roughLayers } from './factory';
 import { bakeGroupIntoLayer, groupTimeRange, layersBox } from './group';
 import { moveDeformKeyframesAt, removeDeformKeyframesAt, setDeformKeyframesEaseAt, shiftDeformTracks, withEase } from './deform/animate';
 import type { ChannelHost } from './deform/channels';
@@ -39,6 +40,8 @@ import type {
   PanelContent,
   Project,
   RoughContent,
+  RoughSublayer,
+  RoughStroke,
   Sequence,
   SplashConfig,
   Shape,
@@ -246,10 +249,51 @@ export function updateRough(layer: Layer, stage: Stage, fn: (rough: RoughContent
  * les prochains traits. `widths` : facteurs de pression par point (stylet uniquement).
  */
 export function addRoughStroke(layer: Layer, stage: Stage, d: string, widths?: number[]): Layer {
-  return updateRough(layer, stage, (r) => ({
-    ...r,
-    strokes: [...r.strokes, { d, color: r.color, width: r.strokeWidth, ...(widths ? { widths } : {}) }],
-  }));
+  return updateRough(layer, stage, (r) => {
+    const tool = r.tool ?? 'pencil';
+    const stroke: RoughStroke = { d, color: r.color, width: r.strokeWidth, ...(widths && tool !== 'paint' ? { widths } : {}) };
+    // Les croquis d'avant les pinceaux (aucun outil choisi) gardent leur trait d'origine : on n'étiquette que les choix explicites.
+    if (r.tool || r.brush || r.activeLayer) {
+      stroke.tool = tool;
+      stroke.brush = resolveBrush(tool, r.brush).id;
+      stroke.layer = clampRoughLayer(r.activeLayer ?? 0);
+    }
+    return { ...r, strokes: [...r.strokes, stroke] };
+  });
+}
+
+const clampRoughLayer = (i: number) => Math.max(0, Math.min(ROUGH_LAYER_COUNT - 1, Math.round(i) || 0));
+
+/** Change d'outil pour les prochains traits ; le pinceau revient à celui par défaut de l'outil. */
+export function setRoughTool(layer: Layer, stage: Stage, tool: RoughTool): Layer {
+  return updateRough(layer, stage, (r) => ({ ...r, tool, brush: defaultBrushFor(tool).id }));
+}
+
+/** Pinceau des prochains traits (ignoré s'il n'appartient pas à l'outil courant). */
+export function setRoughBrush(layer: Layer, stage: Stage, brushId: string): Layer {
+  return updateRough(layer, stage, (r) => ({ ...r, brush: resolveBrush(r.tool ?? 'pencil', brushId).id }));
+}
+
+/** Calque lié sur lequel dessiner. */
+export function setRoughActiveLayer(layer: Layer, stage: Stage, index: number): Layer {
+  return updateRough(layer, stage, (r) => ({ ...r, activeLayer: clampRoughLayer(index) }));
+}
+
+/** Nom, visibilité ou opacité d'un calque lié. */
+export function updateRoughSublayer(layer: Layer, stage: Stage, index: number, patch: Partial<RoughSublayer>): Layer {
+  const i = clampRoughLayer(index);
+  return updateRough(layer, stage, (r) => {
+    const layers = roughLayers(r);
+    layers[i] = { ...layers[i]!, ...patch, opacity: Math.max(0, Math.min(1, patch.opacity ?? layers[i]!.opacity)) };
+    return { ...r, layers };
+  });
+}
+
+/** Efface tous les traits d'un seul calque lié. */
+export function clearRoughSublayer(layer: Layer, index: number): Layer {
+  if (!layer.rough) return layer;
+  const i = clampRoughLayer(index);
+  return { ...layer, rough: { ...layer.rough, strokes: layer.rough.strokes.filter((s) => (s.layer ?? 0) !== i) } };
 }
 
 /** Retire le dernier trait dessiné (annulation rapide pendant un croquis). */

@@ -30,6 +30,7 @@ import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
 import { loadComicFonts } from '../components/comicFonts';
+import { SketchToolbox } from './SketchToolbox';
 import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
 import { notify, notifyError } from '../components/notify';
 import { PINCH_SLOP, twoFingers, type ClientPoint } from '../components/touch';
@@ -272,7 +273,7 @@ export function StageCanvas() {
     const rough = layer.rough ?? defaultRough(project.stage);
     const s = effectiveState(layer);
     const stretch = (s.width * (s.scale || 1)) / Math.max(1, rough.width);
-    return { color: rough.color, width: rough.strokeWidth * stretch };
+    return { color: rough.color, width: rough.strokeWidth * stretch, ...(rough.tool ? { tool: rough.tool, ...(rough.brush ? { brush: rough.brush } : {}) } : {}) };
   };
 
   /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
@@ -306,8 +307,10 @@ export function StageCanvas() {
     path.style.fill = attrs.fill;
     path.style.stroke = attrs.stroke;
     path.style.strokeWidth = attrs.strokeWidth;
-    path.style.strokeLinecap = 'round';
+    path.style.strokeLinecap = attrs.linecap;
     path.style.strokeLinejoin = 'round';
+    path.style.opacity = String(attrs.opacity);
+    path.style.mixBlendMode = attrs.multiply ? 'multiply' : '';
     path.style.setProperty('vector-effect', 'none'); // l'épaisseur suit le zoom, comme le trait rendu
   };
 
@@ -707,6 +710,9 @@ export function StageCanvas() {
             <svg className="canvas__path-draft" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
               <path ref={draftPathRef} />
             </svg>
+          )}
+          {roughToolActive && selectedLayer?.kind === 'rough' && (
+            <SketchToolbox layer={selectedLayer} stage={project.stage} update={(fn) => actions.updateLayer(selectedLayer.id, fn)} />
           )}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
           {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
