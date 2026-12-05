@@ -1,6 +1,7 @@
 import { PROJECT_FILE, type Project } from '@turbomedia/core';
 import { idbFileStore, idbProjectStore, type IdbFileEntry } from './idb';
 import {
+  readCoverBlob,
   readProjectDocument,
   serializeProject,
   type FolderTarget,
@@ -128,6 +129,10 @@ export class IndexedDbBackend implements StorageBackend {
     if (!stored) throw new Error('Projet introuvable dans ce navigateur');
     const files = new TrackedIdbFiles(new IdbProjectFiles(stored.id), stored);
     return { ref: stored, files, project: await readProjectDocument(files) };
+  }
+
+  loadCover(ref: ProjectRef): Promise<Blob | undefined> {
+    return readCoverBlob(new IdbProjectFiles(ref.id));
   }
 
   async forgetProject(ref: ProjectRef): Promise<void> {

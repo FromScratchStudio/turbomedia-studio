@@ -1,5 +1,6 @@
 import type { Project } from '@turbomedia/core';
 import {
+  readCoverBlob,
   readProjectDocument,
   type FolderTarget,
   type OpenedProject,
@@ -118,6 +119,10 @@ export class ServerBackend implements StorageBackend {
   async openProject(ref: ProjectRef): Promise<OpenedProject> {
     const files = new HttpProjectFiles(ref.id);
     return { ref, files, project: await readProjectDocument(files) };
+  }
+
+  loadCover(ref: ProjectRef): Promise<Blob | undefined> {
+    return readCoverBlob(new HttpProjectFiles(ref.id));
   }
 
   async forgetProject(ref: ProjectRef): Promise<void> {

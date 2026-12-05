@@ -26,6 +26,34 @@ const MODE_LABELS: Record<StorageMode, { title: string; detail: string }> = {
   indexeddb: { title: 'Cet appareil', detail: 'Stockage interne du navigateur — iPad/Safari, entre autres' },
 };
 
+/** Vignette de couverture d'un projet ; chargée à la demande, l'accueil n'attend jamais après elle. */
+function ProjectThumb({ backend, project }: { backend: StorageBackend; project: ProjectRef }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setUrl(null);
+    backend
+      .loadCover(project)
+      .then((blob) => {
+        if (cancelled || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+    // `updatedAt` : la couverture a pu changer depuis le dernier enregistrement.
+  }, [backend, project.id, project.updatedAt]);
+  return (
+    <span className={`project-card__thumb${url ? '' : ' project-card__thumb--empty'}`} aria-hidden="true">
+      {url ? <img src={url} alt="" draggable={false} /> : <HinoiaLogo className="project-card__placeholder" />}
+    </span>
+  );
+}
+
 export function HomeScreen({ backend, availability, onModeChange, onOpen }: Props) {
   const [projects, setProjects] = useState<ProjectRef[] | null>(null);
   const [dialog, setDialog] = useState<'new' | 'import' | null>(null);
@@ -163,10 +191,13 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
             {projects?.map((ref) => (
               <li key={ref.id} className="project-card">
                 <button type="button" className="project-card__open" onClick={() => open(ref)} disabled={opening !== null}>
+                  <ProjectThumb backend={backend} project={ref} />
+                  <span className="project-card__body">
                   <span className="project-card__title">{ref.title}</span>
                   <span className="project-card__meta">📁 {ref.location}</span>
                   <span className="project-card__meta">Modifié le {formatDate(ref.updatedAt)}</span>
                   {opening === ref.id && <span className="project-card__meta">Ouverture…</span>}
+                  </span>
                 </button>
                 <button type="button" className="icon-button project-card__forget" onClick={() => forget(ref)} title="Retirer de la liste">
                   ✕

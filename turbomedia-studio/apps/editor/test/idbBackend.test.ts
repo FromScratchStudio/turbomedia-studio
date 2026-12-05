@@ -39,6 +39,27 @@ describe('IndexedDbBackend', () => {
     expect(opened.ref.id).toBe(ref.id);
   });
 
+  it('fournit la couverture du projet pour la vignette de l’accueil', async () => {
+    const { IndexedDbBackend } = await import('../src/storage/idbBackend');
+    const { serializeProject } = await import('../src/storage/types');
+    const { addAsset, setProjectCover, defaultCover, PROJECT_FILE } = await import('@turbomedia/core');
+    const backend = new IndexedDbBackend();
+    const ref = await backend.createProject({ kind: 'none' }, createProject({ title: 'Couv' }));
+    expect(await backend.loadCover(ref)).toBeUndefined(); // pas de couverture
+
+    const opened = await backend.openProject(ref);
+    await opened.files.writeBlob('assets/c.png', new Blob(['COVER']));
+    let project = addAsset(opened.project, { id: 'c', type: 'image', name: 'c', src: 'assets/c.png' });
+    project = setProjectCover(project, defaultCover('c'));
+    await opened.files.writeText(PROJECT_FILE, serializeProject(project));
+
+    const blob = await backend.loadCover(ref);
+    expect(await blob?.text()).toBe('COVER');
+
+    await opened.files.deleteBlob('assets/c.png'); // fichier manquant : pas d'erreur, juste pas de vignette
+    expect(await backend.loadCover(ref)).toBeUndefined();
+  });
+
   it('lit et écrit des fichiers quelconques (assets) à travers `ProjectFiles`', async () => {
     const { IndexedDbBackend } = await import('../src/storage/idbBackend');
     const backend = new IndexedDbBackend();
