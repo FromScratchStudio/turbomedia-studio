@@ -1,6 +1,7 @@
 import {
   addRoughSublayer,
   clearRoughSublayer,
+  EDITABLE_BRUSH_TOOLS,
   isRoughBlendMode,
   removeRoughSublayer,
   ROUGH_MAX_LAYERS,
@@ -21,6 +22,7 @@ import {
   type Stage,
 } from '@turbomedia/core';
 import { BLEND_MODE_GROUPS } from './blendModes';
+import { BrushEditor } from './BrushEditor';
 
 // « Soustraction » exige un voile sur toute la scène : réservé aux calques normaux.
 const SKETCH_BLEND_GROUPS = BLEND_MODE_GROUPS.map((g) => ({ ...g, modes: g.modes.filter((m) => m.mode === 'normal' || isRoughBlendMode(m.mode)) })).filter((g) => g.modes.length > 0);
@@ -34,10 +36,33 @@ const TOOL_HINTS: Record<RoughTool, string> = {
   eraser: 'Gomme : efface les traits du calque lié actif posés avant elle',
 };
 
+/** `draw` : outils de dessin · `lasso` : sélection d'une zone · `bucket` : pot de peinture. */
+export type SketchMode = 'draw' | 'lasso' | 'bucket';
+
+export interface BucketOptions {
+  /** Écart de couleur toléré (0–255) pour considérer deux pixels comme la même zone. */
+  tolerance: number;
+  /** Largeur (px) des trous de trait que la peinture ne traverse pas. */
+  gap: number;
+  /** Ce qui délimite la zone : le calque lié actif, tout le croquis, toute la scène, ou un calque précis du projet (son id). */
+  source: 'sublayer' | 'sketch' | 'scene' | (string & {});
+}
+
 interface Props {
   layer: Layer;
   stage: Stage;
   update: (fn: (layer: Layer) => Layer) => void;
+  mode: SketchMode;
+  onModeChange: (mode: SketchMode) => void;
+  bucket: BucketOptions;
+  onBucketChange: (bucket: BucketOptions) => void;
+  /** Calques du projet utilisables comme référence du pot de peinture. */
+  referenceLayers: { id: string; name: string }[];
+  /** Une sélection au lasso est-elle active ? Les traits et aplats posés sont alors coupés à cette zone. */
+  hasSelection: boolean;
+  onSelectionFill: () => void;
+  onSelectionErase: () => void;
+  onSelectionClear: () => void;
   /** Masque la boîte à outils (le réglage courant reste appliqué aux prochains traits). */
   onClose: () => void;
 }
@@ -46,11 +71,11 @@ interface Props {
  * Boîte à outils du croquis (affichée sur la scène quand l'outil croquis est actif) : calque lié actif parmi
  * les cinq, outil (crayon, encre, aplat, aquarelle, gomme), type de pinceau, couleur et épaisseur.
  */
-export function SketchToolbox({ layer, stage, update, onClose }: Props) {
+export function SketchToolbox({ layer, stage, update, mode, onModeChange, bucket, onBucketChange, referenceLayers, hasSelection, onSelectionFill, onSelectionErase, onSelectionClear, onClose }: Props) {
   const rough = layer.rough;
   if (!rough) return null;
   const tool = rough.tool ?? 'pencil';
-  const brush = resolveBrush(tool, rough.brush);
+  const brush = resolveBrush(tool, rough.brush, rough.brushes);
   const active = rough.activeLayer ?? 0;
   const sublayers = roughLayers(rough);
   const count = (i: number) => rough.strokes.filter((s) => (s.layer ?? 0) === i).length;
@@ -147,7 +172,66 @@ export function SketchToolbox({ layer, stage, update, onClose }: Props) {
           ))}
         </select>
       </label>
-      <div className="sketch-toolbox__tools" role="radiogroup" aria-label="Outil">
+      <div className="sketch-toolbox__modes" role="radiogroup" aria-label="Mode">
+        {(
+          [
+            ['draw', '🖌 Dessin', 'Dessiner avec l’outil et le pinceau choisis'],
+            ['lasso', '⭕ Lasso', 'Sélectionner une zone à main levée : ce que vous peignez ensuite reste dans cette zone'],
+            ['bucket', '🪣 Pot', 'Pot de peinture : cliquez dans une zone fermée pour la remplir d’un aplat'],
+          ] as const
+        ).map(([m, label, hint]) => (
+          <button key={m} type="button" role="radio" aria-checked={mode === m} className={mode === m ? 'active' : ''} title={hint} onClick={() => onModeChange(m)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {hasSelection && (
+        <div className="sketch-toolbox__selection">
+          <strong>Sélection active</strong>
+          <button type="button" onClick={onSelectionFill} title="Remplir la sélection de la couleur courante, sur le calque lié actif">
+            Remplir
+          </button>
+          <button type="button" onClick={onSelectionErase} title="Effacer, sur le calque lié actif, ce qui est dans la sélection">
+            Effacer
+          </button>
+          <button type="button" onClick={onSelectionClear} title="Désélectionner (Échap)">
+            ✕
+          </button>
+        </div>
+      )}
+      {mode === 'bucket' && (
+        <div className="sketch-toolbox__bucket">
+          <label className="sketch-toolbox__row">
+            Zone d’après
+            <select value={bucket.source} onChange={(e) => onBucketChange({ ...bucket, source: e.target.value })} title="Ce qui sert de murs à la peinture">
+              <option value="sublayer">Calque lié actif</option>
+              <option value="sketch">Tout le croquis</option>
+              <option value="scene">Toute la scène</option>
+              {referenceLayers.length > 0 && (
+                <optgroup label="Un calque du projet">
+                  {referenceLayers.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </label>
+          <label className="sketch-toolbox__row">
+            Tolérance
+            <input type="range" min={0} max={160} step={5} value={bucket.tolerance} onChange={(e) => onBucketChange({ ...bucket, tolerance: Number(e.target.value) })} />
+            <span className="muted">{bucket.tolerance}</span>
+          </label>
+          <label className="sketch-toolbox__row">
+            Fermeture
+            <input type="range" min={0} max={8} step={1} value={bucket.gap} onChange={(e) => onBucketChange({ ...bucket, gap: Number(e.target.value) })} title="Largeur des trous de trait que la peinture ne traverse pas" />
+            <span className="muted">{bucket.gap} px</span>
+          </label>
+          <p className="hint">La peinture va sur le calque lié actif : choisissez un calque sous vos traits pour peindre « sous » le dessin.</p>
+        </div>
+      )}
+      <div className={`sketch-toolbox__tools${mode !== 'draw' && mode !== 'bucket' ? ' sketch-toolbox__tools--off' : ''}`} role="radiogroup" aria-label="Outil">
         {ROUGH_TOOLS.map((t) => (
           <button
             key={t}
@@ -156,7 +240,10 @@ export function SketchToolbox({ layer, stage, update, onClose }: Props) {
             aria-checked={t === tool}
             className={t === tool ? 'active' : ''}
             title={TOOL_HINTS[t]}
-            onClick={() => update((l) => setRoughTool(l, stage, t))}
+            onClick={() => {
+              if (mode === 'lasso' || (mode === 'bucket' && t !== 'paint')) onModeChange('draw');
+              update((l) => setRoughTool(l, stage, t));
+            }}
           >
             <span aria-hidden="true">{TOOL_ICONS[t]}</span> {ROUGH_TOOL_LABELS[t]}
           </button>
@@ -165,13 +252,19 @@ export function SketchToolbox({ layer, stage, update, onClose }: Props) {
       <label className="sketch-toolbox__row">
         Pinceau
         <select value={brush.id} onChange={(e) => update((l) => setRoughBrush(l, stage, e.target.value))}>
-          {roughBrushesFor(tool).map((b) => (
+          {roughBrushesFor(tool, rough.brushes).map((b) => (
             <option key={b.id} value={b.id}>
               {b.label}
             </option>
           ))}
         </select>
       </label>
+      {EDITABLE_BRUSH_TOOLS.includes(tool) && (
+        <details className="sketch-toolbox__brush-editor">
+          <summary>⚙ Éditeur de pinceau</summary>
+          <BrushEditor layer={layer} stage={stage} update={update} />
+        </details>
+      )}
       {tool !== 'eraser' && (
         <label className="sketch-toolbox__row">
           Couleur

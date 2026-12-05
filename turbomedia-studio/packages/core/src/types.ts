@@ -4,7 +4,7 @@
  * Toutes les durées et positions temporelles sont en millisecondes, les positions en pixels de scène.
  */
 
-import type { RoughTool } from './roughBrushes';
+import type { RoughBrushParams, RoughCustomBrush, RoughTool } from './roughBrushes';
 
 export const FORMAT_ID = 'turbomedia';
 /**
@@ -240,6 +240,12 @@ export interface RoughStroke {
   brush?: string;
   /** Calque lié (0 à nombre de calques - 1) qui porte le trait ; absent = 0. */
   layer?: number;
+  /** Réglages du pinceau figés sur le trait (pinceau personnalisé) : modifier ensuite le pinceau ne change pas ce trait. */
+  params?: RoughBrushParams;
+  /** Zone (chemins fermés, coordonnées du croquis) hors de laquelle le trait est coupé — sélection au lasso active quand il a été posé. */
+  clip?: string;
+  /** `d` est une zone fermée à remplir (pot de peinture, sélection), pas un tracé : toujours le cas de l'aplat, et de la gomme de zone. */
+  region?: boolean;
 }
 
 /** Un des calques liés d'un croquis : ils se déplacent, s'animent et s'exportent avec le calque « Croquis ». */
@@ -271,6 +277,8 @@ export interface RoughContent {
   activeLayer?: number;
   /** Les calques liés, de 5 à 7 (nom, visibilité, opacité, fusion) ; absent = valeurs par défaut (`roughLayers`). */
   layers?: RoughSublayer[];
+  /** Pinceaux personnalisés (éditeur de pinceau) ; absents = seulement ceux du catalogue. */
+  brushes?: RoughCustomBrush[];
 }
 
 /** Égaliseur 3 bandes (gains en dB, 0 = plat). */

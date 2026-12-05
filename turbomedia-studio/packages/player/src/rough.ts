@@ -1,5 +1,5 @@
 import { blendModeCss } from './blend';
-import { resolveBrush, roughLayers, type RoughContent, type RoughStroke, type RoughTexture } from '@turbomedia/core';
+import { resolveBrush, roughLayers, type RoughBrushParams, type RoughContent, type RoughStroke } from '@turbomedia/core';
 
 interface Vec {
   x: number;
@@ -44,34 +44,61 @@ const STEPS_PER_SEGMENT = 8;
 
 export interface RoughStrokeGeometry {
   d: string;
-  /** `true` : `d` est un contour fermé à remplir (largeur variable, pression du stylet) ; `false` : tracé central à tracer avec `stroke-width` constant. */
+  /** `true` : `d` est un contour fermé à remplir (largeur variable) ; `false` : tracé central à tracer avec `stroke-width` constant. */
   fill: boolean;
 }
 
+/** Ce qui fait varier l'épaisseur d'un trait au-delà de la pression brute : effilage, pointe plate, sensibilité à la pression. */
+export interface RoughShape {
+  /** Sensibilité à la pression (0–1) ; absent = 1 (pression appliquée telle quelle). */
+  pressure?: number;
+  taperStart?: number;
+  taperEnd?: number;
+  nibAngle?: number;
+  /** 1 (ou absent) = pointe ronde ; plus bas = pointe plate. */
+  nibRoundness?: number;
+}
+
+const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
 /**
- * Géométrie à tracer pour un trait de croquis. Sans pression captée (`widths` absent ou trop
- * court), le tracé central lissé se trace tel quel, à épaisseur constante. Avec pression : ré-
- * échantillonne la courbe (interpolation linéaire de la largeur entre points sources) et construit
- * un ruban (polygone fermé, deux bords décalés perpendiculairement à la tangente locale) à remplir
- * — la technique usuelle pour un trait à épaisseur variable en SVG, sans dépendance externe.
+ * Géométrie à tracer pour un trait de croquis. Sans variation d'épaisseur (ni pression captée, ni effilage, ni
+ * pointe plate), le tracé central lissé se trace tel quel, à épaisseur constante. Sinon : ré-échantillonne la
+ * courbe, module la largeur point par point (pression × effilage × pointe) et construit un ruban (polygone
+ * fermé, deux bords décalés perpendiculairement à la tangente locale) à remplir — la technique usuelle pour un
+ * trait à épaisseur variable en SVG, sans dépendance externe.
  */
-export function roughStrokeGeometry(stroke: RoughStroke): RoughStrokeGeometry {
-  const { widths } = stroke;
-  if (!widths || widths.length < 2) return { d: stroke.d, fill: false };
+export function roughStrokeGeometry(stroke: RoughStroke, shape: RoughShape = {}): RoughStrokeGeometry {
+  const taperStart = shape.taperStart ?? 0;
+  const taperEnd = shape.taperEnd ?? 0;
+  const nibRoundness = shape.nibRoundness ?? 1;
+  const hasPressure = !!stroke.widths && stroke.widths.length >= 2;
+  const shaped = taperStart > 0 || taperEnd > 0 || nibRoundness < 1;
+  if (!hasPressure && !shaped) return { d: stroke.d, fill: false };
 
   const cubics = parseCubics(stroke.d);
-  if (cubics.length === 0 || widths.length !== cubics.length + 1) return { d: stroke.d, fill: false };
+  if (cubics.length === 0) return { d: stroke.d, fill: false };
+  const widths = hasPressure && stroke.widths!.length === cubics.length + 1 ? stroke.widths! : undefined;
+  if (hasPressure && !widths && !shaped) return { d: stroke.d, fill: false };
+  const sensitivity = shape.pressure ?? 1;
+  const factor = (w: number) => 1 - sensitivity * (1 - w);
 
   const samples: { x: number; y: number; w: number }[] = [];
   cubics.forEach((c, i) => {
-    const w0 = stroke.width * widths[i]!;
-    const w1 = stroke.width * widths[i + 1]!;
+    const w0 = stroke.width * factor(widths ? widths[i]! : 1);
+    const w1 = stroke.width * factor(widths ? widths[i + 1]! : 1);
     for (let s = i === 0 ? 0 : 1; s <= STEPS_PER_SEGMENT; s++) {
       const t = s / STEPS_PER_SEGMENT;
       const p = bezierPoint(c, t);
       samples.push({ x: p.x, y: p.y, w: w0 + (w1 - w0) * t });
     }
   });
+
+  // Longueur cumulée : l'effilage se mesure en fraction de la longueur du trait.
+  const along: number[] = [0];
+  for (let i = 1; i < samples.length; i++) along.push(along[i - 1]! + Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.y - samples[i - 1]!.y));
+  const total = along[along.length - 1]! || 1;
+  const nib = ((shape.nibAngle ?? 0) * Math.PI) / 180;
 
   const left: Vec[] = [];
   const right: Vec[] = [];
@@ -84,7 +111,12 @@ export function roughStrokeGeometry(stroke: RoughStroke): RoughStrokeGeometry {
     const nx = -dy / len;
     const ny = dx / len;
     const s = samples[i]!;
-    const half = s.w / 2;
+    let w = s.w;
+    if (taperStart > 0) w *= smoothstep(Math.min(1, along[i]! / (taperStart * total)));
+    if (taperEnd > 0) w *= smoothstep(Math.min(1, (total - along[i]!) / (taperEnd * total)));
+    // Pointe plate : le trait est le plus épais en travers de la pointe, le plus fin dans son axe.
+    if (nibRoundness < 1) w *= nibRoundness + (1 - nibRoundness) * Math.abs(Math.sin(Math.atan2(dy, dx) - nib));
+    const half = Math.max(0.05, w) / 2;
     left.push({ x: s.x + nx * half, y: s.y + ny * half });
     right.push({ x: s.x - nx * half, y: s.y - ny * half });
   }
@@ -103,36 +135,49 @@ export interface RoughStrokeStyle {
   strokeWidth: string;
   linecap: 'round' | 'butt' | 'square';
   opacity: number;
-  texture: RoughTexture;
+  /** Granulosité (0–1), irrégularité du bord (0–1) et flou du bord (unités du croquis) ; 0 = aucun. */
+  grain: number;
+  wash: number;
+  blur: number;
   /** Se multiplie aux traits sous-jacents (aquarelle). */
   multiply: boolean;
   /** Trait de gomme : sert à masquer les traits précédents du même calque lié, il ne se dessine pas. */
   eraser: boolean;
+  /** Zone fermée : à remplir en « evenodd » (les trous restent vides). */
+  region: boolean;
 }
 
 /**
- * Aspect complet d'un trait : géométrie (centrale, ruban à pression, ou contour fermé rempli pour
- * l'aplat), couleur, épaisseur et réglages du pinceau. Un trait sans outil (projets antérieurs aux
- * pinceaux) garde exactement son rendu d'origine. Utilisé par le lecteur ET par l'aperçu en direct
- * de l'éditeur, pour que ce qu'on voit en dessinant soit ce qui sera rendu.
+ * Aspect complet d'un trait : géométrie (centrale, ruban, ou zone fermée remplie pour l'aplat), couleur,
+ * épaisseur et réglages du pinceau. Un trait sans outil (projets antérieurs aux pinceaux) garde exactement son
+ * rendu d'origine. `custom` : pinceaux personnalisés du croquis, pour les traits qui n'ont pas figé leurs réglages.
+ * Utilisé par le lecteur ET par l'aperçu en direct de l'éditeur, pour que ce qu'on voit en dessinant soit ce
+ * qui sera rendu.
  */
-export function roughStrokeStyle(stroke: RoughStroke): RoughStrokeStyle {
+export function roughStrokeStyle(stroke: RoughStroke, custom: RoughContent['brushes'] = undefined): RoughStrokeStyle {
   const tool = stroke.tool;
-  const brush = tool ? resolveBrush(tool, stroke.brush) : undefined;
-  const scaled: RoughStroke = brush ? { ...stroke, width: stroke.width * brush.widthScale } : stroke;
-  const common = {
-    linecap: brush?.cap ?? 'round',
-    opacity: brush?.opacity ?? 1,
-    texture: brush?.texture ?? 'none',
-    multiply: brush?.multiply ?? false,
-    eraser: tool === 'eraser',
-  } as const;
+  const params: RoughBrushParams | undefined = tool ? (stroke.params ?? resolveBrush(tool, stroke.brush, custom)) : undefined;
+  const scaled: RoughStroke = params ? { ...stroke, width: stroke.width * params.widthScale } : stroke;
+  const region = tool === 'paint' || stroke.region === true;
   const color = tool === 'eraser' ? '#000000' : stroke.color;
-  if (tool === 'paint') {
-    // Aplat : le tracé se referme sur lui-même et se remplit.
-    return { ...common, d: `${stroke.d} Z`, fill: color, stroke: 'none', strokeWidth: '0' };
+  const common = {
+    linecap: params?.cap ?? 'round',
+    opacity: params?.opacity ?? 1,
+    grain: params?.grain ?? 0,
+    wash: params?.wash ?? 0,
+    blur: params && params.hardness < 1 ? (1 - params.hardness) * (region ? stroke.width : scaled.width) * 0.6 : 0,
+    multiply: params?.multiply ?? false,
+    eraser: tool === 'eraser',
+    region,
+  } as const;
+  if (region) {
+    // Zone fermée (aplat, pot de peinture, gomme de zone) : chaque contour se referme et se remplit.
+    return { ...common, d: stroke.d.includes('Z') ? stroke.d : `${stroke.d} Z`, fill: color, stroke: 'none', strokeWidth: '0' };
   }
-  const geometry = roughStrokeGeometry(scaled);
+  const geometry = roughStrokeGeometry(
+    scaled,
+    params ? { pressure: params.pressure, taperStart: params.taperStart, taperEnd: params.taperEnd, nibAngle: params.nibAngle, nibRoundness: params.nibRoundness } : {},
+  );
   return geometry.fill
     ? { ...common, d: geometry.d, fill: color, stroke: 'none', strokeWidth: '0' }
     : { ...common, d: geometry.d, fill: 'none', stroke: color, strokeWidth: String(scaled.width) };
@@ -141,66 +186,100 @@ export function roughStrokeStyle(stroke: RoughStroke): RoughStrokeStyle {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 let svgCounter = 0;
 
+export interface RenderRoughOptions {
+  /** Rendu « de mesure » (détection de zones du pot de peinture) : ni filtre, ni opacité, ni fusion — seulement la forme des traits. */
+  plain?: boolean;
+  /** Seuls ces calques liés sont dessinés (indices), masquage compris ; absent = tous les visibles. */
+  only?: readonly number[];
+}
+
 /**
  * Reconstruit le contenu SVG d'un croquis : les calques liés (5 à 7) dans l'ordre (le dernier au-dessus),
- * chacun avec sa visibilité et son opacité ; la gomme masque les traits posés AVANT elle sur son calque, jamais
- * ceux d'après ni ceux des autres calques.
+ * chacun avec sa visibilité, son opacité et son mode de fusion ; la gomme masque les traits posés AVANT elle
+ * sur son calque, jamais ceux d'après ni ceux des autres calques. Un trait peut être coupé à une zone (`clip`).
  */
-export function renderRough(svg: SVGSVGElement, rough: RoughContent): void {
+export function renderRough(svg: SVGSVGElement, rough: RoughContent, options: RenderRoughOptions = {}): void {
   const doc = svg.ownerDocument;
   const { width, height } = rough;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.style.background = rough.background;
+  svg.style.background = options.plain ? 'transparent' : rough.background;
   svg.style.isolation = 'isolate'; // les fusions des calques liés restent entre eux, ce que fait déjà le calque croquis avec la scène
   while (svg.lastChild) svg.lastChild.remove();
 
   const prefix = `tmr${++svgCounter}`;
   const defs = doc.createElementNS(SVG_NS, 'defs');
-  const filters = new Map<RoughTexture, string>();
+  const filters = new Map<string, string>();
+  const clips = new Map<string, string>();
   const el = (name: string, attrs: Record<string, string> = {}) => {
     const node = doc.createElementNS(SVG_NS, name);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
     return node;
   };
-  const filterFor = (texture: RoughTexture): string | undefined => {
-    if (texture === 'none') return undefined;
-    const known = filters.get(texture);
+  /** Un filtre par combinaison (valeurs arrondies : quelques filtres au plus, quel que soit le nombre de traits). */
+  const filterFor = (grain: number, wash: number, blur: number): string | undefined => {
+    const g = Math.round(grain * 4) / 4;
+    const w = Math.round(wash * 4) / 4;
+    const b = blur < 0.3 ? 0 : Math.min(14, Math.round(blur * 2) / 2);
+    if (g === 0 && w === 0 && b === 0) return undefined;
+    const key = `${g}-${w}-${b}`;
+    const known = filters.get(key);
     if (known) return known;
-    const id = `${prefix}-${texture}`;
+    const id = `${prefix}-f${filters.size}`;
     // Région en coordonnées du croquis : sinon un trait parfaitement horizontal (boîte englobante sans hauteur) disparaîtrait.
     const f = el('filter', { id, filterUnits: 'userSpaceOnUse', x: '0', y: '0', width: String(width), height: String(height) });
-    if (texture === 'grain') {
+    let last = 'SourceGraphic';
+    if (w > 0) {
+      f.append(
+        el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.018', numOctaves: '3', seed: '7', result: 'wnoise' }),
+        el('feDisplacementMap', { in: last, in2: 'wnoise', scale: String(w * 28), xChannelSelector: 'R', yChannelSelector: 'G', result: 'wobble' }),
+      );
+      last = 'wobble';
+    }
+    if (b > 0) {
+      f.append(el('feGaussianBlur', { in: last, stdDeviation: String(b), result: 'blurred' }));
+      last = 'blurred';
+    }
+    if (g > 0) {
       f.append(
         el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.85', numOctaves: '2', seed: '3', result: 'noise' }),
-        el('feColorMatrix', { in: 'noise', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2.4 0 0 0 -0.55', result: 'grain' }),
-        el('feComposite', { in: 'SourceGraphic', in2: 'grain', operator: 'in' }),
+        el('feColorMatrix', { in: 'noise', type: 'matrix', values: `0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2.4 0 0 0 ${-(0.1 + g * 0.8)}`, result: 'grain' }),
+        el('feComposite', { in: last, in2: 'grain', operator: 'in' }),
       );
-    } else if (texture === 'wash') {
-      f.append(
-        el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.018', numOctaves: '3', seed: '7', result: 'noise' }),
-        el('feDisplacementMap', { in: 'SourceGraphic', in2: 'noise', scale: '14', xChannelSelector: 'R', yChannelSelector: 'G', result: 'wobble' }),
-        el('feGaussianBlur', { in: 'wobble', stdDeviation: '1.6' }),
-      );
-    } else {
-      f.append(el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: '4' }));
     }
     defs.appendChild(f);
-    filters.set(texture, id);
+    filters.set(key, id);
+    return id;
+  };
+  const clipFor = (d: string): string => {
+    const known = clips.get(d);
+    if (known) return known;
+    const id = `${prefix}-c${clips.size}`;
+    const clip = el('clipPath', { id });
+    clip.appendChild(el('path', { d, 'clip-rule': 'evenodd' }));
+    defs.appendChild(clip);
+    clips.set(d, id);
     return id;
   };
 
-  const makePath = (style: RoughStrokeStyle, color?: string) => {
+  /** Le tracé d'un trait, avec filtre et coupe à la zone ; `clip` l'enveloppe dans un groupe (un clip-path et un filtre ne se cumulent pas sur un même élément sans changer l'ordre d'application). */
+  const makePath = (style: RoughStrokeStyle, clip: string | undefined, color?: string): Element => {
     const path = el('path', { d: style.d });
     path.setAttribute('fill', style.fill);
+    if (style.region) path.setAttribute('fill-rule', 'evenodd');
     path.setAttribute('stroke', color ?? style.stroke);
     if (style.stroke !== 'none') {
       path.setAttribute('stroke-width', style.strokeWidth);
       path.setAttribute('stroke-linecap', style.linecap);
       path.setAttribute('stroke-linejoin', 'round');
     }
-    const filter = filterFor(style.texture);
-    if (filter) path.setAttribute('filter', `url(#${filter})`);
-    return path;
+    if (!options.plain) {
+      const filter = filterFor(style.grain, style.wash, style.blur);
+      if (filter) path.setAttribute('filter', `url(#${filter})`);
+    }
+    if (!clip) return path;
+    const group = el('g', { 'clip-path': `url(#${clipFor(clip)})` });
+    group.appendChild(path);
+    return group;
   };
 
   const sublayers = roughLayers(rough);
@@ -208,27 +287,32 @@ export function renderRough(svg: SVGSVGElement, rough: RoughContent): void {
   let maskCount = 0;
   for (let i = 0; i < sublayers.length; i++) {
     const sub = sublayers[i]!;
-    if (!sub.visible) continue;
+    if (options.only ? !options.only.includes(i) : !sub.visible) continue;
     const group = el('g', { 'data-rough-layer': String(i) });
-    if (sub.opacity < 1) group.setAttribute('opacity', String(sub.opacity));
-    const blend = blendModeCss(sub.blendMode);
-    if (blend) group.setAttribute('style', `mix-blend-mode:${blend}`);
+    if (!options.plain) {
+      if (sub.opacity < 1) group.setAttribute('opacity', String(sub.opacity));
+      const blend = blendModeCss(sub.blendMode);
+      if (blend) group.setAttribute('style', `mix-blend-mode:${blend}`);
+    }
     let nodes: Element[] = [];
     for (const stroke of rough.strokes) {
       if ((stroke.layer ?? 0) !== i) continue;
-      const style = roughStrokeStyle(stroke);
+      const style = roughStrokeStyle(stroke, rough.brushes);
       if (style.eraser) {
         const id = `${prefix}-m${maskCount++}`;
         const mask = el('mask', { id, maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: String(width), height: String(height) });
-        mask.append(el('rect', { x: '0', y: '0', width: String(width), height: String(height), fill: '#ffffff' }), makePath(style));
+        mask.append(el('rect', { x: '0', y: '0', width: String(width), height: String(height), fill: '#ffffff' }), makePath(style, stroke.clip));
         defs.appendChild(mask);
         const wrap = el('g', { mask: `url(#${id})` });
         wrap.append(...nodes);
         nodes = [wrap];
       } else {
-        const path = makePath(style);
-        if (style.opacity < 1) path.setAttribute('opacity', String(style.opacity));
-        if (style.multiply) path.setAttribute('style', 'mix-blend-mode:multiply');
+        const path = makePath(style, stroke.clip);
+        const target = path.tagName === 'g' ? (path.firstElementChild as Element) : path;
+        if (!options.plain) {
+          if (style.opacity < 1) target.setAttribute('opacity', String(style.opacity));
+          if (style.multiply) target.setAttribute('style', 'mix-blend-mode:multiply');
+        }
         nodes.push(path);
       }
     }

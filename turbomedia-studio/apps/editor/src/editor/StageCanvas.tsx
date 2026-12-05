@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
+  addRoughRegion,
   addRoughStroke,
+  resolveBrush,
+  roughLayers,
   canDeform,
   computeGroupProps,
   defaultRough,
@@ -28,9 +31,12 @@ import {
 import { isCapturableKind, SceneRenderer, scalePercentPath, type ClipPreview } from '@turbomedia/player';
 import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
-import { pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
+import { decimatePoints, pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
 import { loadComicFonts } from '../components/comicFonts';
-import { SketchToolbox } from './SketchToolbox';
+import { SketchToolbox, type BucketOptions, type SketchMode } from './SketchToolbox';
+import { SketchSelectionOverlay } from './SketchSelectionOverlay';
+import { floodRegion, loopsToPath, polygonPath, stabilize, traceLoops } from '../components/regionFill';
+import { rasterizeRough } from '../components/sketchRaster';
 
 import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
 import { notify, notifyError } from '../components/notify';
@@ -119,6 +125,10 @@ export function StageCanvas() {
   const [loupeActive, setLoupeActive] = useState(false);
   const [pathToolActive, setPathToolActive] = useState(false);
   const [roughToolActive, setRoughToolActive] = useState(false);
+  const [sketchMode, setSketchMode] = useState<SketchMode>('draw');
+  /** Sélection au lasso : chemin fermé en coordonnées du croquis ; coupe tout ce qui est peint ensuite. */
+  const [sketchSelection, setSketchSelection] = useState<string | null>(null);
+  const [bucket, setBucket] = useState<BucketOptions>({ tolerance: 40, gap: 3, source: 'sketch' });
   const [sketchToolbox, setSketchToolbox] = useState(() => localStorage.getItem(SKETCH_TOOLBOX_KEY) !== 'hidden');
   const toggleSketchToolbox = (open: boolean) => {
     setSketchToolbox(open);
@@ -281,8 +291,87 @@ export function StageCanvas() {
     const rough = layer.rough ?? defaultRough(project.stage);
     const s = effectiveState(layer);
     const stretch = (s.width * (s.scale || 1)) / Math.max(1, rough.width);
-    return { color: rough.color, width: rough.strokeWidth * stretch, ...(rough.tool ? { tool: rough.tool, ...(rough.brush ? { brush: rough.brush } : {}) } : {}) };
+    const smoothing = rough.tool ? resolveBrush(rough.tool, rough.brush, rough.brushes).smoothing : 0;
+    return {
+      color: rough.color,
+      width: rough.strokeWidth * stretch,
+      ...(rough.tool ? { tool: rough.tool, ...(rough.brush ? { brush: rough.brush } : {}), ...(rough.brushes ? { custom: rough.brushes } : {}) } : {}),
+      smoothing,
+    };
   };
+
+  /**
+   * Point de la scène → plan de travail du croquis (l'inverse du placement du calque : position, rotation,
+   * échelle). Pour un croquis plein cadre non transformé, c'est l'identité.
+   */
+  const toRoughPoint = (layer: Layer, p: Point): Point => {
+    const s = effectiveState(layer);
+    const rough = layer.rough ?? defaultRough(project.stage);
+    const l = toLayerLocal(s, p);
+    return { x: (l.x * rough.width) / Math.max(1, s.width), y: (l.y * rough.height) / Math.max(1, s.height) };
+  };
+
+  const [bucketBusy, setBucketBusy] = useState(false);
+  /**
+   * Pot de peinture : détecte la zone cliquée (murs = traits du calque lié actif, de tout le croquis, de la
+   * scène entière ou d'un calque du projet, selon le réglage), en trace le contour vectoriel et le pose en aplat
+   * sur le calque lié actif. Une zone ouverte (la peinture déborderait sur l'image) n'est pas peinte.
+   */
+  const fillWithBucket = async (e: ReactPointerEvent<HTMLDivElement>, layer: Layer) => {
+    if (bucketBusy) return;
+    const rough = layer.rough ?? defaultRough(project.stage);
+    const point = toStage(e);
+    const clip = sketchSelection ?? undefined;
+    setBucketBusy(true);
+    try {
+      let image: ImageData;
+      let seed: Point;
+      let back: (x: number, y: number) => Point;
+      if (bucket.source === 'sublayer' || bucket.source === 'sketch') {
+        const only = bucket.source === 'sublayer' ? [rough.activeLayer ?? 0] : roughLayers(rough).map((_, i) => i);
+        const sample = await rasterizeRough(rough, only);
+        const rp = toRoughPoint(layer, point);
+        image = sample.image;
+        seed = { x: rp.x * sample.scale, y: rp.y * sample.scale };
+        back = (x, y) => ({ x: x / sample.scale, y: y / sample.scale });
+      } else {
+        const renderer = rendererRef.current;
+        if (!renderer) return;
+        const sample = await renderer.sampleStage(bucket.source === 'scene' ? undefined : bucket.source);
+        image = sample.image;
+        seed = { x: point.x * sample.scale, y: point.y * sample.scale };
+        back = (x, y) => toRoughPoint(layer, { x: x / sample.scale, y: y / sample.scale });
+      }
+      const region = floodRegion(image, seed.x, seed.y, { tolerance: bucket.tolerance, gap: bucket.gap });
+      if (!region) return notify('Cliquez dans une zone, pas sur un trait ni hors de la scène.', 'error');
+      if (region.leaked) return notify('La zone n’est pas fermée : la peinture déborderait. Fermez le contour ou augmentez « Fermeture ».', 'error');
+      const loops = traceLoops(region.mask, image.width, image.height);
+      if (loops.length === 0) return notify('Zone trop petite pour être peinte.', 'error');
+      actions.updateLayer(layer.id, (l) => addRoughRegion(l, project.stage, loopsToPath(loops, back), { ...(clip ? { clip } : {}) }));
+    } catch (error) {
+      notifyError(error, 'Pot de peinture (contenu d’une autre origine sans autorisation CORS ?)');
+    } finally {
+      setBucketBusy(false);
+    }
+  };
+
+  /** Remplit (ou efface, sur le calque lié actif) la zone sélectionnée au lasso. */
+  const applySelection = (erase: boolean) => {
+    if (!selectedLayer || !sketchSelection) return;
+    actions.updateLayer(selectedLayer.id, (l) => addRoughRegion(l, project.stage, sketchSelection, { erase }));
+  };
+
+  // La sélection appartient à un croquis : elle disparaît avec lui (autre calque, outil désactivé) ou sur Échap.
+  useEffect(() => setSketchSelection(null), [selectedLayer?.id, roughToolActive]);
+  useEffect(() => {
+    if (!sketchSelection) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.tagName?.match(/^(INPUT|TEXTAREA|SELECT)$/);
+      if (e.key === 'Escape' && !typing) setSketchSelection(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sketchSelection]);
 
   /** Démarre un geste continu ; l'état d'origine n'est mémorisé dans l'historique qu'au premier mouvement. */
   const gesture = (e: ReactPointerEvent, apply: (dx: number, dy: number, ev: PointerEvent) => void) => {
@@ -477,11 +566,25 @@ export function StageCanvas() {
           notify('L’outil croquis ne dessine que sur un calque « Croquis »', 'error');
           return;
         }
-        startFreehandDraw(
-          e,
-          (d, widths) => actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, d, widths)),
-          roughDraftStyle(selectedLayer),
-        );
+        if (sketchMode === 'bucket') void fillWithBucket(e, selectedLayer);
+        else if (sketchMode === 'lasso') {
+          startFreehandDraw(e, (_d, _w, points) => {
+            const polygon = decimatePoints(points.map((p) => toRoughPoint(selectedLayer, p)), 3);
+            if (polygon.length >= 3) setSketchSelection(polygonPath(polygon));
+          });
+        } else {
+          const smoothing = roughDraftStyle(selectedLayer).smoothing ?? 0;
+          const clip = sketchSelection ?? undefined;
+          startFreehandDraw(
+            e,
+            (_d, _w, points) => {
+              // Même chaîne que l'aperçu : stabilisation du geste, puis passage au plan de travail du croquis.
+              const mapped = stabilize(points, smoothing).map((p) => ({ ...toRoughPoint(selectedLayer, p), ...(p.pressure !== undefined ? { pressure: p.pressure } : {}) }));
+              actions.updateLayer(selectedLayer.id, (l) => addRoughStroke(l, project.stage, pointsToSmoothPath(mapped), pointsToWidths(mapped), { ...(clip ? { clip } : {}) }));
+            },
+            roughDraftStyle(selectedLayer),
+          );
+        }
       } else if (pathToolActive) {
         startFreehandDraw(e, (d) => actions.updateLayer(selectedLayer.id, (l) => setMotionPath(l, d)));
       } else if (cropToolActive) {
@@ -720,8 +823,23 @@ export function StageCanvas() {
             </svg>
           )}
           {roughToolActive && sketchToolbox && selectedLayer?.kind === 'rough' && (
-            <SketchToolbox layer={selectedLayer} stage={project.stage} update={(fn) => actions.updateLayer(selectedLayer.id, fn)} onClose={() => toggleSketchToolbox(false)} />
+            <SketchToolbox
+              layer={selectedLayer}
+              stage={project.stage}
+              update={(fn) => actions.updateLayer(selectedLayer.id, fn)}
+              mode={sketchMode}
+              onModeChange={setSketchMode}
+              bucket={bucket}
+              onBucketChange={setBucket}
+              referenceLayers={sequence.layers.filter((l) => isCapturableKind(l.kind)).map((l) => ({ id: l.id, name: l.name || l.kind }))}
+              hasSelection={sketchSelection !== null}
+              onSelectionFill={() => applySelection(false)}
+              onSelectionErase={() => applySelection(true)}
+              onSelectionClear={() => setSketchSelection(null)}
+              onClose={() => toggleSketchToolbox(false)}
+            />
           )}
+          {roughToolActive && sketchSelection && selectedLayer?.kind === 'rough' && <SketchSelectionOverlay layer={selectedLayer} d={sketchSelection} zoom={zoom} />}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
           {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
           <WarpOverlay zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />

@@ -58,3 +58,16 @@ describe('roughDraftAttributes — pinceaux', () => {
     expect(roughDraftAttributes(mouse, { color: '#000', width: 4, tool: 'ink', brush: 'marker' }).linecap).toBe('square');
   });
 });
+
+describe('roughDraftAttributes — stabilisation et pinceaux personnalisés', () => {
+  const shaky = Array.from({ length: 21 }, (_, i) => ({ x: i * 10, y: i % 2 === 0 ? 0 : 12 }));
+  it('la stabilisation change l’aperçu comme le trait validé (même lissage)', () => {
+    expect(roughDraftAttributes(shaky, { color: '#000', width: 4, smoothing: 1 }).d).not.toBe(roughDraftAttributes(shaky, { color: '#000', width: 4 }).d);
+  });
+
+  it('un pinceau personnalisé donne son épaisseur et son opacité', () => {
+    const custom = [{ id: 'custom-a', name: 'A', tool: 'ink' as const, params: { widthScale: 3, opacity: 0.5, cap: 'butt' as const, hardness: 1, grain: 0, wash: 0, pressure: 0, taperStart: 0, taperEnd: 0, smoothing: 0, nibAngle: 0, nibRoundness: 1, multiply: false } }];
+    const attrs = roughDraftAttributes(mouse, { color: '#000', width: 4, tool: 'ink', brush: 'custom-a', custom });
+    expect(attrs).toMatchObject({ strokeWidth: '12', opacity: 0.5, linecap: 'butt' });
+  });
+});
