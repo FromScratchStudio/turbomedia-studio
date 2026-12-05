@@ -1,3 +1,4 @@
+import { ROUGH_MAX_LAYERS, ROUGH_MIN_LAYERS } from './roughBrushes';
 import { createId } from './ids';
 import {
   ASSETS_DIR,
@@ -16,6 +17,7 @@ import {
   type PanelContent,
   type Project,
   type RoughContent,
+  type RoughSublayer,
   type Sequence,
   type Shape,
   type Stage,
@@ -206,6 +208,19 @@ export function createTextLayer(stage: Stage, timing: LayerTiming): Layer {
   layer.text = { ...DEFAULT_TEXT };
   layer.props = { ...layer.props, x: Math.round((stage.width - width) / 2), y: Math.round((stage.height - height) / 2), width, height };
   return layer;
+}
+
+export const DEFAULT_ROUGH_LAYER_NAMES = ['Esquisse', 'Crayon', 'Encre', 'Couleur', 'Détails'] as const;
+
+export const defaultRoughLayerName = (i: number): string => DEFAULT_ROUGH_LAYER_NAMES[i] ?? `Calque ${i + 1}`;
+
+/**
+ * Les calques liés d'un croquis : valeurs enregistrées, complétées par les valeurs par défaut. Leur nombre
+ * est celui des calques enregistrés, borné entre `ROUGH_MIN_LAYERS` et `ROUGH_MAX_LAYERS`.
+ */
+export function roughLayers(rough: Pick<RoughContent, 'layers'>): RoughSublayer[] {
+  const count = Math.max(ROUGH_MIN_LAYERS, Math.min(ROUGH_MAX_LAYERS, rough.layers?.length ?? 0));
+  return Array.from({ length: count }, (_, i) => ({ name: defaultRoughLayerName(i), visible: true, opacity: 1, ...rough.layers?.[i] }));
 }
 
 /** Croquis vide, plein cadre : `width`/`height` fixent le plan de travail d'origine du dessin. */

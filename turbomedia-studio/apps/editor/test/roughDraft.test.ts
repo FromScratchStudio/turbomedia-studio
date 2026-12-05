@@ -13,14 +13,14 @@ const pen = mouse.map((p, i) => ({ ...p, pressure: [0.3, 0.9, 0.5][i]! }));
 describe('roughDraftAttributes — aperçu en temps réel du trait de croquis', () => {
   it('trace à la souris : trait central dans la couleur et l’épaisseur choisies', () => {
     const attrs = roughDraftAttributes(mouse, { color: '#e63946', width: 7 });
-    expect(attrs).toEqual({ d: pointsToSmoothPath(mouse), fill: 'none', stroke: '#e63946', strokeWidth: '7' });
+    expect(attrs).toMatchObject({ d: pointsToSmoothPath(mouse), fill: 'none', stroke: '#e63946', strokeWidth: '7', linecap: 'round', opacity: 1 });
   });
 
   it('trace au stylet : ruban rempli de la couleur choisie, identique au trait qui sera rendu', () => {
     const attrs = roughDraftAttributes(pen, { color: '#1d3557', width: 12 });
     const final = roughStrokeGeometry({ d: pointsToSmoothPath(pen), color: '#1d3557', width: 12, widths: pointsToWidths(pen)! });
     expect(final.fill).toBe(true);
-    expect(attrs).toEqual({ d: final.d, fill: '#1d3557', stroke: 'none', strokeWidth: '0' });
+    expect(attrs).toMatchObject({ d: final.d, fill: '#1d3557', stroke: 'none', strokeWidth: '0' });
   });
 
   it('suit la couleur du croquis : deux couleurs différentes donnent deux aperçus différents', () => {
@@ -30,5 +30,31 @@ describe('roughDraftAttributes — aperçu en temps réel du trait de croquis', 
 
   it('sans point : aperçu vide', () => {
     expect(roughDraftAttributes([], { color: '#fff', width: 4 }).d).toBe('');
+  });
+});
+
+describe('roughDraftAttributes — pinceaux', () => {
+  it('aquarelle : large, translucide, multiplié ; identique au style du trait validé', () => {
+    const attrs = roughDraftAttributes(mouse, { color: '#2a9d8f', width: 4, tool: 'watercolor', brush: 'wash' });
+    expect(attrs.opacity).toBeLessThan(0.5);
+    expect(attrs.multiply).toBe(true);
+    expect(Number(attrs.strokeWidth)).toBeGreaterThan(4);
+  });
+
+  it('aplat : contour refermé et rempli de la couleur', () => {
+    const attrs = roughDraftAttributes(mouse, { color: '#f4a261', width: 4, tool: 'paint' });
+    expect(attrs.d.trim().endsWith('Z')).toBe(true);
+    expect(attrs.fill).toBe('#f4a261');
+    expect(attrs.stroke).toBe('none');
+  });
+
+  it('gomme : aperçu rouge translucide (elle ne dessine rien)', () => {
+    const attrs = roughDraftAttributes(mouse, { color: '#000000', width: 10, tool: 'eraser' });
+    expect(attrs.stroke).toBe('#e63946');
+    expect(attrs.opacity).toBeLessThan(1);
+  });
+
+  it('feutre : bouts carrés', () => {
+    expect(roughDraftAttributes(mouse, { color: '#000', width: 4, tool: 'ink', brush: 'marker' }).linecap).toBe('square');
   });
 });

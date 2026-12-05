@@ -1,4 +1,5 @@
-import type { RoughStroke } from '@turbomedia/core';
+import { blendModeCss } from './blend';
+import { resolveBrush, roughLayers, type RoughContent, type RoughStroke, type RoughTexture } from '@turbomedia/core';
 
 interface Vec {
   x: number;
@@ -93,4 +94,147 @@ export function roughStrokeGeometry(stroke: RoughStroke): RoughStrokeGeometry {
   for (let i = right.length - 1; i >= 0; i--) d += ` L${fmt(right[i]!.x)},${fmt(right[i]!.y)}`;
   d += ' Z';
   return { d, fill: true };
+}
+
+export interface RoughStrokeStyle {
+  d: string;
+  fill: string;
+  stroke: string;
+  strokeWidth: string;
+  linecap: 'round' | 'butt' | 'square';
+  opacity: number;
+  texture: RoughTexture;
+  /** Se multiplie aux traits sous-jacents (aquarelle). */
+  multiply: boolean;
+  /** Trait de gomme : sert à masquer les traits précédents du même calque lié, il ne se dessine pas. */
+  eraser: boolean;
+}
+
+/**
+ * Aspect complet d'un trait : géométrie (centrale, ruban à pression, ou contour fermé rempli pour
+ * l'aplat), couleur, épaisseur et réglages du pinceau. Un trait sans outil (projets antérieurs aux
+ * pinceaux) garde exactement son rendu d'origine. Utilisé par le lecteur ET par l'aperçu en direct
+ * de l'éditeur, pour que ce qu'on voit en dessinant soit ce qui sera rendu.
+ */
+export function roughStrokeStyle(stroke: RoughStroke): RoughStrokeStyle {
+  const tool = stroke.tool;
+  const brush = tool ? resolveBrush(tool, stroke.brush) : undefined;
+  const scaled: RoughStroke = brush ? { ...stroke, width: stroke.width * brush.widthScale } : stroke;
+  const common = {
+    linecap: brush?.cap ?? 'round',
+    opacity: brush?.opacity ?? 1,
+    texture: brush?.texture ?? 'none',
+    multiply: brush?.multiply ?? false,
+    eraser: tool === 'eraser',
+  } as const;
+  const color = tool === 'eraser' ? '#000000' : stroke.color;
+  if (tool === 'paint') {
+    // Aplat : le tracé se referme sur lui-même et se remplit.
+    return { ...common, d: `${stroke.d} Z`, fill: color, stroke: 'none', strokeWidth: '0' };
+  }
+  const geometry = roughStrokeGeometry(scaled);
+  return geometry.fill
+    ? { ...common, d: geometry.d, fill: color, stroke: 'none', strokeWidth: '0' }
+    : { ...common, d: geometry.d, fill: 'none', stroke: color, strokeWidth: String(scaled.width) };
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let svgCounter = 0;
+
+/**
+ * Reconstruit le contenu SVG d'un croquis : les calques liés (5 à 7) dans l'ordre (le dernier au-dessus),
+ * chacun avec sa visibilité et son opacité ; la gomme masque les traits posés AVANT elle sur son calque, jamais
+ * ceux d'après ni ceux des autres calques.
+ */
+export function renderRough(svg: SVGSVGElement, rough: RoughContent): void {
+  const doc = svg.ownerDocument;
+  const { width, height } = rough;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.style.background = rough.background;
+  svg.style.isolation = 'isolate'; // les fusions des calques liés restent entre eux, ce que fait déjà le calque croquis avec la scène
+  while (svg.lastChild) svg.lastChild.remove();
+
+  const prefix = `tmr${++svgCounter}`;
+  const defs = doc.createElementNS(SVG_NS, 'defs');
+  const filters = new Map<RoughTexture, string>();
+  const el = (name: string, attrs: Record<string, string> = {}) => {
+    const node = doc.createElementNS(SVG_NS, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  };
+  const filterFor = (texture: RoughTexture): string | undefined => {
+    if (texture === 'none') return undefined;
+    const known = filters.get(texture);
+    if (known) return known;
+    const id = `${prefix}-${texture}`;
+    // Région en coordonnées du croquis : sinon un trait parfaitement horizontal (boîte englobante sans hauteur) disparaîtrait.
+    const f = el('filter', { id, filterUnits: 'userSpaceOnUse', x: '0', y: '0', width: String(width), height: String(height) });
+    if (texture === 'grain') {
+      f.append(
+        el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.85', numOctaves: '2', seed: '3', result: 'noise' }),
+        el('feColorMatrix', { in: 'noise', type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2.4 0 0 0 -0.55', result: 'grain' }),
+        el('feComposite', { in: 'SourceGraphic', in2: 'grain', operator: 'in' }),
+      );
+    } else if (texture === 'wash') {
+      f.append(
+        el('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.018', numOctaves: '3', seed: '7', result: 'noise' }),
+        el('feDisplacementMap', { in: 'SourceGraphic', in2: 'noise', scale: '14', xChannelSelector: 'R', yChannelSelector: 'G', result: 'wobble' }),
+        el('feGaussianBlur', { in: 'wobble', stdDeviation: '1.6' }),
+      );
+    } else {
+      f.append(el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: '4' }));
+    }
+    defs.appendChild(f);
+    filters.set(texture, id);
+    return id;
+  };
+
+  const makePath = (style: RoughStrokeStyle, color?: string) => {
+    const path = el('path', { d: style.d });
+    path.setAttribute('fill', style.fill);
+    path.setAttribute('stroke', color ?? style.stroke);
+    if (style.stroke !== 'none') {
+      path.setAttribute('stroke-width', style.strokeWidth);
+      path.setAttribute('stroke-linecap', style.linecap);
+      path.setAttribute('stroke-linejoin', 'round');
+    }
+    const filter = filterFor(style.texture);
+    if (filter) path.setAttribute('filter', `url(#${filter})`);
+    return path;
+  };
+
+  const sublayers = roughLayers(rough);
+  const groups: Element[] = [];
+  let maskCount = 0;
+  for (let i = 0; i < sublayers.length; i++) {
+    const sub = sublayers[i]!;
+    if (!sub.visible) continue;
+    const group = el('g', { 'data-rough-layer': String(i) });
+    if (sub.opacity < 1) group.setAttribute('opacity', String(sub.opacity));
+    const blend = blendModeCss(sub.blendMode);
+    if (blend) group.setAttribute('style', `mix-blend-mode:${blend}`);
+    let nodes: Element[] = [];
+    for (const stroke of rough.strokes) {
+      if ((stroke.layer ?? 0) !== i) continue;
+      const style = roughStrokeStyle(stroke);
+      if (style.eraser) {
+        const id = `${prefix}-m${maskCount++}`;
+        const mask = el('mask', { id, maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: String(width), height: String(height) });
+        mask.append(el('rect', { x: '0', y: '0', width: String(width), height: String(height), fill: '#ffffff' }), makePath(style));
+        defs.appendChild(mask);
+        const wrap = el('g', { mask: `url(#${id})` });
+        wrap.append(...nodes);
+        nodes = [wrap];
+      } else {
+        const path = makePath(style);
+        if (style.opacity < 1) path.setAttribute('opacity', String(style.opacity));
+        if (style.multiply) path.setAttribute('style', 'mix-blend-mode:multiply');
+        nodes.push(path);
+      }
+    }
+    group.append(...nodes);
+    groups.push(group);
+  }
+  if (defs.childNodes.length > 0) svg.appendChild(defs);
+  svg.append(...groups);
 }
