@@ -1,6 +1,7 @@
 import { ASSETS_DIR, createId, PROJECT_FILE, type Project } from '@turbomedia/core';
 import { projectStore } from './idb';
 import {
+  readCoverBlob,
   readProjectDocument,
   serializeProject,
   type FolderTarget,
@@ -161,6 +162,13 @@ export class BrowserBackend implements StorageBackend {
     await ensurePermission(stored.handle);
     const files = new TrackedFiles(new HandleProjectFiles(stored.handle), stored);
     return { ref: toRef(stored), files, project: await readProjectDocument(files) };
+  }
+
+  async loadCover(ref: ProjectRef): Promise<Blob | undefined> {
+    const stored = await projectStore.get<StoredProject>(ref.id);
+    // Pas de demande de permission ici (pas de geste utilisateur à l'accueil) : sans accès déjà accordé, pas de vignette.
+    if (!stored || (await stored.handle.queryPermission?.({ mode: 'readwrite' })) !== 'granted') return undefined;
+    return readCoverBlob(new HandleProjectFiles(stored.handle));
   }
 
   async forgetProject(ref: ProjectRef): Promise<void> {

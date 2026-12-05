@@ -41,6 +41,28 @@ export interface StorageBackend {
   importProject(target: FolderTarget): Promise<ProjectRef>;
   openProject(ref: ProjectRef): Promise<OpenedProject>;
   forgetProject(ref: ProjectRef): Promise<void>;
+  /**
+   * Image de couverture du projet pour la vignette de l'accueil (sans ouvrir le projet). `undefined` si le
+   * projet n'a pas de couverture ou si elle n'est pas lisible sans interaction (ex. permission du dossier à redemander).
+   */
+  loadCover(ref: ProjectRef): Promise<Blob | undefined>;
+}
+
+/** Asset de couverture d'un projet : sa couverture, sinon celle de la première séquence qui en a une. */
+export function coverAssetPath(project: Project): string | undefined {
+  const id = project.cover?.assetId ?? project.sequences.find((s) => s.cover)?.cover?.assetId;
+  const asset = project.assets.find((a) => a.id === id);
+  return asset && asset.type === 'image' && !/^(https?:)?\/\//i.test(asset.src) ? asset.src : undefined;
+}
+
+/** Lit la couverture d'un projet ; toute erreur (fichier absent, illisible) donne `undefined` : une vignette ne doit jamais bloquer l'accueil. */
+export async function readCoverBlob(files: ProjectFiles): Promise<Blob | undefined> {
+  try {
+    const path = coverAssetPath(await readProjectDocument(files));
+    return path ? await files.readBlob(path) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function readProjectDocument(files: ProjectFiles): Promise<Project> {
