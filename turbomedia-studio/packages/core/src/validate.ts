@@ -18,7 +18,7 @@ import { MIN_BONE_LENGTH } from './deform/rig';
 import { orderBones } from './deform/skeleton';
 import { DEFAULT_CLIP_BLEND, DEFAULT_CLIP_DURATION, MAX_CLIP_SPEED, MIN_CLIP_SPEED } from './deform/animate';
 import { channelExists, type ChannelHost } from './deform/channels';
-import { isRoughBlendMode, isRoughTool, resolveBrush, ROUGH_MAX_LAYERS } from './roughBrushes';
+import { isRoughBlendMode, isRoughTool, normalizeBrushParams, resolveBrush, ROUGH_MAX_LAYERS, type RoughCustomBrush } from './roughBrushes';
 import { layersBox } from './group';
 import { requiredFormatVersion } from './version';
 import { normalizeShots } from './shots';
@@ -340,8 +340,13 @@ function parseRoughStroke(item: unknown, path: string, fallback: RoughContent): 
   if (isRoughTool(tool)) {
     stroke.tool = tool;
     const brush = r.raw('brush');
-    if (typeof brush === 'string') stroke.brush = resolveBrush(tool, brush).id;
+    if (typeof brush === 'string') stroke.brush = brush; // résolu au rendu : un pinceau personnalisé n'est pas connu d'ici
+    const params = r.raw('params');
+    if (params && typeof params === 'object') stroke.params = normalizeBrushParams(params as Record<string, never>);
   }
+  const clip = r.raw('clip');
+  if (typeof clip === 'string' && clip) stroke.clip = clip;
+  if (r.raw('region') === true) stroke.region = true;
   const layerIndex = r.raw('layer');
   if (typeof layerIndex === 'number' && Number.isFinite(layerIndex)) stroke.layer = Math.max(0, Math.min(ROUGH_MAX_LAYERS - 1, Math.round(layerIndex)));
   const widths = r.raw('widths');
@@ -368,11 +373,21 @@ function parseRough(r: Reader | undefined, stage: Stage): RoughContent {
 /** Outil/pinceau/calque actifs et calques liés : tout est facultatif, une valeur invalide est simplement ignorée. */
 function parseRoughChoices(r: Reader): Partial<RoughContent> {
   const out: Partial<RoughContent> = {};
+  const rawBrushes = r.raw('brushes');
+  if (Array.isArray(rawBrushes)) {
+    const brushes: RoughCustomBrush[] = [];
+    for (const item of rawBrushes) {
+      const b = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      if (typeof b.id !== 'string' || !b.id.startsWith('custom-') || !isRoughTool(b.tool) || brushes.some((x) => x.id === b.id)) continue;
+      brushes.push({ id: b.id, name: typeof b.name === 'string' && b.name.trim() ? b.name : 'Pinceau', tool: b.tool, params: normalizeBrushParams(b.params as Record<string, never>) });
+    }
+    if (brushes.length > 0) out.brushes = brushes.slice(0, 40);
+  }
   const tool = r.raw('tool');
   if (isRoughTool(tool)) {
     out.tool = tool;
     const brush = r.raw('brush');
-    if (typeof brush === 'string') out.brush = resolveBrush(tool, brush).id;
+    if (typeof brush === 'string') out.brush = resolveBrush(tool, brush, out.brushes).id;
   }
   const active = r.raw('activeLayer');
   if (typeof active === 'number' && Number.isFinite(active)) out.activeLayer = Math.max(0, Math.min(ROUGH_MAX_LAYERS - 1, Math.round(active)));

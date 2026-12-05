@@ -710,6 +710,24 @@ export class SceneRenderer {
   }
 
   /**
+   * Pixels de la scène (ou d'un seul calque, isolé des autres, si `onlyLayerId`) à l'instant courant, ramenés à
+   * `maxSide` px sur leur plus grand côté : de quoi détecter des zones (pot de peinture) sans manipuler une
+   * image pleine résolution. `scale` = rapport pixels échantillonnés / pixels de la scène. Même technique et
+   * mêmes limites que `captureStage` (média d'une autre origine sans CORS : la lecture des pixels échoue).
+   */
+  async sampleStage(onlyLayerId?: string, maxSide = 1024): Promise<{ image: ImageData; scale: number }> {
+    const full = await this.rasterizeStage(onlyLayerId);
+    const scale = Math.min(1, maxSide / Math.max(full.width, full.height));
+    const canvas = this.stage.ownerDocument.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(full.width * scale));
+    canvas.height = Math.max(1, Math.round(full.height * scale));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('Contexte canevas 2D indisponible');
+    ctx.drawImage(full, 0, 0, canvas.width, canvas.height);
+    return { image: ctx.getImageData(0, 0, canvas.width, canvas.height), scale };
+  }
+
+  /**
    * Capture UN SEUL calque, isolé des autres (masqués dans le clone rasterisé — voir `rasterizeStage`),
    * cadré sur sa zone visible à l'instant `t` (réduite par son recadrage/masque, voir
    * `layerCaptureBounds`) plutôt que sur tout son cadre. `null` si le calque est introuvable, inactif

@@ -2,7 +2,7 @@ export { SceneRenderer, type AssetUrlResolver, type ClipPreview, type LayerClipE
 export { DeformSurface, DEFORM_BACKENDS, WebGLMeshRasterizer, shelfLayout, drawMeshCanvas2D, triangleAffine, type DeformBackend, type DeformRenderPath, type DeformStats } from './deform';
 export { FULL_RECT_SHAPE, shapeClipPath, shapeVertices } from './shape';
 export { panelGeometry, scalePercentPath, type PanelGeometry } from './panel';
-export { renderRough, roughStrokeGeometry, roughStrokeStyle, type RoughStrokeGeometry, type RoughStrokeStyle } from './rough';
+export { renderRough, roughStrokeGeometry, roughStrokeStyle, type RenderRoughOptions, type RoughShape, type RoughStrokeGeometry, type RoughStrokeStyle } from './rough';
 export { HINOIA_LOGO_DATA_URI } from './brand';
 export { COMIC_FONT_FAMILIES, EMBEDDED_FONT_ID_PREFIX, fontStackFamilies, isEmbeddedComicFont, usedComicFamilies } from './comicFontFamilies';
 export { ASSET_TIMEOUT_MS, criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, MEDIA_PRELOAD_TIMEOUT_MS, IMAGE_CONCURRENCY, type CriticalAsset } from './preload';

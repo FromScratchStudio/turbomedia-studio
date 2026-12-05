@@ -565,3 +565,24 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .sketch-toolbox__layer-actions button { flex: 1; padding: 3px 4px; }
 .sketch-toolbox__layers { max-height: 190px; overflow-y: auto; }
 .sketch-toolbox__row select { min-width: 0; }
+
+/* ─── Croquis : lasso, pot de peinture, éditeur de pinceau ───────────────── */
+.sketch-toolbox { max-height: calc(100% - 16px); overflow-y: auto; }
+.sketch-toolbox__modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.sketch-toolbox__modes button { padding: 4px 2px; white-space: nowrap; }
+.sketch-toolbox__modes button.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.sketch-toolbox__selection { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px dashed var(--accent); border-radius: 6px; }
+.sketch-toolbox__selection strong { flex: 1; font-size: 11px; }
+.sketch-toolbox__selection button { padding: 2px 6px; }
+.sketch-toolbox__bucket { display: flex; flex-direction: column; gap: 4px; }
+.sketch-toolbox__tools--off { opacity: 0.55; }
+.sketch-toolbox__brush-editor summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+.brush-editor { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.brush-editor__preview { background: repeating-conic-gradient(var(--bg-input) 0% 25%, var(--bg-panel) 0% 50%) 50% / 12px 12px; border-radius: 6px; border: 1px solid var(--border); }
+.brush-editor__slider { display: grid; grid-template-columns: 92px 1fr 40px; align-items: center; gap: 6px; }
+.brush-editor__slider input { min-width: 0; }
+.brush-editor__slider output { text-align: right; color: var(--text-muted); font-size: 11px; }
+.sketch-selection { position: absolute; left: 0; top: 0; transform-origin: 50% 50%; pointer-events: none; }
+.sketch-selection__fill { fill: var(--accent); fill-opacity: 0.1; stroke: none; }
+.sketch-selection__ants { fill: none; stroke: #fff; stroke-width: 1.5; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; animation: sketch-ants 0.8s linear infinite; filter: drop-shadow(0 0 1px #000); }
+@keyframes sketch-ants { to { stroke-dashoffset: -11; } }

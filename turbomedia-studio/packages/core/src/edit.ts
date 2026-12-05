@@ -12,7 +12,7 @@ import {
   shiftTracks,
   upsertKeyframe,
 } from './animation';
-import { defaultBrushFor, resolveBrush, ROUGH_MAX_LAYERS, ROUGH_MIN_LAYERS, type RoughTool } from './roughBrushes';
+import { defaultBrushFor, isCustomBrushId, normalizeBrushParams, resolveBrush, brushParams, type RoughBrushParams, type RoughCustomBrush, ROUGH_MAX_LAYERS, ROUGH_MIN_LAYERS, type RoughTool } from './roughBrushes';
 import { createGroup, createSequence, defaultBorder, defaultMask, defaultPanel, defaultRough, defaultShape, DEFAULT_AUDIO_EFFECTS, defaultRoughLayerName, roughLayers } from './factory';
 import { bakeGroupIntoLayer, groupTimeRange, layersBox } from './group';
 import { moveDeformKeyframesAt, removeDeformKeyframesAt, setDeformKeyframesEaseAt, shiftDeformTracks, withEase } from './deform/animate';
@@ -248,16 +248,41 @@ export function updateRough(layer: Layer, stage: Stage, fn: (rough: RoughContent
  * croquis (`color`/`strokeWidth`) figées sur ce trait — les changer par la suite n'affectera que
  * les prochains traits. `widths` : facteurs de pression par point (stylet uniquement).
  */
-export function addRoughStroke(layer: Layer, stage: Stage, d: string, widths?: number[]): Layer {
+export function addRoughStroke(layer: Layer, stage: Stage, d: string, widths?: number[], options: { clip?: string } = {}): Layer {
   return updateRough(layer, stage, (r) => {
     const tool = r.tool ?? 'pencil';
     const stroke: RoughStroke = { d, color: r.color, width: r.strokeWidth, ...(widths && tool !== 'paint' ? { widths } : {}) };
     // Les croquis d'avant les pinceaux (aucun outil choisi) gardent leur trait d'origine : on n'étiquette que les choix explicites.
     if (r.tool || r.brush || r.activeLayer) {
       stroke.tool = tool;
-      stroke.brush = resolveBrush(tool, r.brush).id;
+      const brush = resolveBrush(tool, r.brush, r.brushes);
+      stroke.brush = brush.id;
+      if (isCustomBrushId(brush.id)) stroke.params = brushParams(brush);
       stroke.layer = clampRoughLayer(r.activeLayer ?? 0, roughLayers(r).length);
     }
+    if (options.clip) stroke.clip = options.clip;
+    return { ...r, strokes: [...r.strokes, stroke] };
+  });
+}
+
+/**
+ * Ajoute une ZONE fermée (`d` = un ou plusieurs contours) au calque lié actif : remplie de la couleur courante
+ * (aplat — pot de peinture, sélection) ou, avec `erase`, effacée de ce calque. `clip` : sélection active.
+ */
+export function addRoughRegion(layer: Layer, stage: Stage, d: string, options: { erase?: boolean; clip?: string } = {}): Layer {
+  return updateRough(layer, stage, (r) => {
+    const tool: RoughTool = options.erase ? 'eraser' : 'paint';
+    const brush = resolveBrush(tool, undefined);
+    const stroke: RoughStroke = {
+      d,
+      color: r.color,
+      width: r.strokeWidth,
+      tool,
+      brush: brush.id,
+      layer: clampRoughLayer(r.activeLayer ?? 0, roughLayers(r).length),
+      region: true,
+    };
+    if (options.clip) stroke.clip = options.clip;
     return { ...r, strokes: [...r.strokes, stroke] };
   });
 }
@@ -271,7 +296,33 @@ export function setRoughTool(layer: Layer, stage: Stage, tool: RoughTool): Layer
 
 /** Pinceau des prochains traits (ignoré s'il n'appartient pas à l'outil courant). */
 export function setRoughBrush(layer: Layer, stage: Stage, brushId: string): Layer {
-  return updateRough(layer, stage, (r) => ({ ...r, brush: resolveBrush(r.tool ?? 'pencil', brushId).id }));
+  return updateRough(layer, stage, (r) => ({ ...r, brush: resolveBrush(r.tool ?? 'pencil', brushId, r.brushes).id }));
+}
+
+/**
+ * Enregistre un pinceau personnalisé (nouveau si `id` est absent) et le sélectionne. Les traits déjà posés
+ * avec un pinceau personnalisé gardent leurs réglages d'origine.
+ */
+export function saveRoughBrush(layer: Layer, stage: Stage, brush: { id?: string; name: string; tool: RoughTool; params: Partial<RoughBrushParams> }): Layer {
+  return updateRough(layer, stage, (r) => {
+    const id = brush.id && isCustomBrushId(brush.id) ? brush.id : `custom-${createId().slice(0, 8)}`;
+    const entry: RoughCustomBrush = { id, name: brush.name.trim() || 'Pinceau', tool: brush.tool, params: normalizeBrushParams(brush.params) };
+    const others = (r.brushes ?? []).filter((b) => b.id !== id);
+    const known = (r.brushes ?? []).some((b) => b.id === id);
+    const brushes = known ? (r.brushes ?? []).map((b) => (b.id === id ? entry : b)) : [...others, entry];
+    return { ...r, brushes, tool: brush.tool, brush: id };
+  });
+}
+
+/** Supprime un pinceau personnalisé ; si c'était le pinceau actif, retour au pinceau par défaut de l'outil. */
+export function deleteRoughBrush(layer: Layer, stage: Stage, brushId: string): Layer {
+  return updateRough(layer, stage, (r) => {
+    const brushes = (r.brushes ?? []).filter((b) => b.id !== brushId);
+    const next: RoughContent = { ...r, brushes };
+    if (r.brush === brushId) next.brush = defaultBrushFor(r.tool ?? 'pencil').id;
+    if (brushes.length === 0) delete next.brushes;
+    return next;
+  });
 }
 
 /** Calque lié sur lequel dessiner. */
