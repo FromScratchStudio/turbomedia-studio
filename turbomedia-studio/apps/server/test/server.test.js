@@ -83,6 +83,11 @@ describe('API du serveur local', () => {
     expect(put.status).toBe(204);
     expect(await readFile(path.join(dir, 'assets', 'note 1.txt'), 'utf8')).toBe('0123456789');
 
+    const listing = await fetch(`${base}/api/projects/${ref.id}/file-list`, { headers: client });
+    expect(listing.status).toBe(200);
+    expect(await listing.json()).toEqual(['assets/note 1.txt', 'project.turbomedia.json']);
+    expect((await fetch(`${base}/api/projects/${ref.id}/file-list`)).status).toBe(403); // protégée : pas de lecture depuis une page tierce
+
     const partial = await fetch(`${base}/api/projects/${ref.id}/files/assets/note%201.txt`, { headers: { range: 'bytes=2-4' } });
     expect(partial.status).toBe(206);
     expect(await partial.text()).toBe('234');

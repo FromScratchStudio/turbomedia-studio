@@ -2,7 +2,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ASSETS_DIR, CLIENT_HEADER, PROJECT_FILE } from './constants.js';
-import { deleteFile, sendFile, writeStreamAtomic } from './files.js';
+import { deleteFile, listFilesRecursive, sendFile, writeStreamAtomic } from './files.js';
 import { createFolder, homeFolder, listFolders } from './folders.js';
 import { HttpError, readJsonBody, sendError, sendJson } from './http.js';
 import { requireAbsoluteDir, resolveInside } from './paths.js';
@@ -105,6 +105,12 @@ export function createApp({ registry, staticDir, version }) {
   // Lecture sans en-tête client : <img>, <video> et <iframe> ne peuvent pas en envoyer.
   // Les chemins sont relatifs au dossier projet, ce qui permet aux pages HTML importées
   // de résoudre leurs propres ressources relatives.
+
+  // Liste de tous les fichiers du projet (export/import d'un projet complet). Protégée : contrairement à la lecture d'un fichier, ce n'est pas une ressource d'<img>.
+  route('GET', /^\/api\/projects\/([\w-]+)\/file-list$/, async ({ res, params }) => {
+    const ref = await projectRoot(params[0] ?? '');
+    sendJson(res, 200, await listFilesRecursive(ref.location));
+  });
 
   const filesPattern = /^\/api\/projects\/([\w-]+)\/files\/(.+)$/;
 

@@ -76,6 +76,23 @@ export const idbFileStore = {
   get: (key: string) => run<IdbFileEntry | undefined>(STORE_IDB_FILES, 'readonly', (s) => s.get(key)),
   put: (entry: IdbFileEntry): Promise<void> => run(STORE_IDB_FILES, 'readwrite', (s) => s.put(entry)).then(() => undefined),
   delete: (key: string): Promise<void> => run(STORE_IDB_FILES, 'readwrite', (s) => s.delete(key)).then(() => undefined),
+  /** Chemins de tous les fichiers d'un projet. */
+  async listPaths(projectId: string): Promise<string[]> {
+    const db = await openDb();
+    return new Promise<string[]>((resolve, reject) => {
+      const paths: string[] = [];
+      const tx = db.transaction(STORE_IDB_FILES, 'readonly');
+      const request = tx.objectStore(STORE_IDB_FILES).index(IDB_FILES_PROJECT_INDEX).openCursor(IDBKeyRange.only(projectId));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        paths.push((cursor.value as IdbFileEntry).path);
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(paths.sort());
+      tx.onerror = () => reject(tx.error);
+    });
+  },
   /** Supprime tous les fichiers d'un projet (utilisé quand on le retire de la liste). */
   async deleteByProject(projectId: string): Promise<void> {
     const db = await openDb();

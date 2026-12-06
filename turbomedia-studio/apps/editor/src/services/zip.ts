@@ -141,3 +141,73 @@ export async function createZip(entries: readonly ZipEntryInput[]): Promise<Blob
 
   return writer.toBlob();
 }
+
+export interface ZipEntryOutput {
+  /** Chemin dans l'archive, séparé par `/`. */
+  path: string;
+  /** Contenu (décompressé à la demande si l'entrée est compressée). */
+  read(): Promise<Blob>;
+}
+
+const u16 = (v: DataView, o: number) => v.getUint16(o, true);
+const u32 = (v: DataView, o: number) => v.getUint32(o, true);
+
+/** Décompresse un flux « deflate » brut (méthode 8) ; disponible dans tous les navigateurs récents. */
+async function inflateRaw(data: Blob): Promise<Blob> {
+  if (typeof DecompressionStream === 'undefined') throw new Error('Ce navigateur ne sait pas décompresser cette archive (ZIP compressé) : recréez-la sans compression, ou utilisez un navigateur récent.');
+  return new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+}
+
+/**
+ * Lit une archive ZIP (méthodes « stocké » et « deflate », sans chiffrement ni zip64) d'après son répertoire central.
+ * Les dossiers sont ignorés ; un chemin qui sortirait de l'archive (`..`, absolu) est refusé.
+ */
+export async function readZip(archive: Blob): Promise<ZipEntryOutput[]> {
+  const tailSize = Math.min(archive.size, 22 + 0xffff);
+  const tail = new DataView(await archive.slice(archive.size - tailSize).arrayBuffer());
+  let eocd = -1;
+  for (let i = tail.byteLength - 22; i >= 0; i--) {
+    if (u32(tail, i) === END_OF_CENTRAL_DIR_SIG) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('Ce fichier n’est pas une archive ZIP valide.');
+  const count = u16(tail, eocd + 10);
+  const centralSize = u32(tail, eocd + 12);
+  const centralStart = u32(tail, eocd + 16);
+  if (count === 0xffff || centralStart === 0xffffffff) throw new Error('Archive ZIP64 non prise en charge.');
+  const central = new DataView(await archive.slice(centralStart, centralStart + centralSize).arrayBuffer());
+
+  const entries: ZipEntryOutput[] = [];
+  let pos = 0;
+  for (let n = 0; n < count; n++) {
+    if (u32(central, pos) !== CENTRAL_FILE_HEADER_SIG) throw new Error('Répertoire central de l’archive illisible.');
+    const flags = u16(central, pos + 8);
+    const method = u16(central, pos + 10);
+    const compressedSize = u32(central, pos + 20);
+    const nameLength = u16(central, pos + 28);
+    const extraLength = u16(central, pos + 30);
+    const commentLength = u16(central, pos + 32);
+    const localOffset = u32(central, pos + 42);
+    const nameBytes = new Uint8Array(central.buffer, central.byteOffset + pos + 46, nameLength);
+    const path = new TextDecoder('utf-8').decode(nameBytes).split(String.fromCharCode(92)).join('/'); // « \ » (zips Windows) → « / »
+    pos += 46 + nameLength + extraLength + commentLength;
+    if (path.endsWith('/')) continue; // dossier
+    if (flags & 1) throw new Error('Archive chiffrée non prise en charge.');
+    if (path.startsWith('/') || path.split('/').some((part) => part === '..')) throw new Error(`Chemin refusé dans l’archive : ${path}`);
+    entries.push({
+      path,
+      async read() {
+        const local = new DataView(await archive.slice(localOffset, localOffset + 30).arrayBuffer());
+        if (u32(local, 0) !== LOCAL_FILE_HEADER_SIG) throw new Error(`Entrée illisible : ${path}`);
+        const start = localOffset + 30 + u16(local, 26) + u16(local, 28);
+        const raw = archive.slice(start, start + compressedSize);
+        if (method === 0) return raw;
+        if (method === 8) return inflateRaw(raw);
+        throw new Error(`Méthode de compression ${method} non prise en charge : ${path}`);
+      },
+    });
+  }
+  return entries;
+}

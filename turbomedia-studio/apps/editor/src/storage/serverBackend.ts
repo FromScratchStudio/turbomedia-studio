@@ -88,6 +88,10 @@ class HttpProjectFiles implements ProjectFiles {
     return this.writeBlob(path, new Blob([text], { type: 'application/json' }));
   }
 
+  listFiles(): Promise<string[]> {
+    return request<string[]>(`/api/projects/${this.projectId}/file-list`);
+  }
+
   async fileUrl(path: string): Promise<string> {
     const version = this.versions.get(path);
     return version ? `${this.url(path)}?v=${version}` : this.url(path);

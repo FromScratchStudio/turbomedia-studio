@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatDate } from '../components/format';
 import { HinoiaLogo, ThemeToggle } from '../components/Brand';
 import { notify, notifyError } from '../components/notify';
 import { pickDirectory } from '../storage/browserBackend';
 import type { OpenedProject, ProjectRef, StorageBackend, StorageMode } from '../storage/types';
+import { downloadBlob } from '../components/download';
+import { exportProjects, readProjectArchive, type ArchivedProject } from '../services/projectArchive';
+import { ImportArchiveDialog } from './ImportArchiveDialog';
 import { ImportProjectDialog } from './ImportProjectDialog';
 import { NewProjectDialog } from './NewProjectDialog';
 
@@ -58,6 +61,12 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
   const [projects, setProjects] = useState<ProjectRef[] | null>(null);
   const [dialog, setDialog] = useState<'new' | 'import' | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  /** Projets cochés pour l'export (identifiants). */
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  /** Libellé de l'export / de la lecture d'archive en cours. */
+  const [transfer, setTransfer] = useState<string | null>(null);
+  const [archive, setArchive] = useState<{ name: string; projects: ArchivedProject[] } | null>(null);
+  const archiveInput = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     if (!backend) return;
@@ -71,8 +80,60 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
 
   useEffect(() => {
     setProjects(null);
+    setSelected(new Set());
     void refresh();
   }, [refresh]);
+
+  // Un projet retiré de la liste ne reste pas coché.
+  useEffect(() => {
+    if (!projects) return;
+    setSelected((s) => {
+      const ids = new Set(projects.map((p) => p.id));
+      const next = new Set([...s].filter((id) => ids.has(id)));
+      return next.size === s.size ? s : next;
+    });
+  }, [projects]);
+
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const next = new Set(s);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  /** Exporte les projets cochés dans UNE archive ZIP : document + tous les fichiers de chaque projet, quel que soit le mode de stockage. */
+  const exportSelection = async () => {
+    if (!backend || !projects) return;
+    const refs = projects.filter((p) => selected.has(p.id));
+    if (refs.length === 0) return;
+    setTransfer('Export…');
+    try {
+      const result = await exportProjects(backend, refs, (done, total, title) => setTransfer(title ? `Export ${done + 1}/${total} : ${title}…` : 'Archive en cours…'));
+      for (const { ref, error } of result.failed) notifyError(error, `Export de « ${ref.title} »`);
+      if (result.exported.length > 0) {
+        downloadBlob(result.archive, `turbomedia-projets-${new Date().toISOString().slice(0, 10)}.zip`);
+        notify(`${result.exported.length} projet(s) exporté(s)`, 'success');
+      }
+    } catch (error) {
+      notifyError(error, 'Export des projets');
+    } finally {
+      setTransfer(null);
+    }
+  };
+
+  /** Lit l'archive choisie ; la fenêtre d'import propose ensuite de cocher les projets à recréer. */
+  const readArchive = async (file: File) => {
+    setTransfer('Lecture de l’archive…');
+    try {
+      const found = await readProjectArchive(file);
+      if (found.length === 0) notify('Aucun projet TurboMédia dans cette archive.', 'error');
+      else setArchive({ name: file.name, projects: found });
+    } catch (error) {
+      notifyError(error, 'Lecture de l’archive');
+    } finally {
+      setTransfer(null);
+    }
+  };
 
   const open = async (ref: ProjectRef) => {
     if (!backend) return;
@@ -165,6 +226,20 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
           <div className="home__toolbar">
             <h2>Projets en cours</h2>
             <div className="spacer" />
+            <button type="button" onClick={() => archiveInput.current?.click()} disabled={transfer !== null} title="Importer des projets exportés depuis un autre navigateur ou poste de travail (archive .zip)">
+              ⬆ Importer des projets
+            </button>
+            <input
+              ref={archiveInput}
+              type="file"
+              accept=".zip,application/zip"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = ''; // permet de rechoisir le même fichier
+                if (file) void readArchive(file);
+              }}
+            />
             <button
               type="button"
               onClick={importExisting}
@@ -178,6 +253,26 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
             </button>
           </div>
 
+          {projects !== null && projects.length > 0 && (
+            <div className="home__selection" role="group" aria-label="Sélection des projets">
+              <label className="checkbox" title="Cocher ou décocher tous les projets">
+                <input
+                  type="checkbox"
+                  checked={selected.size === projects.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = selected.size > 0 && selected.size < projects.length;
+                  }}
+                  onChange={(e) => setSelected(e.target.checked ? new Set(projects.map((p) => p.id)) : new Set())}
+                />
+                {selected.size === projects.length ? 'Tout désélectionner' : 'Tout sélectionner'}
+              </label>
+              <span className="muted">{selected.size} / {projects.length} sélectionné(s)</span>
+              <div className="spacer" />
+              <button type="button" disabled={selected.size === 0 || transfer !== null} onClick={exportSelection} title="Télécharger les projets cochés dans une archive .zip, pour les ouvrir sur un autre navigateur ou poste de travail">
+                {transfer && transfer.startsWith('Export') ? transfer : `⬇ Exporter la sélection (${selected.size})`}
+              </button>
+            </div>
+          )}
           {projects === null && <p className="muted">Chargement…</p>}
           {projects?.length === 0 && (
             <div className="home__empty">
@@ -189,7 +284,10 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
           )}
           <ul className="project-grid">
             {projects?.map((ref) => (
-              <li key={ref.id} className="project-card">
+              <li key={ref.id} className={`project-card${selected.has(ref.id) ? ' project-card--selected' : ''}`}>
+                <label className="project-card__select" title="Sélectionner pour l’export">
+                  <input type="checkbox" checked={selected.has(ref.id)} onChange={() => toggle(ref.id)} aria-label={`Sélectionner « ${ref.title} »`} />
+                </label>
                 <button type="button" className="project-card__open" onClick={() => open(ref)} disabled={opening !== null}>
                   <ProjectThumb backend={backend} project={ref} />
                   <span className="project-card__body">
@@ -209,6 +307,18 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
       )}
 
       {dialog === 'new' && backend && <NewProjectDialog backend={backend} onClose={() => setDialog(null)} onCreated={afterCreateOrImport} />}
+      {archive && backend && (
+        <ImportArchiveDialog
+          backend={backend}
+          fileName={archive.name}
+          projects={archive.projects}
+          onClose={() => setArchive(null)}
+          onDone={(imported) => {
+            setArchive(null);
+            if (imported.length > 0) void refresh();
+          }}
+        />
+      )}
       {dialog === 'import' && backend && <ImportProjectDialog backend={backend} onClose={() => setDialog(null)} onImported={afterCreateOrImport} />}
     </div>
   );

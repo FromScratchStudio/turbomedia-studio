@@ -23,6 +23,8 @@ export interface ProjectFiles {
   writeBlob(path: string, data: Blob): Promise<void>;
   /** Pas d'erreur si le fichier n'existe déjà plus. */
   deleteBlob(path: string): Promise<void>;
+  /** Chemins (relatifs, séparés par `/`) de TOUS les fichiers du dossier projet, sous-dossiers compris. */
+  listFiles(): Promise<string[]>;
   /** URL affichable dans <img>, <video>, <iframe>… */
   fileUrl(path: string): Promise<string>;
   dispose(): void;
