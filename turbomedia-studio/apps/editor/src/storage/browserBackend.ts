@@ -103,6 +103,20 @@ class HandleProjectFiles implements ProjectFiles {
     this.revoke(path);
   }
 
+  async listFiles(): Promise<string[]> {
+    const found: string[] = [];
+    const walk = async (dir: FileSystemDirectoryHandle, prefix: string): Promise<void> => {
+      // `values()` n'est pas dans lib.dom de toutes les versions de TypeScript.
+      const entries = (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values();
+      for await (const entry of entries) {
+        if (entry.kind === 'directory') await walk(entry as FileSystemDirectoryHandle, `${prefix}${entry.name}/`);
+        else found.push(`${prefix}${entry.name}`);
+      }
+    };
+    await walk(this.root, '');
+    return found.sort();
+  }
+
   async fileUrl(path: string): Promise<string> {
     const cached = this.objectUrls.get(path);
     if (cached) return cached;
@@ -204,6 +218,7 @@ class TrackedFiles implements ProjectFiles {
   writeBlob = (path: string, data: Blob) => this.inner.writeBlob(path, data);
   deleteBlob = (path: string) => this.inner.deleteBlob(path);
   fileUrl = (path: string) => this.inner.fileUrl(path);
+  listFiles = () => this.inner.listFiles();
   dispose = () => this.inner.dispose();
 
   async writeText(path: string, text: string): Promise<void> {

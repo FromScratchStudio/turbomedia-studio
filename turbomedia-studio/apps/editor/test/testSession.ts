@@ -19,6 +19,7 @@ export function fakeFiles(): ProjectFiles {
     writeBlob: () => Promise.resolve(),
     deleteBlob: () => Promise.resolve(),
     fileUrl: () => Promise.resolve('blob:fake'),
+    listFiles: () => Promise.resolve([]),
     dispose: () => undefined,
   };
 }

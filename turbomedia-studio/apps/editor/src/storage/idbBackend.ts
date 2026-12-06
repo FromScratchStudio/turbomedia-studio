@@ -57,6 +57,10 @@ class IdbProjectFiles implements ProjectFiles {
     this.revoke(path);
   }
 
+  listFiles(): Promise<string[]> {
+    return idbFileStore.listPaths(this.projectId);
+  }
+
   async fileUrl(path: string): Promise<string> {
     const cached = this.objectUrls.get(path);
     if (cached) return cached;
@@ -89,6 +93,7 @@ class TrackedIdbFiles implements ProjectFiles {
   writeBlob = (path: string, data: Blob) => this.inner.writeBlob(path, data);
   deleteBlob = (path: string) => this.inner.deleteBlob(path);
   fileUrl = (path: string) => this.inner.fileUrl(path);
+  listFiles = () => this.inner.listFiles();
   dispose = () => this.inner.dispose();
 
   async writeText(path: string, text: string): Promise<void> {

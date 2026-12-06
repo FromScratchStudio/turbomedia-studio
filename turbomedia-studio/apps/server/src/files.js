@@ -1,6 +1,6 @@
 // @ts-check
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
@@ -70,6 +70,26 @@ export function parseRange(header, size) {
   }
   if (start > end || start >= size) return 'invalid';
   return { start, end };
+}
+
+/**
+ * Chemins relatifs (séparés par `/`) de tous les fichiers d'un dossier, sous-dossiers compris. Les liens
+ * symboliques ne sont pas suivis (pas de sortie du dossier projet, pas de boucle).
+ * @param {string} root
+ * @returns {Promise<string[]>}
+ */
+export async function listFilesRecursive(root) {
+  /** @type {string[]} */
+  const found = [];
+  /** @param {string} dir @param {string} prefix */
+  const walk = async (dir, prefix) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) await walk(path.join(dir, entry.name), `${prefix}${entry.name}/`);
+      else if (entry.isFile()) found.push(`${prefix}${entry.name}`);
+    }
+  };
+  await walk(root, '');
+  return found.sort();
 }
 
 /**

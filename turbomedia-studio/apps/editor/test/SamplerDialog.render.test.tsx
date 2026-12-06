@@ -36,6 +36,7 @@ function fakeFiles(): ProjectFiles {
       return Promise.resolve();
     },
     fileUrl: () => Promise.resolve('blob:fake'),
+    listFiles: () => Promise.resolve([]),
     dispose: () => undefined,
   };
 }

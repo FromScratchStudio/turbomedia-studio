@@ -27,6 +27,9 @@ function memoryFiles(seed: Record<string, string> = {}): ProjectFiles & { writte
     async fileUrl(path) {
       return path;
     },
+    async listFiles() {
+      return Object.keys(written);
+    },
     dispose() {},
   };
 }
