@@ -1,6 +1,8 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { createProject, createTextLayer, defaultCover, type Asset, type Project } from '@turbomedia/core';
-import { exportProject } from '../src/services/exporter';
+import { exportProject, SEQUENCE_SCRIPT_GLOBAL, sequenceScript } from '../src/services/exporter';
+import { createZip, readZip } from '../src/services/zip';
 import type { ProjectFiles } from '../src/storage/types';
 
 /** `ProjectFiles` en mémoire, suffisant pour exercer l'export sans backend réel. */
@@ -115,5 +117,80 @@ describe('exportProject — logo de l’écran de chargement', () => {
     expect(files.written['export/assets/logo.png']).toBe('PNG');
     expect(files.written['export/assets/x.png']).toBeUndefined();
     expect((JSON.parse(files.written['export/sequence.json']!) as Project).splash).toEqual({ logoAssetId: 'logo', message: 'Patience.' });
+  });
+});
+
+describe('exportProject — sequence.js (jumeau script de sequence.json, catalogue HINOIA en file://)', () => {
+  /** Exécute `sequence.js` comme un navigateur le ferait avec une balise <script>, dans un bac à sable. */
+  function runSequenceScript(code: string): unknown {
+    const sandbox = { window: {} as Record<string, unknown> };
+    runInNewContext(code, sandbox);
+    return sandbox.window[SEQUENCE_SCRIPT_GLOBAL];
+  }
+
+  /** Projet dont les textes contiennent ce qui casse un script mal échappé. */
+  function trickyProject(): Project {
+    const project = createProject({ title: 'Épisode « 1 » — l’été 🌞' });
+    const layer = createTextLayer(project.stage, { start: 0, end: 1000 });
+    const content = `Il dit : "fin</script><script>alert(1)</script>" puis 'ça' ${String.fromCharCode(92)} ok — ñ, 漢字, 👩‍🚀, ${String.fromCharCode(0x2028)} et ${String.fromCharCode(0x2029)}.`;
+    project.sequences[0]!.layers.push({ ...layer, name: '</script>', text: { ...layer.text!, text: content, fontFamily: "'Bangers', Impact, sans-serif" } }); // police BD : ajoutée au JSON pendant l'export
+    const asset: Asset = { id: 'img', type: 'image', name: 'Héros', src: 'assets/héros.png' };
+    project.assets.push(asset);
+    project.sequences[0]!.layers.push({ ...createTextLayer(project.stage, { start: 0, end: 1000 }), kind: 'image', assetId: 'img' });
+    return project;
+  }
+
+  it('écrit sequence.js à côté de sequence.json, juste après lui', async () => {
+    const files = memoryFiles({ 'assets/héros.png': 'PNG' });
+    const result = await exportProject(trickyProject(), files, { mode: 'step', controls: true, startOverlay: true });
+    expect(files.written['export/sequence.js']).toBeDefined();
+    expect(result.files).toContain('sequence.js');
+    expect(result.files.indexOf('sequence.js')).toBe(result.files.indexOf('sequence.json') + 1);
+  });
+
+  it('définit window.__HINOIA_DATA__ avec exactement le contenu de sequence.json', async () => {
+    const files = memoryFiles({ 'assets/héros.png': 'PNG' });
+    await exportProject(trickyProject(), files, { mode: 'step', controls: true, startOverlay: true });
+    const json = JSON.parse(files.written['export/sequence.json']!) as Project;
+    const data = runSequenceScript(files.written['export/sequence.js']!);
+    expect(JSON.parse(JSON.stringify(data))).toEqual(json);
+    // Les textes piégés ont bien traversé intacts, et les chemins d'assets sont ceux du JSON (relatifs).
+    const text = (data as Project).sequences[0]!.layers[0]!.text!.text;
+    expect(text).toContain('</script><script>alert(1)</script>');
+    expect(text).toContain('"fin');
+    expect(text).toContain('👩‍🚀');
+    expect(text).toContain(String.fromCharCode(0x2028));
+    expect((data as Project).title).toBe('Épisode « 1 » — l’été 🌞');
+    expect((data as Project).assets.map((a) => a.src)).toEqual(['assets/héros.png']);
+    expect((data as Project).customFonts.map((f) => f.fontFamily)).toEqual(['Bangers']); // le script reflète l'objet final, polices intégrées comprises
+  });
+
+  it('format : une seule affectation, script classique, terminé par « ; » et un retour à la ligne, sans « </script> » littéral', async () => {
+    const files = memoryFiles({ 'assets/héros.png': 'PNG' });
+    await exportProject(trickyProject(), files, { mode: 'step', controls: true, startOverlay: true });
+    const code = files.written['export/sequence.js']!;
+    expect(code.startsWith('window.__HINOIA_DATA__ = {')).toBe(true);
+    expect(code.endsWith('};\n')).toBe(true);
+    expect(code.split('\n')).toHaveLength(2); // une ligne + le retour final
+    expect(code).not.toMatch(/\b(export|import|const|let|var|function)\b\s/);
+    expect(code).not.toContain('</script>');
+    expect(code).not.toContain(String.fromCharCode(0x2028));
+  });
+
+  it('sequenceScript : valeur relue identique quel que soit le contenu', () => {
+    const data = { a: '</script>', b: `"'${String.fromCharCode(92)}`, c: `é 🌞 ${String.fromCharCode(0x2028)}`, n: [1, 2.5, -3], nested: { ok: true, nil: null } };
+    expect(JSON.parse(JSON.stringify(runSequenceScript(sequenceScript(data))))).toEqual(data);
+  });
+
+  it('figure dans l’archive ZIP de l’export (téléchargement du mode « cet appareil »)', async () => {
+    const files = memoryFiles({ 'assets/héros.png': 'PNG' });
+    const result = await exportProject(trickyProject(), files, { mode: 'step', controls: true, startOverlay: true });
+    // Même construction que le bouton de téléchargement de la fenêtre d'export.
+    const zip = await createZip(await Promise.all(result.files.map(async (path) => ({ path, data: await files.readBlob(`${result.folder}/${path}`) }))));
+    const entries = await readZip(zip);
+    const script = entries.find((e) => e.path === 'sequence.js')!;
+    const json = entries.find((e) => e.path === 'sequence.json')!;
+    expect(script).toBeDefined();
+    expect(JSON.parse(JSON.stringify(runSequenceScript(await (await script.read()).text())))).toEqual(JSON.parse(await (await json.read()).text()));
   });
 });

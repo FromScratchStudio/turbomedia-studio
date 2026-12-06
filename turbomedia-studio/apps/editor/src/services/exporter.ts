@@ -7,6 +7,30 @@ export const PLAYER_FILE = 'turbomedia-player.js';
 export const SEQUENCE_FILE = 'sequence.json';
 export const ASSETS_MANIFEST_FILE = 'assets-manifest.json';
 
+/**
+ * Jumeau script de `sequence.json`, écrit dans le même dossier. Une page ouverte en `file://` ne peut pas lire
+ * un `.json` avec `fetch` ; elle charge alors ce fichier avec une balise `<script>` (catalogue HINOIA).
+ */
+export const SEQUENCE_SCRIPT_FILE = 'sequence.js';
+
+/**
+ * Variable globale que définit `sequence.js`. CONTRAT avec le catalogue HINOIA, qui lit `window.__HINOIA_DATA__` :
+ * ne pas la renommer d'un seul côté.
+ */
+export const SEQUENCE_SCRIPT_GLOBAL = '__HINOIA_DATA__';
+
+/**
+ * Contenu de `sequence.js` : une seule affectation (script classique, ni module ni déclaration) de l'objet écrit
+ * dans `sequence.json`, sérialisé par `JSON.stringify`. `<` et les séparateurs U+2028/U+2029 sont ensuite réécrits
+ * en échappements `\uXXXX` : la valeur décodée est identique, mais le texte ne peut plus fermer une balise
+ * `<script>` (un `</script>` dans un texte) si ce contenu est un jour intégré en ligne dans une page.
+ */
+export function sequenceScript(data: unknown): string {
+  const unsafe = new RegExp(`[<${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
+  const json = JSON.stringify(data).replace(unsafe, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return `window.${SEQUENCE_SCRIPT_GLOBAL} = ${json};\n`;
+}
+
 export interface ExportOptions {
   mode: PlaybackMode;
   controls: boolean;
@@ -168,7 +192,12 @@ export async function exportProject(project: Project, files: ProjectFiles, optio
   }
 
   await write(PLAYER_FILE, playerScript, 'text/javascript');
-  await write(SEQUENCE_FILE, stringifyProject(exported), 'application/json');
+  // `sequence.json` puis son jumeau `sequence.js`, tirés du MÊME objet (après réécriture des assets et ajout des
+  // polices) : ils ne peuvent pas diverger. Ordre imposé : le catalogue ne garde un `sequence.js` que s'il n'est
+  // pas plus ancien que le JSON.
+  const sequenceData = withFormatVersion(exported);
+  await write(SEQUENCE_FILE, stringifyProject(sequenceData), 'application/json');
+  await write(SEQUENCE_SCRIPT_FILE, sequenceScript(sequenceData), 'text/javascript;charset=utf-8');
   await write(ASSETS_MANIFEST_FILE, `${JSON.stringify(assetsManifest(exported), null, 2)}\n`, 'application/json');
   await write('index.html', demoPage(exported, options), 'text/html');
 
