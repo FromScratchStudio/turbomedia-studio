@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { EXPORT_DIR } from '@turbomedia/core';
+import { EXPORT_DIR, setProjectAnnotations } from '@turbomedia/core';
 import type { PlayerTheme } from '@turbomedia/player';
 import { Dialog } from '../components/Dialog';
 import { downloadBlob } from '../components/download';
@@ -8,7 +8,8 @@ import { notify, notifyError } from '../components/notify';
 import { exportProject, type ExportOptions, type ExportResult } from '../services/exporter';
 import { createZip } from '../services/zip';
 import { folderNameFor } from '../screens/NewProjectDialog';
-import { useSession } from '../state/context';
+import { useEditor, useSession } from '../state/context';
+import { AnnotationsToggle } from './Inspector';
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const { store, files, ref, mode, saveNow } = useSession();
@@ -17,6 +18,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const [downloading, setDownloading] = useState(false);
   const [result, setResult] = useState<ExportResult | null>(null);
   const set = (patch: Partial<ExportOptions>) => setOptions((o) => ({ ...o, ...patch }));
+  const annotations = useEditor((s) => s.project.annotations !== false);
 
   const run = async () => {
     setBusy(true);
@@ -108,6 +110,8 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         <input type="checkbox" checked={options.startOverlay} onChange={(e) => set({ startOverlay: e.target.checked })} />
         Écran « lecture » initial (nécessaire pour autoriser le son dans les navigateurs)
       </label>
+      {/* Réglage du projet (aussi dans l'inspecteur, « Fonctions du lecteur ») : il voyage avec le JSON exporté. */}
+      <AnnotationsToggle enabled={annotations} onChange={(enabled) => store.updateProject((p) => setProjectAnnotations(p, enabled))} />
 
       {result && (
         <div className="export-result">

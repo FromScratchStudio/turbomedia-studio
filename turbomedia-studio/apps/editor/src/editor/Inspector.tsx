@@ -27,6 +27,7 @@ import {
   setLayerRange,
   setMotionPath,
   setProjectCover,
+  setProjectAnnotations,
   setProjectSplash,
   setSequenceCover,
   setSequenceCoversEnabled,
@@ -479,6 +480,10 @@ function SequenceInspector() {
           assetUrls={assetUrls}
           onChange={(splash) => store.updateProject((p) => setProjectSplash(p, splash))}
         />
+      </Section>
+
+      <Section title="Fonctions du lecteur">
+        <AnnotationsToggle enabled={project.annotations !== false} onChange={(enabled) => store.updateProject((p) => setProjectAnnotations(p, enabled))} />
       </Section>
 
       <Section title="Points d’arrêt (clics du lecteur)">
@@ -1141,5 +1146,25 @@ function TextSection({
         </Field>
       </div>
     </Section>
+  );
+}
+
+/**
+ * Autorise ou non le spectateur à annoter l'écran du lecteur (tracer, surligner, encadrer, capturer). Réglage du
+ * PROJET : il part dans l'export (`sequence.json`) et le lecteur le respecte quelle que soit la page d'intégration.
+ */
+export function AnnotationsToggle({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
+  return (
+    <>
+      <label className="checkbox" title="Bouton ✎ et touche A du lecteur : le spectateur dessine par-dessus l’image (la lecture se met en pause) et peut capturer l’écran">
+        <input type="checkbox" checked={enabled} onChange={(e) => onChange(e.target.checked)} />
+        Le spectateur peut annoter et capturer l’écran
+      </label>
+      <p className="hint">
+        {enabled
+          ? 'Le lecteur exporté affiche le bouton ✎ (tracer, surligner, encadrer, écrire, capturer).'
+          : 'Désactivé : le lecteur exporté n’expose pas cette fonction, quelle que soit la page qui l’intègre. Réexportez pour l’appliquer.'}
+      </p>
+    </>
   );
 }
