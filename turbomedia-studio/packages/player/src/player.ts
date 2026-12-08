@@ -6,6 +6,7 @@ import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } 
 import { criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, mediaReady, waitForMedia, withTimeout } from './preload';
 import { Splash, type SplashContent } from './splash';
 import { usedComicFamilies } from './comicFontFamilies';
+import { AnnotationLayer, AnnotationToolbar, composeScreenshot, saveBlob, screenshotFileName } from './annotate';
 
 export type PlaybackMode = 'step' | 'continuous';
 
@@ -42,6 +43,12 @@ export interface PlayerOptions {
    * Ne concerne que le démarrage, pas les changements de séquence. `0` : seulement le temps nécessaire.
    */
   splashMinMs?: number;
+  /**
+   * Bouton « Annoter » des contrôles (défaut : `true`) : le spectateur peut tracer, surligner, encadrer, fléchir
+   * ou écrire par-dessus l'écran (la lecture se met en pause), puis capturer l'image. `false` : pas de bouton
+   * (les méthodes `startAnnotating`/`captureScreen` restent utilisables).
+   */
+  annotations?: boolean;
 }
 
 /** Durée minimale par défaut de l'écran de chargement à l'ouverture (ms). */
@@ -75,7 +82,7 @@ export interface PlayerState {
   clip?: { layerId: string; clipId: string; name: string };
 }
 
-export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend';
+export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend' | 'annotatestart' | 'annotateend';
 
 /** État d'un calque animé par des clips (voir `TurboMediaPlayer.clipState`). */
 export interface LayerClipState {
@@ -159,6 +166,8 @@ export class TurboMediaPlayer {
   private coverDuration = 0;
   private coverFadeIn = 0;
   private coverFadeOut = 0;
+  /** Calque et barre d'outils d'annotation, créés à la première utilisation. */
+  private annotator: { layer: AnnotationLayer; toolbar: AnnotationToolbar } | null = null;
 
   /** Charge un projet depuis une URL de JSON, un objet déjà parsé ou un JSON brut, puis monte le player. */
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
@@ -195,6 +204,7 @@ export class TurboMediaPlayer {
       clickToAdvance: options.clickToAdvance ?? true,
       loop: options.loop ?? false,
       preload: options.preload ?? true,
+      annotations: options.annotations ?? true,
     };
     this.splashMinMs = Math.max(0, options.splashMinMs ?? SPLASH_MIN_MS);
     const baseUrl = options.baseUrl ?? doc.baseURI;
@@ -300,6 +310,7 @@ export class TurboMediaPlayer {
   }
 
   play(): void {
+    if (this.annotating) this.stopAnnotating(); // reprendre la lecture termine l'annotation de l'image figée
     if (this.loading) {
       this.loading.resume = this.started ? 'play' : 'start';
       return;
@@ -331,6 +342,7 @@ export class TurboMediaPlayer {
 
   /** Avance d'une étape : termine la transition en cours ou lance la suivante. */
   next(): void {
+    if (this.annotating) this.stopAnnotating();
     if (!this.started) return this.start();
     if (this.coverRemaining > 0) return this.hideCover();
     if (this.playing) {
@@ -343,6 +355,7 @@ export class TurboMediaPlayer {
 
   /** Revient à l'arrêt précédent (sans animation), éventuellement dans la séquence précédente. */
   prev(): void {
+    if (this.annotating) this.stopAnnotating();
     this.pause();
     const previous = [0, ...this.stops].filter((s) => s < this.time - EPS).pop();
     if (previous !== undefined) return this.seek(previous);
@@ -359,6 +372,7 @@ export class TurboMediaPlayer {
   }
 
   goToSequence(index: number, time = 0): void {
+    if (this.annotating) this.stopAnnotating();
     const bounded = Math.min(this.project.sequences.length - 1, Math.max(0, index));
     this.seqIndex = bounded;
     this.stops = this.options.mode === 'continuous' ? [this.sequence.duration] : stepStops(this.sequence);
@@ -379,6 +393,86 @@ export class TurboMediaPlayer {
     const doc = this.root.ownerDocument;
     if (doc.fullscreenElement) void doc.exitFullscreen();
     else void this.root.requestFullscreen?.().catch(() => undefined);
+  }
+
+  // ─── Annotations & capture ─────────────────────────────────────────────────
+
+  /** Le spectateur annote-t-il l'écran (lecture en pause, pointeur capté par le calque d'annotations) ? */
+  get annotating(): boolean {
+    return this.annotator?.layer.active ?? false;
+  }
+
+  /**
+   * Passe en mode annotation : la lecture se met en pause et une barre d'outils apparaît (tracer, surligner,
+   * encadrer, flèche, texte, couleurs, épaisseurs, annuler, tout effacer, capturer, terminer).
+   */
+  startAnnotating(): void {
+    if (this.annotating) return;
+    this.dismissStartOverlay();
+    this.pause();
+    if (this.loading) this.loading.resume = null;
+    const annotator = this.ensureAnnotator();
+    annotator.layer.active = true;
+    this.root.classList.add('tm-player--annotating');
+    this.root.appendChild(annotator.toolbar.el);
+    annotator.toolbar.refresh();
+    this.emit('annotatestart');
+  }
+
+  /** Quitte le mode annotation ; les annotations sont effacées (capturez l'écran avant pour les garder). */
+  stopAnnotating(): void {
+    if (!this.annotator || !this.annotating) return;
+    this.annotator.layer.active = false;
+    this.annotator.layer.clear();
+    this.annotator.toolbar.el.remove();
+    this.root.classList.remove('tm-player--annotating');
+    this.root.focus();
+    this.emit('annotateend');
+  }
+
+  toggleAnnotating(): void {
+    if (this.annotating) this.stopAnnotating();
+    else this.startAnnotating();
+  }
+
+  /**
+   * Image PNG de l'écran de lecture tel qu'affiché (scène à sa résolution native), annotations comprises.
+   * Échoue si la scène contient un média d'une autre origine sans autorisation CORS (limite du navigateur).
+   */
+  async captureScreen(): Promise<Blob> {
+    const { width, height } = this.project.stage;
+    const scene = await this.renderer.captureStage();
+    const svg = this.annotator?.layer.annotations.length ? this.annotator.layer.serialize() : null;
+    return svg ? composeScreenshot(this.root.ownerDocument, scene, svg, width, height) : scene;
+  }
+
+  /** Capture l'écran (voir `captureScreen`) et l'enregistre sur l'appareil ; renvoie le nom du fichier. */
+  async saveScreenshot(fileName?: string): Promise<string> {
+    const { step, sequenceIndex } = this.state;
+    const name = fileName ?? screenshotFileName(this.project.title, sequenceIndex + 1, step);
+    saveBlob(this.root.ownerDocument, await this.captureScreen(), name);
+    return name;
+  }
+
+  private ensureAnnotator(): { layer: AnnotationLayer; toolbar: AnnotationToolbar } {
+    if (this.annotator) return this.annotator;
+    const doc = this.root.ownerDocument;
+    const layer = new AnnotationLayer(doc, this.project.stage, this.viewport, this.root);
+    const toolbar = new AnnotationToolbar(doc, layer, {
+      capture: () => {
+        toolbar.say('Capture…');
+        this.saveScreenshot().then(
+          (name) => toolbar.say(`Image enregistrée : ${name}`),
+          (error: unknown) => {
+            console.warn('TurboMedia : capture impossible', error);
+            toolbar.say('Capture impossible (média d’une autre origine ?)');
+          },
+        );
+      },
+      close: () => this.stopAnnotating(),
+    });
+    this.annotator = { layer, toolbar };
+    return this.annotator;
   }
 
   // ─── Clips ──────────────────────────────────────────────────────────────────
@@ -473,6 +567,8 @@ export class TurboMediaPlayer {
     this.playing = false;
     for (const cleanup of this.cleanups) cleanup();
     this.listeners.clear();
+    this.annotator?.layer.destroy();
+    this.annotator = null;
     this.renderer.destroy();
     this.root.remove();
   }
@@ -814,7 +910,7 @@ export class TurboMediaPlayer {
 
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
-      if (!this.options.clickToAdvance || target.closest('.tm-controls, .tm-start, .tm-layer--interactive')) return;
+      if (this.annotating || !this.options.clickToAdvance || target.closest('.tm-controls, .tm-start, .tm-layer--interactive, .tm-annotate-bar')) return;
       this.next();
     };
     this.root.addEventListener('click', onClick);
@@ -822,6 +918,18 @@ export class TurboMediaPlayer {
 
     if (this.options.keyboard) {
       const onKey = (event: KeyboardEvent) => {
+        if (this.annotating) {
+          // Pendant l'annotation, les touches de navigation ne font rien (l'image doit rester figée).
+          if (event.key === 'Escape') this.stopAnnotating();
+          else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') this.annotator?.layer.undo();
+          else return;
+          event.preventDefault();
+          return;
+        }
+        if (this.options.annotations && (event.key === 'a' || event.key === 'A') && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          return this.startAnnotating();
+        }
         const forward = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'];
         const backward = ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'];
         if (forward.includes(event.key)) this.next();
@@ -874,6 +982,7 @@ export class TurboMediaPlayer {
     bar.appendChild(counter);
     // Libellé/infobulle posés par `applyTheme` (dépendent du thème affiché).
     const theme = button('☀', 'Thème clair / sombre', () => this.setTheme(this.resolvedTheme === 'light' ? 'dark' : 'light'));
+    if (this.options.annotations) button('✎', 'Annoter l’écran : tracer, surligner, encadrer, capturer (met en pause) — touche A', () => this.toggleAnnotating());
     button('⛶', 'Plein écran', () => this.toggleFullscreen());
     bar.appendChild(this.brandMark());
 
