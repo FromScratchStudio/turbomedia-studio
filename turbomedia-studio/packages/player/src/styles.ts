@@ -44,6 +44,22 @@ export const PLAYER_CSS = `
 @media (prefers-reduced-motion:reduce){.tm-splash__logo,.tm-splash--indeterminate .tm-splash__bar,.tm-splash__content{animation:none}.tm-splash__bar{transition:none}}
 .tm-player--placeholder{aspect-ratio:16/9;cursor:progress}
 .tm-start .tm-brand{position:absolute;right:16px;bottom:16px;width:44px;height:44px;margin:0;opacity:.55}
+.tm-annotations{position:absolute;left:0;top:0;z-index:5;overflow:visible;pointer-events:none}
+.tm-annotations--active{pointer-events:auto;cursor:crosshair;touch-action:none}
+.tm-player--annotating{cursor:crosshair}
+.tm-player--annotating .tm-controls{opacity:1}
+.tm-annotate-bar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:12;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px;max-width:calc(100% - 16px);box-sizing:border-box;padding:5px 8px;border-radius:10px;background:var(--tm-bar);color:var(--tm-fg);box-shadow:0 4px 18px rgba(0,0,0,.3);cursor:default;font-size:13px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.tm-annotate-bar button{background:var(--tm-btn);color:inherit;border:1px solid transparent;border-radius:6px;min-width:30px;height:28px;cursor:pointer;font-size:14px;line-height:1;padding:0 6px}
+.tm-annotate-bar button:hover:not(:disabled){background:var(--tm-btn-hover)}
+.tm-annotate-bar button[aria-pressed=true]{border-color:currentColor;background:var(--tm-btn-hover)}
+.tm-annotate-bar button:disabled{opacity:.4;cursor:default}
+.tm-annotate-bar__color{min-width:24px!important;width:24px;padding:0!important;background:var(--tm-swatch)!important;border:2px solid rgba(128,128,128,.6)!important}
+.tm-annotate-bar__color[aria-pressed=true]{outline:2px solid currentColor;outline-offset:1px}
+.tm-annotate-bar__size::after{content:"";display:inline-block;width:var(--tm-dot);height:var(--tm-dot);border-radius:50%;background:currentColor;vertical-align:middle}
+.tm-annotate-bar__sep{width:1px;height:20px;margin:0 3px;background:currentColor;opacity:.25}
+.tm-annotate-bar__status{font-size:12px;opacity:.85;padding:0 4px}
+.tm-annotate-bar__status:empty{display:none}
+.tm-annotate-input{position:absolute;z-index:13;min-width:10em;transform:translateY(-2px);padding:3px 6px;border:1px dashed currentColor;border-radius:4px;background:rgba(0,0,0,.55);font:600 15px system-ui,sans-serif;outline:none;cursor:text;user-select:text;-webkit-user-select:text}
 `;
 
 /** Injecte la feuille de style du player une seule fois par document. */

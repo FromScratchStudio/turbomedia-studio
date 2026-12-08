@@ -13,6 +13,23 @@ export { blendModeCss, needsInvertSandwich } from './blend';
 export { blinkMultiplier, nativeGradeFilterParts, shakeOffset, type ShakeOffset } from './effects';
 export { isCapturableKind, layerCaptureBounds, type CaptureBounds } from './capture';
 export { SPLASH_MIN_MS, MAX_FRAME_STEP_MS, MEDIA_LOAD_TIMEOUT_MS, SEQUENCE_LOAD_TIMEOUT_MS, TurboMediaPlayer, type LayerClipState, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
+export {
+  AnnotationLayer,
+  AnnotationToolbar,
+  ANNOTATION_COLORS,
+  ANNOTATION_SIZES,
+  ANNOTATION_TOOLS,
+  annotationShape,
+  arrowPath,
+  baseStrokeWidth,
+  composeScreenshot,
+  freehandPath,
+  rectBetween,
+  screenshotFileName,
+  type Annotation,
+  type AnnotationPoint,
+  type AnnotationTool,
+} from './annotate';
 export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
 export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';
 export { catalog, TurboMediaCatalog, type CatalogEvent, type CatalogManifest, type CatalogOptions, type CatalogProject } from './catalog';
