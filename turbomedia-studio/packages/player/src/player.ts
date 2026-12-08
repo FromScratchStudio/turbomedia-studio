@@ -168,6 +168,8 @@ export class TurboMediaPlayer {
   private coverFadeOut = 0;
   /** Calque et barre d'outils d'annotation, créés à la première utilisation. */
   private annotator: { layer: AnnotationLayer; toolbar: AnnotationToolbar } | null = null;
+  /** La lecture tournait au début de l'annotation : elle reprend quand on ferme la barre d'annotation. */
+  private resumeAfterAnnotation = false;
 
   /** Charge un projet depuis une URL de JSON, un objet déjà parsé ou un JSON brut, puis monte le player. */
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
@@ -310,7 +312,7 @@ export class TurboMediaPlayer {
   }
 
   play(): void {
-    if (this.annotating) this.stopAnnotating(); // reprendre la lecture termine l'annotation de l'image figée
+    if (this.annotating) this.stopAnnotating({ resume: false }); // reprendre la lecture termine l'annotation de l'image figée
     if (this.loading) {
       this.loading.resume = this.started ? 'play' : 'start';
       return;
@@ -342,7 +344,7 @@ export class TurboMediaPlayer {
 
   /** Avance d'une étape : termine la transition en cours ou lance la suivante. */
   next(): void {
-    if (this.annotating) this.stopAnnotating();
+    if (this.annotating) this.stopAnnotating({ resume: false });
     if (!this.started) return this.start();
     if (this.coverRemaining > 0) return this.hideCover();
     if (this.playing) {
@@ -355,7 +357,7 @@ export class TurboMediaPlayer {
 
   /** Revient à l'arrêt précédent (sans animation), éventuellement dans la séquence précédente. */
   prev(): void {
-    if (this.annotating) this.stopAnnotating();
+    if (this.annotating) this.stopAnnotating({ resume: false });
     this.pause();
     const previous = [0, ...this.stops].filter((s) => s < this.time - EPS).pop();
     if (previous !== undefined) return this.seek(previous);
@@ -372,7 +374,7 @@ export class TurboMediaPlayer {
   }
 
   goToSequence(index: number, time = 0): void {
-    if (this.annotating) this.stopAnnotating();
+    if (this.annotating) this.stopAnnotating({ resume: false });
     const bounded = Math.min(this.project.sequences.length - 1, Math.max(0, index));
     this.seqIndex = bounded;
     this.stops = this.options.mode === 'continuous' ? [this.sequence.duration] : stepStops(this.sequence);
@@ -409,6 +411,8 @@ export class TurboMediaPlayer {
   startAnnotating(): void {
     if (this.annotating) return;
     this.dismissStartOverlay();
+    // Lecture en cours (ou demandée pendant un chargement) : elle reprendra à la fermeture de l'annotation.
+    this.resumeAfterAnnotation = this.playing || this.loading?.resume === 'play';
     this.pause();
     if (this.loading) this.loading.resume = null;
     const annotator = this.ensureAnnotator();
@@ -419,15 +423,22 @@ export class TurboMediaPlayer {
     this.emit('annotatestart');
   }
 
-  /** Quitte le mode annotation ; les annotations sont effacées (capturez l'écran avant pour les garder). */
-  stopAnnotating(): void {
+  /**
+   * Quitte le mode annotation ; les annotations sont effacées (capturez l'écran avant pour les garder). Si la
+   * lecture tournait quand l'annotation a commencé, elle reprend là où elle s'était arrêtée (`resume: false` :
+   * non — c'est le cas quand on quitte en naviguant, la navigation décide alors elle-même).
+   */
+  stopAnnotating(options: { resume?: boolean } = {}): void {
     if (!this.annotator || !this.annotating) return;
+    const resume = (options.resume ?? true) && this.resumeAfterAnnotation;
+    this.resumeAfterAnnotation = false;
     this.annotator.layer.active = false;
     this.annotator.layer.clear();
     this.annotator.toolbar.el.remove();
     this.root.classList.remove('tm-player--annotating');
     this.root.focus();
     this.emit('annotateend');
+    if (resume) this.play();
   }
 
   toggleAnnotating(): void {

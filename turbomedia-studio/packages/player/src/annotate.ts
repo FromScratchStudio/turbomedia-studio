@@ -409,7 +409,7 @@ export class AnnotationToolbar {
     this.clearButton = button('🗑', 'Tout effacer', () => layer.clear());
     separator();
     button('📷', 'Capturer l’écran (image PNG enregistrée sur cet appareil)', actions.capture, 'tm-annotate-bar__capture');
-    button('✕', 'Terminer l’annotation (efface les annotations)', actions.close);
+    button('✕', 'Fermer : efface les annotations et reprend la lecture', actions.close);
     this.status = doc.createElement('span');
     this.status.className = 'tm-annotate-bar__status';
     this.status.setAttribute('role', 'status');

@@ -283,4 +283,72 @@ describe('TurboMediaPlayer — mode annotation', () => {
     player.destroy();
     expect(container.querySelector('.tm-annotations')).toBeNull();
   });
+
+  describe('reprise de la lecture à la fermeture', () => {
+    const closeButton = (container: HTMLElement) =>
+      [...container.querySelectorAll<HTMLButtonElement>('.tm-annotate-bar button')].find((b) => b.textContent === '✕')!;
+
+    it('la lecture tournait : fermer (✕) la reprend là où elle s’était arrêtée', () => {
+      const { container, player } = mountPlayer();
+      raf.advance(16);
+      raf.advance(200);
+      expect(player.state.playing).toBe(true);
+      player.startAnnotating();
+      const frozen = player.state.time;
+      raf.advance(500); // le temps passé à annoter ne compte pas
+      const events: string[] = [];
+      player.on('annotateend', () => events.push('annotateend'));
+      player.on('play', () => events.push('play'));
+      closeButton(container).click();
+      expect(player.annotating).toBe(false);
+      expect(player.state.playing).toBe(true);
+      expect(player.state.time).toBe(frozen);
+      expect(events).toEqual(['annotateend', 'play']);
+      raf.advance(100);
+      expect(player.state.time).toBeGreaterThan(frozen);
+    });
+
+    it('Échap et le bouton ✎ des contrôles reprennent aussi', () => {
+      const { container, player } = mountPlayer();
+      raf.advance(16);
+      const root = container.querySelector<HTMLElement>('.tm-player')!;
+      player.startAnnotating();
+      root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(player.state.playing).toBe(true);
+
+      player.startAnnotating();
+      const pen = [...container.querySelectorAll<HTMLButtonElement>('.tm-controls button')].find((b) => b.textContent === '✎')!;
+      pen.click();
+      expect(player.annotating).toBe(false);
+      expect(player.state.playing).toBe(true);
+    });
+
+    it('la lecture était en pause (arrêt d’étape) : fermer la laisse en pause', () => {
+      const { container, player } = mountPlayer();
+      player.pause();
+      const time = player.state.time;
+      player.startAnnotating();
+      closeButton(container).click();
+      expect(player.annotating).toBe(false);
+      expect(player.state.playing).toBe(false);
+      expect(player.state.time).toBe(time);
+    });
+
+    it('stopAnnotating({ resume: false }) ne relance pas ; la navigation ne lance pas deux fois la lecture', () => {
+      const { player } = mountPlayer();
+      raf.advance(16);
+      player.startAnnotating();
+      player.stopAnnotating({ resume: false });
+      expect(player.state.playing).toBe(false);
+
+      player.play();
+      player.startAnnotating();
+      const plays: number[] = [];
+      player.on('play', () => plays.push(1));
+      player.next();
+      expect(player.annotating).toBe(false);
+      expect(plays).toHaveLength(1);
+    });
+  });
 });
+
