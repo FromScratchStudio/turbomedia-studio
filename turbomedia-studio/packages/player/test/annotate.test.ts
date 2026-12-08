@@ -350,5 +350,36 @@ describe('TurboMediaPlayer — mode annotation', () => {
       expect(plays).toHaveLength(1);
     });
   });
+
+  describe('réglage du projet (éditeur)', () => {
+    function mountWith(projectAllows: boolean, options = {}) {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const project = buildProject();
+      if (!projectAllows) project.annotations = false;
+      const player = new TurboMediaPlayer(container, project, { startOverlay: false, preload: false, ...options });
+      return { container, player };
+    }
+    const hasPenButton = (c: HTMLElement) => [...c.querySelectorAll('.tm-controls button')].some((b) => b.textContent === '✎');
+
+    it('projet qui refuse : ni bouton, ni touche A, ni API — même si la page d’intégration demande annotations: true', () => {
+      const { container, player } = mountWith(false, { annotations: true });
+      expect(player.annotationsAllowed).toBe(false);
+      expect(hasPenButton(container)).toBe(false);
+      container.querySelector<HTMLElement>('.tm-player')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      expect(player.annotating).toBe(false);
+      player.startAnnotating();
+      expect(player.annotating).toBe(false);
+      expect(container.querySelector('.tm-annotate-bar')).toBeNull();
+    });
+
+    it('projet qui autorise : bouton présent ; la page peut quand même masquer le bouton (annotations: false)', () => {
+      expect(hasPenButton(mountWith(true).container)).toBe(true);
+      const hidden = mountWith(true, { annotations: false });
+      expect(hasPenButton(hidden.container)).toBe(false);
+      hidden.player.startAnnotating(); // l'API reste disponible pour la page
+      expect(hidden.player.annotating).toBe(true);
+    });
+  });
 });
 

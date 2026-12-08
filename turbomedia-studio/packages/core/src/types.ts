@@ -783,6 +783,11 @@ export interface Project {
   sequenceCoversEnabled: boolean;
   /** Écran de chargement du lecteur personnalisé pour ce projet ; absent : valeurs par défaut. */
   splash?: SplashConfig;
+  /**
+   * Le spectateur peut-il annoter l'écran du lecteur (tracer, surligner, encadrer, capturer) ? Absent = oui.
+   * `false` : la fonction n'est pas exposée par le lecteur, quelle que soit la page qui intègre le projet exporté.
+   */
+  annotations?: boolean;
   sequences: Sequence[];
 }
 

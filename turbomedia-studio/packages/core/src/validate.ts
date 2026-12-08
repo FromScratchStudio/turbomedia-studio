@@ -885,5 +885,7 @@ export function parseProject(input: unknown): Project {
   if (cover) project.cover = cover;
   const splash = parseSplash(r.child('splash'), assetIds);
   if (splash) project.splash = splash;
+  // Seul « non » est enregistré : un projet sans le champ (ou d'avant cette option) garde les annotations.
+  if (r.raw('annotations') === false) project.annotations = false;
   return project;
 }

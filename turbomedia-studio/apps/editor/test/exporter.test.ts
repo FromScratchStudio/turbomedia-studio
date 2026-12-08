@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { createProject, createTextLayer, defaultCover, type Asset, type Project } from '@turbomedia/core';
+import { createProject, createTextLayer, defaultCover, setProjectAnnotations, type Asset, type Project } from '@turbomedia/core';
 import { exportProject, SEQUENCE_SCRIPT_GLOBAL, sequenceScript } from '../src/services/exporter';
 import { createZip, readZip } from '../src/services/zip';
 import type { ProjectFiles } from '../src/storage/types';
@@ -192,5 +192,20 @@ describe('exportProject — sequence.js (jumeau script de sequence.json, catalog
     const json = entries.find((e) => e.path === 'sequence.json')!;
     expect(script).toBeDefined();
     expect(JSON.parse(JSON.stringify(runSequenceScript(await (await script.read()).text())))).toEqual(JSON.parse(await (await json.read()).text()));
+  });
+});
+
+describe('exportProject — annotations du spectateur', () => {
+  it('le réglage du projet part dans sequence.json et sequence.js', async () => {
+    const files = memoryFiles();
+    await exportProject(setProjectAnnotations(createProject({ title: 'Fermé' }), false), files, { mode: 'step', controls: true, startOverlay: true });
+    expect((JSON.parse(files.written['export/sequence.json']!) as Project).annotations).toBe(false);
+    expect(files.written['export/sequence.js']).toContain('"annotations":false');
+  });
+
+  it('autorisé (par défaut) : rien n’est écrit, le lecteur garde son comportement', async () => {
+    const files = memoryFiles();
+    await exportProject(createProject({ title: 'Ouvert' }), files, { mode: 'step', controls: true, startOverlay: true });
+    expect('annotations' in JSON.parse(files.written['export/sequence.json']!)).toBe(false);
   });
 });

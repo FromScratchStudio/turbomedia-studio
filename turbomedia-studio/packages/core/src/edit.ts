@@ -744,6 +744,12 @@ export function setProjectSplash(project: Project, splash: SplashConfig | undefi
   return Object.keys(clean).length > 0 ? { ...rest, splash: clean } : rest;
 }
 
+/** Autorise ou non les annotations du spectateur dans le lecteur (voir `Project.annotations`) ; « oui » = champ absent. */
+export function setProjectAnnotations(project: Project, enabled: boolean): Project {
+  const { annotations: _previous, ...rest } = project;
+  return enabled ? rest : { ...rest, annotations: false };
+}
+
 export function renameAsset(project: Project, assetId: string, name: string): Project {
   return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
 }

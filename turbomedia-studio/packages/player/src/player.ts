@@ -46,7 +46,8 @@ export interface PlayerOptions {
   /**
    * Bouton « Annoter » des contrôles (défaut : `true`) : le spectateur peut tracer, surligner, encadrer, fléchir
    * ou écrire par-dessus l'écran (la lecture se met en pause), puis capturer l'image. `false` : pas de bouton
-   * (les méthodes `startAnnotating`/`captureScreen` restent utilisables).
+   * (les méthodes `startAnnotating`/`captureScreen` restent utilisables). Un projet qui refuse les annotations
+   * (`Project.annotations === false`, réglé dans l'éditeur) les désactive entièrement, quelle que soit cette option.
    */
   annotations?: boolean;
 }
@@ -206,7 +207,7 @@ export class TurboMediaPlayer {
       clickToAdvance: options.clickToAdvance ?? true,
       loop: options.loop ?? false,
       preload: options.preload ?? true,
-      annotations: options.annotations ?? true,
+      annotations: (options.annotations ?? true) && project.annotations !== false,
     };
     this.splashMinMs = Math.max(0, options.splashMinMs ?? SPLASH_MIN_MS);
     const baseUrl = options.baseUrl ?? doc.baseURI;
@@ -399,6 +400,11 @@ export class TurboMediaPlayer {
 
   // ─── Annotations & capture ─────────────────────────────────────────────────
 
+  /** Le projet autorise-t-il les annotations (réglage de l'éditeur, `Project.annotations`) ? Sinon, `startAnnotating` ne fait rien. */
+  get annotationsAllowed(): boolean {
+    return this.project.annotations !== false;
+  }
+
   /** Le spectateur annote-t-il l'écran (lecture en pause, pointeur capté par le calque d'annotations) ? */
   get annotating(): boolean {
     return this.annotator?.layer.active ?? false;
@@ -409,7 +415,7 @@ export class TurboMediaPlayer {
    * encadrer, flèche, texte, couleurs, épaisseurs, annuler, tout effacer, capturer, terminer).
    */
   startAnnotating(): void {
-    if (this.annotating) return;
+    if (this.annotating || !this.annotationsAllowed) return;
     this.dismissStartOverlay();
     // Lecture en cours (ou demandée pendant un chargement) : elle reprendra à la fermeture de l'annotation.
     this.resumeAfterAnnotation = this.playing || this.loading?.resume === 'play';
