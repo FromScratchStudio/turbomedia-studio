@@ -331,6 +331,8 @@ export class AnnotationLayer {
 export interface AnnotationToolbarActions {
   capture: () => void;
   close: () => void;
+  /** Démarre/arrête l'enregistrement vidéo ; absent : pas de bouton (fonction désactivée ou non prise en charge). */
+  record?: () => void;
 }
 
 /**
@@ -344,6 +346,7 @@ export class AnnotationToolbar {
   private readonly sizeButtons = new Map<number, HTMLButtonElement>();
   private readonly undoButton: HTMLButtonElement;
   private readonly clearButton: HTMLButtonElement;
+  private readonly recordButton: HTMLButtonElement | null;
   private readonly status: HTMLSpanElement;
 
   constructor(
@@ -409,6 +412,7 @@ export class AnnotationToolbar {
     this.clearButton = button('🗑', 'Tout effacer', () => layer.clear());
     separator();
     button('📷', 'Capturer l’écran (image PNG enregistrée sur cet appareil)', actions.capture, 'tm-annotate-bar__capture');
+    this.recordButton = actions.record ? button('⏺', RECORD_TITLES.start, actions.record, 'tm-record') : null;
     button('✕', 'Fermer : efface les annotations et reprend la lecture', actions.close);
     this.status = doc.createElement('span');
     this.status.className = 'tm-annotate-bar__status';
@@ -428,6 +432,11 @@ export class AnnotationToolbar {
     }, 4000);
   }
 
+  /** Bouton ⏺/⏹ selon qu'un enregistrement vidéo est en cours. */
+  setRecording(on: boolean): void {
+    if (this.recordButton) applyRecordButton(this.recordButton, on);
+  }
+
   refresh(): void {
     for (const [tool, b] of this.toolButtons) b.setAttribute('aria-pressed', String(tool === this.layer.tool));
     for (const [color, b] of this.colorButtons) b.setAttribute('aria-pressed', String(color === this.layer.color));
@@ -436,6 +445,21 @@ export class AnnotationToolbar {
     this.undoButton.disabled = empty;
     this.clearButton.disabled = empty;
   }
+}
+
+/** Infobulles du bouton d'enregistrement vidéo (barre de contrôles et barre d'annotation). */
+export const RECORD_TITLES = {
+  start: 'Enregistrer une vidéo de l’écran (lecture et annotations, fichier sur cet appareil) — touche R',
+  stop: 'Arrêter l’enregistrement et enregistrer la vidéo',
+} as const;
+
+/** Met un bouton d'enregistrement dans l'état « en cours » (⏹, rouge) ou « prêt » (⏺). */
+export function applyRecordButton(button: HTMLButtonElement, on: boolean): void {
+  button.textContent = on ? '⏹' : '⏺';
+  button.title = on ? RECORD_TITLES.stop : RECORD_TITLES.start;
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', String(on));
+  button.classList.toggle('tm-record--on', on);
 }
 
 /** Charge une image (Blob ou URL) : `decode` quand il existe, sinon l'événement `load`. */
@@ -468,16 +492,21 @@ export async function composeScreenshot(doc: Document, sceneBlob: Blob, annotati
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Image trop grande pour être capturée'))), 'image/png'));
 }
 
-/** Nom de fichier de capture sûr : « titre-sequence-2-etape-3.png ». */
-export function screenshotFileName(title: string, sequence: number, step: number): string {
-  const base =
+/** Base de nom de fichier sûre tirée d'un titre : minuscules, sans accents, mots séparés par « - ». */
+export function fileNameBase(title: string): string {
+  return (
     title
       .normalize('NFD')
       .replace(/[̀-ͯ]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'turbomedia';
-  return `${base}-sequence-${sequence}-etape-${step}.png`;
+      .replace(/^-+|-+$/g, '') || 'turbomedia'
+  );
+}
+
+/** Nom de fichier de capture sûr : « titre-sequence-2-etape-3.png ». */
+export function screenshotFileName(title: string, sequence: number, step: number): string {
+  return `${fileNameBase(title)}-sequence-${sequence}-etape-${step}.png`;
 }
 
 /** Enregistre un fichier sur l'appareil (téléchargement), y compris pour une page ouverte en `file://`. */

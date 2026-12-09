@@ -12,7 +12,7 @@ export { isPlayerTheme, PLAYER_THEMES, resolveTheme, type PlayerTheme, type Reso
 export { blendModeCss, needsInvertSandwich } from './blend';
 export { blinkMultiplier, nativeGradeFilterParts, shakeOffset, type ShakeOffset } from './effects';
 export { isCapturableKind, layerCaptureBounds, type CaptureBounds } from './capture';
-export { SPLASH_MIN_MS, MAX_FRAME_STEP_MS, MEDIA_LOAD_TIMEOUT_MS, SEQUENCE_LOAD_TIMEOUT_MS, TurboMediaPlayer, type LayerClipState, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
+export { describeRecordingAudio, SPLASH_MIN_MS, MAX_FRAME_STEP_MS, MEDIA_LOAD_TIMEOUT_MS, SEQUENCE_LOAD_TIMEOUT_MS, TurboMediaPlayer, type LayerClipState, type PlayerOptions, type PlayerState, type PlayerEvent, type PlaybackMode } from './player';
 export {
   AnnotationLayer,
   AnnotationToolbar,
@@ -30,6 +30,25 @@ export {
   type AnnotationPoint,
   type AnnotationTool,
 } from './annotate';
+export {
+  AudioMixer,
+  formatRecordingTime,
+  frameTrack,
+  openMicrophone,
+  pickRecordingMimeType,
+  probeFrames,
+  recordingExtension,
+  recordingFileName,
+  recordingSupported,
+  RECORDING_MIME_TYPES,
+  ScreenRecorder,
+  STOP_TIMEOUT_MS,
+  type FrameProbe,
+  type RecordingAudio,
+  type RecordingFraming,
+  type RecordingResult,
+  type ScreenRecorderOptions,
+} from './record';
 export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
 export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';
 export { catalog, TurboMediaCatalog, type CatalogEvent, type CatalogManifest, type CatalogOptions, type CatalogProject } from './catalog';

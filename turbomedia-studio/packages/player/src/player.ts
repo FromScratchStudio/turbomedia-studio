@@ -6,7 +6,8 @@ import { lightSchemeQuery, resolveTheme, type PlayerTheme, type ResolvedTheme } 
 import { criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, mediaReady, waitForMedia, withTimeout } from './preload';
 import { Splash, type SplashContent } from './splash';
 import { usedComicFamilies } from './comicFontFamilies';
-import { AnnotationLayer, AnnotationToolbar, composeScreenshot, saveBlob, screenshotFileName } from './annotate';
+import { AnnotationLayer, AnnotationToolbar, applyRecordButton, composeScreenshot, saveBlob, screenshotFileName } from './annotate';
+import { formatRecordingTime, recordingFileName, recordingSupported, ScreenRecorder, type RecordingAudio, type RecordingResult } from './record';
 
 export type PlaybackMode = 'step' | 'continuous';
 
@@ -50,6 +51,19 @@ export interface PlayerOptions {
    * (`Project.annotations === false`, réglé dans l'éditeur) les désactive entièrement, quelle que soit cette option.
    */
   annotations?: boolean;
+  /**
+   * Bouton « Enregistrer » des contrôles (défaut : `true`) : le spectateur filme l'écran de lecture (scène et
+   * annotations) et obtient une vidéo enregistrée sur son appareil. Le navigateur demande son accord à chaque
+   * fois ; absent des navigateurs qui ne savent pas filmer l'écran (mobiles). `false` : pas de bouton (les méthodes
+   * `startRecording`/`stopRecording` restent utilisables). Un projet qui refuse l'enregistrement
+   * (`Project.recording === false`, réglé dans l'éditeur) le désactive entièrement, quelle que soit cette option.
+   */
+  recording?: boolean;
+  /**
+   * Enregistrement vidéo : capter aussi le micro du spectateur s'il en a un de branché (défaut : `true` ; le
+   * navigateur demande son autorisation, un refus n'empêche pas d'enregistrer). `false` : jamais de micro.
+   */
+  recordMicrophone?: boolean;
 }
 
 /** Durée minimale par défaut de l'écran de chargement à l'ouverture (ms). */
@@ -83,7 +97,7 @@ export interface PlayerState {
   clip?: { layerId: string; clipId: string; name: string };
 }
 
-export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend' | 'annotatestart' | 'annotateend';
+export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend' | 'annotatestart' | 'annotateend' | 'recordstart' | 'recordend';
 
 /** État d'un calque animé par des clips (voir `TurboMediaPlayer.clipState`). */
 export interface LayerClipState {
@@ -119,6 +133,12 @@ function warnMissingComicFonts(project: Project, doc: Document): void {
   console.warn(`TurboMedia : polices BD non intégrées au projet (${missing.join(', ')}) — réexportez-le avec l'éditeur actuel.`);
 }
 
+/** Sources de son d'un enregistrement, en clair pour le spectateur. */
+export function describeRecordingAudio(audio: RecordingAudio): string {
+  const parts = [audio.tab ? 'son de l’onglet' : audio.media ? 'son du lecteur' : null, audio.microphone ? 'micro' : null].filter(Boolean);
+  return parts.length > 0 ? `image + ${parts.join(' + ')}` : 'image seule (sans son)';
+}
+
 /** Tolérance (ms) pour considérer qu'on est « sur » un arrêt. */
 const EPS = 1;
 
@@ -141,7 +161,7 @@ export class TurboMediaPlayer {
   private loadToken = 0;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly cleanups: (() => void)[] = [];
-  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement } | null = null;
+  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement; record: HTMLButtonElement | null } | null = null;
   private themeSetting: PlayerTheme = 'dark';
   /** Préférence « clair » du système, suivie en direct pour le thème `auto` (`null` hors navigateur). */
   private readonly lightScheme: MediaQueryList | null;
@@ -171,6 +191,14 @@ export class TurboMediaPlayer {
   private annotator: { layer: AnnotationLayer; toolbar: AnnotationToolbar } | null = null;
   /** La lecture tournait au début de l'annotation : elle reprend quand on ferme la barre d'annotation. */
   private resumeAfterAnnotation = false;
+  /** Enregistrement vidéo en cours (ou en attente de l'accord du spectateur), `null` sinon. */
+  private recorder: ScreenRecorder | null = null;
+  /** Pastille « ● 0:12 » affichée pendant l'enregistrement (cliquer l'arrête) et son minuteur. */
+  private recordBadge: HTMLButtonElement | null = null;
+  private recordTimer = 0;
+  /** Message bref en bas du lecteur (vidéo enregistrée, échec…). */
+  private noticeEl: HTMLDivElement | null = null;
+  private noticeTimer = 0;
 
   /** Charge un projet depuis une URL de JSON, un objet déjà parsé ou un JSON brut, puis monte le player. */
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
@@ -208,6 +236,8 @@ export class TurboMediaPlayer {
       loop: options.loop ?? false,
       preload: options.preload ?? true,
       annotations: (options.annotations ?? true) && project.annotations !== false,
+      recording: (options.recording ?? true) && project.recording !== false && recordingSupported(doc.defaultView),
+      recordMicrophone: options.recordMicrophone ?? true,
     };
     this.splashMinMs = Math.max(0, options.splashMinMs ?? SPLASH_MIN_MS);
     const baseUrl = options.baseUrl ?? doc.baseURI;
@@ -487,9 +517,168 @@ export class TurboMediaPlayer {
         );
       },
       close: () => this.stopAnnotating(),
+      ...(this.options.recording ? { record: () => this.toggleRecording() } : {}),
     });
+    toolbar.setRecording(this.recording);
     this.annotator = { layer, toolbar };
     return this.annotator;
+  }
+
+  // ─── Enregistrement vidéo ──────────────────────────────────────────────────
+
+  /**
+   * Le projet autorise-t-il l'enregistrement vidéo (réglage de l'éditeur, `Project.recording`) et le navigateur
+   * sait-il filmer l'écran ? Sinon, `startRecording` ne fait rien.
+   */
+  get recordingAllowed(): boolean {
+    return this.project.recording !== false && recordingSupported(this.root.ownerDocument.defaultView);
+  }
+
+  /** Un enregistrement vidéo est-il en cours ? */
+  get recording(): boolean {
+    return this.recorder?.active ?? false;
+  }
+
+  /**
+   * Commence à filmer l'écran de lecture (scène et annotations ; la lecture continue normalement), avec le son du
+   * lecteur et celui du micro s'il y en a un (option `recordMicrophone`). Le navigateur ouvre sa fenêtre de
+   * partage, puis demande l'accès au micro : à appeler depuis un geste du spectateur (clic, touche). Résout une
+   * fois la vidéo lancée ; rejette si le spectateur refuse le partage ou si le navigateur échoue. Voir `record.ts`.
+   */
+  async startRecording(): Promise<void> {
+    if (this.recorder || !this.recordingAllowed) return;
+    const recorder = new ScreenRecorder(this.root.ownerDocument, this.viewport, (result) => this.onRecordingStopped(recorder, result), {
+      microphone: this.options.recordMicrophone,
+      mediaElements: () => this.renderer.mediaElements(),
+    });
+    this.recorder = recorder; // réservé pendant la fenêtre de partage : un second clic ne rouvre pas la fenêtre
+    // Cadre de la scène rendu « filmable seul » (Element Capture) avant que le navigateur ne vérifie le cadrage.
+    this.root.classList.add('tm-player--capturing');
+    try {
+      await recorder.start();
+    } catch (error) {
+      if (this.recorder === recorder) {
+        this.recorder = null;
+        this.root.classList.remove('tm-player--capturing');
+      }
+      throw error;
+    }
+    if (this.recorder !== recorder) {
+      recorder.cancel(); // lecteur détruit pendant la fenêtre de partage
+      return;
+    }
+    this.root.classList.add('tm-player--recording');
+    this.showRecordBadge();
+    this.refreshRecordButtons();
+    this.notice(`Enregistrement en cours — ${describeRecordingAudio(recorder.audio)}`);
+    this.emit('recordstart');
+  }
+
+  /**
+   * Arrête l'enregistrement et enregistre la vidéo sur l'appareil ; résout avec le nom du fichier (`null` si
+   * rien n'était en cours). L'interface change tout de suite (la vidéo se finalise en arrière-plan).
+   */
+  async stopRecording(): Promise<string | null> {
+    const recorder = this.recorder;
+    if (!recorder?.active) return null;
+    const pending = recorder.stop();
+    this.showRecordingIdle();
+    this.notice('Finalisation de la vidéo…');
+    const result = await pending;
+    return result ? this.lastRecordingName : null;
+  }
+
+  toggleRecording(): void {
+    if (this.recording) {
+      void this.stopRecording();
+      return;
+    }
+    if (this.recorder) return; // fenêtre de partage ouverte, ou vidéo en cours de finalisation
+    this.startRecording().catch((error: unknown) => {
+      // Refus du spectateur (fenêtre de partage fermée) : rien à signaler.
+      if ((error as { name?: string } | null)?.name === 'NotAllowedError') return;
+      console.warn('TurboMedia : enregistrement impossible', error);
+      this.notice(`Enregistrement impossible : ${error instanceof Error ? error.message : String(error)}`);
+    });
+  }
+
+  /** Nom du dernier fichier vidéo enregistré (voir `stopRecording`). */
+  private lastRecordingName: string | null = null;
+
+  /** Fin d'enregistrement (demandée, ou partage coupé depuis le navigateur) : on enregistre le fichier. */
+  private onRecordingStopped(recorder: ScreenRecorder, result: RecordingResult): void {
+    if (this.recorder !== recorder) return;
+    this.recorder = null;
+    this.showRecordingIdle();
+    const doc = this.root.ownerDocument;
+    const name = recordingFileName(this.project.title, result.mimeType, new Date());
+    this.lastRecordingName = name;
+    if (result.blob.size > 0) {
+      saveBlob(doc, result.blob, name);
+      this.notice(`Vidéo enregistrée : ${name} (${formatRecordingTime(result.durationMs)})`);
+    } else {
+      this.notice('Enregistrement vide : aucune image reçue du navigateur.');
+    }
+    this.emit('recordend');
+  }
+
+  /** Interface « pas d'enregistrement » : boutons ⏺, pastille retirée (dès la demande d'arrêt). */
+  private showRecordingIdle(): void {
+    this.root.classList.remove('tm-player--recording', 'tm-player--capturing');
+    this.hideRecordBadge();
+    this.refreshRecordButtons();
+  }
+
+  private refreshRecordButtons(): void {
+    const on = this.recording;
+    if (this.controls?.record) applyRecordButton(this.controls.record, on);
+    this.annotator?.toolbar.setRecording(on);
+  }
+
+  private showRecordBadge(): void {
+    const doc = this.root.ownerDocument;
+    const badge = doc.createElement('button');
+    badge.type = 'button';
+    badge.className = 'tm-rec-badge';
+    badge.title = 'Enregistrement en cours — cliquer pour l’arrêter et enregistrer la vidéo';
+    badge.setAttribute('aria-label', badge.title);
+    badge.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.stopRecording();
+    });
+    const mic = this.recorder?.audio.microphone ? ' 🎙' : '';
+    const tick = () => {
+      badge.textContent = `● ${formatRecordingTime(this.recorder?.elapsedMs ?? 0)}${mic}`;
+    };
+    tick();
+    this.root.appendChild(badge);
+    this.recordBadge = badge;
+    this.recordTimer = doc.defaultView?.setInterval(tick, 500) ?? 0;
+  }
+
+  private hideRecordBadge(): void {
+    this.root.ownerDocument.defaultView?.clearInterval(this.recordTimer);
+    this.recordTimer = 0;
+    this.recordBadge?.remove();
+    this.recordBadge = null;
+  }
+
+  /** Message bref en bas du lecteur, effacé au bout de quelques secondes. */
+  private notice(message: string): void {
+    const doc = this.root.ownerDocument;
+    if (!this.noticeEl) {
+      this.noticeEl = doc.createElement('div');
+      this.noticeEl.className = 'tm-notice';
+      this.noticeEl.setAttribute('role', 'status');
+    }
+    this.noticeEl.textContent = message;
+    this.root.appendChild(this.noticeEl);
+    const view = doc.defaultView;
+    view?.clearTimeout(this.noticeTimer);
+    this.noticeTimer =
+      view?.setTimeout(() => {
+        this.noticeEl?.remove();
+      }, 5000) ?? 0;
   }
 
   // ─── Clips ──────────────────────────────────────────────────────────────────
@@ -586,6 +775,10 @@ export class TurboMediaPlayer {
     this.listeners.clear();
     this.annotator?.layer.destroy();
     this.annotator = null;
+    this.recorder?.cancel(); // pas de fichier : le lecteur disparaît
+    this.recorder = null;
+    this.hideRecordBadge();
+    this.root.ownerDocument.defaultView?.clearTimeout(this.noticeTimer);
     this.renderer.destroy();
     this.root.remove();
   }
@@ -927,7 +1120,7 @@ export class TurboMediaPlayer {
 
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
-      if (this.annotating || !this.options.clickToAdvance || target.closest('.tm-controls, .tm-start, .tm-layer--interactive, .tm-annotate-bar')) return;
+      if (this.annotating || !this.options.clickToAdvance || target.closest('.tm-controls, .tm-start, .tm-layer--interactive, .tm-annotate-bar, .tm-rec-badge, .tm-notice')) return;
       this.next();
     };
     this.root.addEventListener('click', onClick);
@@ -946,6 +1139,10 @@ export class TurboMediaPlayer {
         if (this.options.annotations && (event.key === 'a' || event.key === 'A') && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
           return this.startAnnotating();
+        }
+        if (this.options.recording && (event.key === 'r' || event.key === 'R') && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          return this.toggleRecording();
         }
         const forward = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'];
         const backward = ['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'];
@@ -1000,13 +1197,19 @@ export class TurboMediaPlayer {
     // Libellé/infobulle posés par `applyTheme` (dépendent du thème affiché).
     const theme = button('☀', 'Thème clair / sombre', () => this.setTheme(this.resolvedTheme === 'light' ? 'dark' : 'light'));
     if (this.options.annotations) button('✎', 'Annoter l’écran : tracer, surligner, encadrer, capturer (met en pause) — touche A', () => this.toggleAnnotating());
+    let record: HTMLButtonElement | null = null;
+    if (this.options.recording) {
+      record = button('⏺', '', () => this.toggleRecording());
+      record.classList.add('tm-record');
+      applyRecordButton(record, false);
+    }
     button('⛶', 'Plein écran', () => this.toggleFullscreen());
     bar.appendChild(this.brandMark());
 
     const progress = doc.createElement('div');
     progress.className = 'tm-progress';
     this.root.append(bar, progress);
-    this.controls = { bar, play, counter, progress, theme };
+    this.controls = { bar, play, counter, progress, theme, record };
   }
 
   /** Logo HINOIA (masque CSS teinté par `currentColor` : inversé avec le thème, voir `HINOIA_LOGO_DATA_URI`). */

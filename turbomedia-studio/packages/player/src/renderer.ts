@@ -922,6 +922,11 @@ ${await this.options.captureFontCss([...families])}`;
   }
 
   /** Élément `<video>`/`<audio>` du calque dans la scène courante (pour attendre son chargement), ou `null`. */
+  /** Tous les médias (vidéo, son) de la séquence affichée — l'enregistrement vidéo en capte le son. */
+  mediaElements(): HTMLMediaElement[] {
+    return [...this.nodes.values()].flatMap((node) => (node.media ? [node.media] : []));
+  }
+
   mediaElement(layerId: string): HTMLMediaElement | null {
     return this.nodes.get(layerId)?.media ?? null;
   }

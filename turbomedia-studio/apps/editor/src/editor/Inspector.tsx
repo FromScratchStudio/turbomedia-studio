@@ -28,6 +28,7 @@ import {
   setMotionPath,
   setProjectCover,
   setProjectAnnotations,
+  setProjectRecording,
   setProjectSplash,
   setSequenceCover,
   setSequenceCoversEnabled,
@@ -483,7 +484,7 @@ function SequenceInspector() {
       </Section>
 
       <Section title="Fonctions du lecteur">
-        <AnnotationsToggle enabled={project.annotations !== false} onChange={(enabled) => store.updateProject((p) => setProjectAnnotations(p, enabled))} />
+        <PlayerFeatureToggles />
       </Section>
 
       <Section title="Points d’arrêt (clics du lecteur)">
@@ -1165,6 +1166,39 @@ export function AnnotationsToggle({ enabled, onChange }: { enabled: boolean; onC
           ? 'Le lecteur exporté affiche le bouton ✎ (tracer, surligner, encadrer, écrire, capturer).'
           : 'Désactivé : le lecteur exporté n’expose pas cette fonction, quelle que soit la page qui l’intègre. Réexportez pour l’appliquer.'}
       </p>
+    </>
+  );
+}
+
+/**
+ * Autorise ou non le spectateur à filmer l'écran du lecteur (lecture et annotations) et à enregistrer la vidéo.
+ * Réglage du PROJET, comme `AnnotationsToggle` : il part dans l'export et le lecteur le respecte partout.
+ */
+export function RecordingToggle({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
+  return (
+    <>
+      <label className="checkbox" title="Bouton ⏺ et touche R du lecteur : le navigateur demande l’accord du spectateur, puis filme la lecture et les annotations">
+        <input type="checkbox" checked={enabled} onChange={(e) => onChange(e.target.checked)} />
+        Le spectateur peut enregistrer une vidéo de l’écran
+      </label>
+      <p className="hint">
+        {enabled
+          ? 'Le lecteur exporté affiche le bouton ⏺ (vidéo de la lecture et des annotations, enregistrée sur l’appareil du spectateur ; navigateurs d’ordinateur).'
+          : 'Désactivé : le lecteur exporté n’expose pas cette fonction, quelle que soit la page qui l’intègre. Réexportez pour l’appliquer.'}
+      </p>
+    </>
+  );
+}
+
+/** Réglages « Fonctions du lecteur » du projet (inspecteur et fenêtre d'export) : annotations, enregistrement vidéo. */
+export function PlayerFeatureToggles() {
+  const { store } = useSession();
+  const annotations = useEditor((s) => s.project.annotations !== false);
+  const recording = useEditor((s) => s.project.recording !== false);
+  return (
+    <>
+      <AnnotationsToggle enabled={annotations} onChange={(enabled) => store.updateProject((p) => setProjectAnnotations(p, enabled))} />
+      <RecordingToggle enabled={recording} onChange={(enabled) => store.updateProject((p) => setProjectRecording(p, enabled))} />
     </>
   );
 }

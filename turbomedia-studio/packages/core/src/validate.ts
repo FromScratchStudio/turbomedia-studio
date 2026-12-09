@@ -887,5 +887,6 @@ export function parseProject(input: unknown): Project {
   if (splash) project.splash = splash;
   // Seul « non » est enregistré : un projet sans le champ (ou d'avant cette option) garde les annotations.
   if (r.raw('annotations') === false) project.annotations = false;
+  if (r.raw('recording') === false) project.recording = false;
   return project;
 }
