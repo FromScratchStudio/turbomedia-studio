@@ -60,6 +60,7 @@ export const PLAYER_CSS = `
 .tm-annotate-bar__status{font-size:12px;opacity:.85;padding:0 4px}
 .tm-annotate-bar__status:empty{display:none}
 .tm-annotate-input{position:absolute;z-index:13;min-width:10em;transform:translateY(-2px);padding:3px 6px;border:1px dashed currentColor;border-radius:4px;background:rgba(0,0,0,.55);font:600 15px system-ui,sans-serif;outline:none;cursor:text;user-select:text;-webkit-user-select:text}
+.tm-player--capturing .tm-viewport{isolation:isolate;transform-style:flat;clip-path:inset(0)}
 .tm-controls button.tm-record--on,.tm-annotate-bar button.tm-record--on{color:#ff4d4f}
 .tm-rec-badge{position:absolute;top:8px;right:8px;z-index:14;display:flex;align-items:center;gap:4px;padding:3px 9px;border:0;border-radius:999px;background:rgba(200,20,30,.88);color:#fff;font:600 12px system-ui,sans-serif;font-variant-numeric:tabular-nums;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3);animation:tm-rec-pulse 1.6s ease-in-out infinite}
 .tm-rec-badge:hover{background:#c8141e}

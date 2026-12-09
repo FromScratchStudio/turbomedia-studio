@@ -45,7 +45,7 @@ export function readDatasetOptions(el: HTMLElement): PlayerOptions {
   if (isDeformBackend(dataset['deformBackend'])) options.deformBackend = dataset['deformBackend'];
   if (isPlayerTheme(dataset['theme'])) options.theme = dataset['theme'];
   if (dataset['splashMinMs'] !== undefined && Number.isFinite(Number(dataset['splashMinMs']))) options.splashMinMs = Number(dataset['splashMinMs']);
-  const flags = { controls: 'controls', startOverlay: 'startOverlay', keyboard: 'keyboard', loop: 'loop', clickToAdvance: 'clickToAdvance', preload: 'preload', annotations: 'annotations', recording: 'recording' } as const;
+  const flags = { controls: 'controls', startOverlay: 'startOverlay', keyboard: 'keyboard', loop: 'loop', clickToAdvance: 'clickToAdvance', preload: 'preload', annotations: 'annotations', recording: 'recording', recordMicrophone: 'recordMicrophone' } as const;
   for (const [option, key] of Object.entries(flags) as [keyof typeof flags, string][]) {
     const value = asBoolean(dataset[key]);
     if (value !== undefined) options[option] = value;
