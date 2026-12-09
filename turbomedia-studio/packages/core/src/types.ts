@@ -788,6 +788,11 @@ export interface Project {
    * `false` : la fonction n'est pas exposée par le lecteur, quelle que soit la page qui intègre le projet exporté.
    */
   annotations?: boolean;
+  /**
+   * Le spectateur peut-il filmer l'écran du lecteur (lecture et annotations) et enregistrer la vidéo ? Absent = oui.
+   * `false` : la fonction n'est pas exposée par le lecteur, quelle que soit la page qui intègre le projet exporté.
+   */
+  recording?: boolean;
   sequences: Sequence[];
 }
 

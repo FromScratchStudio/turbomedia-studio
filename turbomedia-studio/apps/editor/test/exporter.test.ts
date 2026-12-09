@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { createProject, createTextLayer, defaultCover, setProjectAnnotations, type Asset, type Project } from '@turbomedia/core';
+import { createProject, createTextLayer, defaultCover, setProjectAnnotations, setProjectRecording, type Asset, type Project } from '@turbomedia/core';
 import { exportProject, SEQUENCE_SCRIPT_GLOBAL, sequenceScript } from '../src/services/exporter';
 import { createZip, readZip } from '../src/services/zip';
 import type { ProjectFiles } from '../src/storage/types';
@@ -207,5 +207,21 @@ describe('exportProject — annotations du spectateur', () => {
     const files = memoryFiles();
     await exportProject(createProject({ title: 'Ouvert' }), files, { mode: 'step', controls: true, startOverlay: true });
     expect('annotations' in JSON.parse(files.written['export/sequence.json']!)).toBe(false);
+  });
+});
+
+describe('exportProject — enregistrement vidéo du spectateur', () => {
+  it('le réglage du projet part dans sequence.json, sequence.js et la page de démonstration', async () => {
+    const files = memoryFiles();
+    await exportProject(setProjectRecording(createProject({ title: 'Sans vidéo' }), false), files, { mode: 'step', controls: true, startOverlay: true });
+    expect((JSON.parse(files.written['export/sequence.json']!) as Project).recording).toBe(false);
+    expect(files.written['export/sequence.js']).toContain('"recording":false');
+    expect(files.written['export/index.html']).toContain('"recording":false');
+  });
+
+  it('autorisé (par défaut) : rien n’est écrit', async () => {
+    const files = memoryFiles();
+    await exportProject(createProject({ title: 'Avec vidéo' }), files, { mode: 'step', controls: true, startOverlay: true });
+    expect('recording' in JSON.parse(files.written['export/sequence.json']!)).toBe(false);
   });
 });

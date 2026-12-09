@@ -750,6 +750,12 @@ export function setProjectAnnotations(project: Project, enabled: boolean): Proje
   return enabled ? rest : { ...rest, annotations: false };
 }
 
+/** Autorise ou non l'enregistrement vidéo de l'écran par le spectateur (voir `Project.recording`) ; « oui » = champ absent. */
+export function setProjectRecording(project: Project, enabled: boolean): Project {
+  const { recording: _previous, ...rest } = project;
+  return enabled ? rest : { ...rest, recording: false };
+}
+
 export function renameAsset(project: Project, assetId: string, name: string): Project {
   return { ...project, assets: project.assets.map((a) => (a.id === assetId ? { ...a, name } : a)) };
 }

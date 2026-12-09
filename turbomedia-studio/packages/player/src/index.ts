@@ -30,6 +30,18 @@ export {
   type AnnotationPoint,
   type AnnotationTool,
 } from './annotate';
+export {
+  formatRecordingTime,
+  frameTrack,
+  pickRecordingMimeType,
+  recordingExtension,
+  recordingFileName,
+  recordingSupported,
+  RECORDING_MIME_TYPES,
+  ScreenRecorder,
+  type RecordingFraming,
+  type RecordingResult,
+} from './record';
 export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
 export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';
 export { catalog, TurboMediaCatalog, type CatalogEvent, type CatalogManifest, type CatalogOptions, type CatalogProject } from './catalog';
