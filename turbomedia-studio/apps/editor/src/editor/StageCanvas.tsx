@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   addRoughRegion,
   addRoughStroke,
@@ -33,9 +33,11 @@ import { downloadBlob } from '../components/download';
 import { startDrag } from '../components/drag';
 import { decimatePoints, pointsToSmoothPath, pointsToWidths, type StagePoint } from '../components/motionPath';
 import { loadComicFonts } from '../components/comicFonts';
-import { SketchToolbox, type BucketOptions, type SketchMode } from './SketchToolbox';
+import { DEFAULT_SELECTION_OPTIONS, SketchToolbox, type BucketOptions, type SelectionOptions, type SketchMode } from './SketchToolbox';
 import { SketchSelectionOverlay } from './SketchSelectionOverlay';
-import { floodRegion, loopsToPath, polygonPath, stabilize, traceLoops } from '../components/regionFill';
+import { floodRegion, loopsToPath, polygonPath, stabilize, traceLoops, type Raster, type Vertex } from '../components/regionFill';
+import { applySelectionOp, countRegions, selectionGrid, selectionOpFor, wandRegion, type SelectionOp, type SelectionState } from '../components/selectionMask';
+import { edgeMap, MagneticLasso } from '../components/magneticLasso';
 import { rasterizeRough } from '../components/sketchRaster';
 
 import { roughDraftAttributes, type DraftStrokeStyle } from '../components/roughDraft';
@@ -126,8 +128,19 @@ export function StageCanvas() {
   const [pathToolActive, setPathToolActive] = useState(false);
   const [roughToolActive, setRoughToolActive] = useState(false);
   const [sketchMode, setSketchMode] = useState<SketchMode>('draw');
-  /** Sélection au lasso : chemin fermé en coordonnées du croquis ; coupe tout ce qui est peint ensuite. */
-  const [sketchSelection, setSketchSelection] = useState<string | null>(null);
+  /** Sélection du croquis (une ou plusieurs zones) : son chemin coupe tout ce qui est peint ensuite. */
+  const [sketchSelection, setSketchSelection] = useState<SelectionState | null>(null);
+  const [selectionOptions, setSelectionOptions] = useState<SelectionOptions>(DEFAULT_SELECTION_OPTIONS);
+  const selectionSummary = useMemo(() => {
+    if (!sketchSelection) return undefined;
+    const n = countRegions(sketchSelection.mask, sketchSelection.grid.width, sketchSelection.grid.height);
+    return n > 1 ? `${n} zones` : '1 zone';
+  }, [sketchSelection]);
+  /** Lasso magnétique en cours de tracé (coordonnées de l'image analysée = scène × `scale`). */
+  const magneticRef = useRef<{ lasso: MagneticLasso; scale: number; op: SelectionOp; layerId: string } | null>(null);
+  const [, setMagneticVersion] = useState(0);
+  const redrawMagnetic = () => setMagneticVersion((v) => v + 1);
+  const [magneticLoading, setMagneticLoading] = useState(false);
   const [bucket, setBucket] = useState<BucketOptions>({ tolerance: 40, gap: 3, source: 'sketch' });
   const [sketchToolbox, setSketchToolbox] = useState(() => localStorage.getItem(SKETCH_TOOLBOX_KEY) !== 'hidden');
   const toggleSketchToolbox = (open: boolean) => {
@@ -312,6 +325,35 @@ export function StageCanvas() {
   };
 
   const [bucketBusy, setBucketBusy] = useState(false);
+
+  /**
+   * Image de référence du pot de peinture et de la baguette magique : le calque lié actif ou tout le croquis (dans
+   * le plan du croquis), toute la scène ou un calque du projet (dans le plan de la scène). `seed` : le point cliqué
+   * dans cette image ; `back` : pixel de l'image → coordonnées du croquis.
+   */
+  const sampleSource = async (
+    layer: Layer,
+    source: BucketOptions['source'],
+    stagePoint: Point,
+    maxSide = 1024,
+  ): Promise<{ image: Raster; seed: Vertex; back: (x: number, y: number) => Vertex } | null> => {
+    const rough = layer.rough ?? defaultRough(project.stage);
+    if (source === 'sublayer' || source === 'sketch') {
+      const only = source === 'sublayer' ? [rough.activeLayer ?? 0] : roughLayers(rough).map((_, i) => i);
+      const sample = await rasterizeRough(rough, only, maxSide);
+      const rp = toRoughPoint(layer, stagePoint);
+      return { image: sample.image, seed: { x: rp.x * sample.scale, y: rp.y * sample.scale }, back: (x, y) => ({ x: x / sample.scale, y: y / sample.scale }) };
+    }
+    const renderer = rendererRef.current;
+    if (!renderer) return null;
+    const sample = await renderer.sampleStage(source === 'scene' ? undefined : source, maxSide);
+    return {
+      image: sample.image,
+      seed: { x: stagePoint.x * sample.scale, y: stagePoint.y * sample.scale },
+      back: (x, y) => toRoughPoint(layer, { x: x / sample.scale, y: y / sample.scale }),
+    };
+  };
+
   /**
    * Pot de peinture : détecte la zone cliquée (murs = traits du calque lié actif, de tout le croquis, de la
    * scène entière ou d'un calque du projet, selon le réglage), en trace le contour vectoriel et le pose en aplat
@@ -319,29 +361,13 @@ export function StageCanvas() {
    */
   const fillWithBucket = async (e: ReactPointerEvent<HTMLDivElement>, layer: Layer) => {
     if (bucketBusy) return;
-    const rough = layer.rough ?? defaultRough(project.stage);
     const point = toStage(e);
-    const clip = sketchSelection ?? undefined;
+    const clip = sketchSelection?.d;
     setBucketBusy(true);
     try {
-      let image: ImageData;
-      let seed: Point;
-      let back: (x: number, y: number) => Point;
-      if (bucket.source === 'sublayer' || bucket.source === 'sketch') {
-        const only = bucket.source === 'sublayer' ? [rough.activeLayer ?? 0] : roughLayers(rough).map((_, i) => i);
-        const sample = await rasterizeRough(rough, only);
-        const rp = toRoughPoint(layer, point);
-        image = sample.image;
-        seed = { x: rp.x * sample.scale, y: rp.y * sample.scale };
-        back = (x, y) => ({ x: x / sample.scale, y: y / sample.scale });
-      } else {
-        const renderer = rendererRef.current;
-        if (!renderer) return;
-        const sample = await renderer.sampleStage(bucket.source === 'scene' ? undefined : bucket.source);
-        image = sample.image;
-        seed = { x: point.x * sample.scale, y: point.y * sample.scale };
-        back = (x, y) => toRoughPoint(layer, { x: x / sample.scale, y: y / sample.scale });
-      }
+      const sample = await sampleSource(layer, bucket.source, point);
+      if (!sample) return;
+      const { image, seed, back } = sample;
       const region = floodRegion(image, seed.x, seed.y, { tolerance: bucket.tolerance, gap: bucket.gap });
       if (!region) return notify('Cliquez dans une zone, pas sur un trait ni hors de la scène.', 'error');
       if (region.leaked) return notify('La zone n’est pas fermée : la peinture déborderait. Fermez le contour ou augmentez « Fermeture ».', 'error');
@@ -355,10 +381,138 @@ export function StageCanvas() {
     }
   };
 
+  /** Combine une zone (polygones en coordonnées du croquis) avec la sélection courante. */
+  const commitSelection = (layer: Layer, loops: Vertex[][], op: SelectionOp, exact?: string) => {
+    const rough = layer.rough ?? defaultRough(project.stage);
+    const grid = selectionGrid(rough.width, rough.height);
+    setSketchSelection((current) => applySelectionOp(current, grid, loops, op, exact));
+  };
+
+  /** Baguette magique : zone de couleur proche du point cliqué, dans l'image choisie, combinée à la sélection. */
+  const selectWithWand = async (e: ReactPointerEvent<HTMLDivElement>, layer: Layer, op: SelectionOp) => {
+    if (bucketBusy) return;
+    const point = toStage(e);
+    setBucketBusy(true);
+    try {
+      // Même finesse que la grille de sélection (2048 px), pour ne pas perdre de précision au passage.
+      const sample = await sampleSource(layer, selectionOptions.source, point, 2048);
+      if (!sample) return;
+      const { image, seed, back } = sample;
+      const mask = wandRegion(image, seed.x, seed.y, { tolerance: selectionOptions.tolerance, contiguous: selectionOptions.contiguous });
+      if (!mask) return notify('Cliquez sur l’image analysée (dans la scène).', 'error');
+      const loops = traceLoops(mask, image.width, image.height, 0.6, 2).map((loop) => loop.map((v) => back(v.x, v.y)));
+      if (loops.length === 0) return notify('Zone trop petite pour être sélectionnée.', 'error');
+      commitSelection(layer, loops, op);
+    } catch (error) {
+      notifyError(error, 'Baguette magique (contenu d’une autre origine sans autorisation CORS ?)');
+    } finally {
+      setBucketBusy(false);
+    }
+  };
+
+  const cancelMagnetic = () => {
+    if (!magneticRef.current) return;
+    magneticRef.current = null;
+    redrawMagnetic();
+  };
+
+  /** Ferme le contour magnétique et l'applique à la sélection. */
+  const finishMagnetic = () => {
+    const session = magneticRef.current;
+    if (!session) return;
+    magneticRef.current = null;
+    redrawMagnetic();
+    const layer = sequence.layers.find((l) => l.id === session.layerId);
+    if (!layer) return;
+    const polygon = decimatePoints(
+      session.lasso.close().map((v) => toRoughPoint(layer, { x: v.x / session.scale, y: v.y / session.scale })),
+      1.5,
+    );
+    if (polygon.length >= 3) commitSelection(layer, [polygon], session.op, polygonPath(polygon));
+  };
+
+  /**
+   * Lasso magnétique : le premier clic analyse les bords de l'image choisie et pose le départ ; les clics suivants
+   * posent des ancres ; un clic près du départ ferme le contour.
+   */
+  const magneticPointerDown = async (e: ReactPointerEvent<HTMLDivElement>, layer: Layer, op: SelectionOp) => {
+    const stagePoint = toStage(e);
+    const session = magneticRef.current;
+    if (session) {
+      const p = { x: stagePoint.x * session.scale, y: stagePoint.y * session.scale };
+      if (session.lasso.isNearStart(p, (8 / zoom) * session.scale)) finishMagnetic();
+      else {
+        session.lasso.addAnchor(p);
+        redrawMagnetic();
+      }
+      return;
+    }
+    if (magneticLoading) return;
+    setMagneticLoading(true);
+    try {
+      const renderer = rendererRef.current;
+      if (!renderer) return;
+      const source = selectionOptions.source;
+      const only = source === 'scene' ? undefined : source === 'sketch' || source === 'sublayer' ? layer.id : source;
+      const sample = await renderer.sampleStage(only, 2048);
+      const lasso = new MagneticLasso(edgeMap(sample.image), { x: stagePoint.x * sample.scale, y: stagePoint.y * sample.scale }, {
+        width: selectionOptions.width * sample.scale,
+        frequency: selectionOptions.frequency * sample.scale,
+      });
+      magneticRef.current = { lasso, scale: sample.scale, op, layerId: layer.id };
+      redrawMagnetic();
+    } catch (error) {
+      notifyError(error, 'Lasso magnétique (contenu d’une autre origine sans autorisation CORS ?)');
+    } finally {
+      setMagneticLoading(false);
+    }
+  };
+
+  /** Le fil magnétique suit le pointeur (au plus une fois par image affichée). */
+  const magneticMovePending = useRef<Point | null>(null);
+  const magneticPointerMove = (stagePoint: Point) => {
+    if (!magneticRef.current) return;
+    const first = magneticMovePending.current === null;
+    magneticMovePending.current = stagePoint;
+    if (!first) return;
+    requestAnimationFrame(() => {
+      const p = magneticMovePending.current;
+      magneticMovePending.current = null;
+      const session = magneticRef.current;
+      if (!p || !session) return;
+      session.lasso.move({ x: p.x * session.scale, y: p.y * session.scale });
+      redrawMagnetic();
+    });
+  };
+
+  // Tracé magnétique : Entrée ferme, Échap annule, Retour arrière retire la dernière ancre.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const session = magneticRef.current;
+      if (!session) return;
+      const typing = (e.target as HTMLElement | null)?.tagName?.match(/^(INPUT|TEXTAREA|SELECT)$/);
+      if (typing) return;
+      if (e.key === 'Enter') finishMagnetic();
+      else if (e.key === 'Escape') cancelMagnetic();
+      else if (e.key === 'Backspace') {
+        if (!session.lasso.undo()) cancelMagnetic();
+        else redrawMagnetic();
+      } else return;
+      e.preventDefault();
+      e.stopImmediatePropagation(); // Échap n'efface pas aussi la sélection existante
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  // Changer d'outil, de mode, de type de sélection ou de calque abandonne le tracé magnétique en cours.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => cancelMagnetic(), [selectedLayer?.id, roughToolActive, sketchMode, selectionOptions.kind]);
+
   /** Remplit (ou efface, sur le calque lié actif) la zone sélectionnée au lasso. */
   const applySelection = (erase: boolean) => {
     if (!selectedLayer || !sketchSelection) return;
-    actions.updateLayer(selectedLayer.id, (l) => addRoughRegion(l, project.stage, sketchSelection, { erase }));
+    actions.updateLayer(selectedLayer.id, (l) => addRoughRegion(l, project.stage, sketchSelection.d, { erase }));
   };
 
   // La sélection appartient à un croquis : elle disparaît avec lui (autre calque, outil désactivé) ou sur Échap.
@@ -367,7 +521,7 @@ export function StageCanvas() {
     if (!sketchSelection) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement | null)?.tagName?.match(/^(INPUT|TEXTAREA|SELECT)$/);
-      if (e.key === 'Escape' && !typing) setSketchSelection(null);
+      if (e.key === 'Escape' && !typing && !magneticRef.current) setSketchSelection(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -568,13 +722,17 @@ export function StageCanvas() {
         }
         if (sketchMode === 'bucket') void fillWithBucket(e, selectedLayer);
         else if (sketchMode === 'lasso') {
-          startFreehandDraw(e, (_d, _w, points) => {
-            const polygon = decimatePoints(points.map((p) => toRoughPoint(selectedLayer, p)), 3);
-            if (polygon.length >= 3) setSketchSelection(polygonPath(polygon));
-          });
+          const op = selectionOpFor(e, selectionOptions.op);
+          if (selectionOptions.kind === 'wand') void selectWithWand(e, selectedLayer, op);
+          else if (selectionOptions.kind === 'magnetic') void magneticPointerDown(e, selectedLayer, op);
+          else
+            startFreehandDraw(e, (_d, _w, points) => {
+              const polygon = decimatePoints(points.map((p) => toRoughPoint(selectedLayer, p)), 3);
+              if (polygon.length >= 3) commitSelection(selectedLayer, [polygon], op, polygonPath(polygon));
+            });
         } else {
           const smoothing = roughDraftStyle(selectedLayer).smoothing ?? 0;
-          const clip = sketchSelection ?? undefined;
+          const clip = sketchSelection?.d;
           startFreehandDraw(
             e,
             (_d, _w, points) => {
@@ -806,11 +964,15 @@ export function StageCanvas() {
           style={{ width: stageWidth * zoom, height: stageHeight * zoom }}
           onPointerDown={onPointerDown}
           onPointerMove={(e) => {
+            if (magneticRef.current) magneticPointerMove(toStage(e));
             if (!polygonDraft) return;
             const cursor = toLayerLocal(polygonDraft.state, toStage(e));
             setPolygonDraft((d) => d && { ...d, cursor });
           }}
-          onDoubleClick={() => polygonDraft && finishPolygon()}
+          onDoubleClick={() => {
+            if (magneticRef.current) finishMagnetic();
+            else if (polygonDraft) finishPolygon();
+          }}
           onDragOver={(e) => e.dataTransfer.types.includes(ASSET_DRAG_TYPE) && e.preventDefault()}
           onDrop={onDrop}
         >
@@ -833,13 +995,18 @@ export function StageCanvas() {
               onBucketChange={setBucket}
               referenceLayers={sequence.layers.filter((l) => isCapturableKind(l.kind)).map((l) => ({ id: l.id, name: l.name || l.kind }))}
               hasSelection={sketchSelection !== null}
+              {...(selectionSummary ? { selectionSummary } : {})}
+              selection={selectionOptions}
+              onSelectionOptionsChange={setSelectionOptions}
+              magneticDrafting={magneticRef.current !== null}
               onSelectionFill={() => applySelection(false)}
               onSelectionErase={() => applySelection(true)}
               onSelectionClear={() => setSketchSelection(null)}
               onClose={() => toggleSketchToolbox(false)}
             />
           )}
-          {roughToolActive && sketchSelection && selectedLayer?.kind === 'rough' && <SketchSelectionOverlay layer={selectedLayer} d={sketchSelection} zoom={zoom} />}
+          {roughToolActive && sketchSelection && selectedLayer?.kind === 'rough' && <SketchSelectionOverlay layer={selectedLayer} d={sketchSelection.d} zoom={zoom} />}
+          {magneticRef.current && <MagneticDraftOverlay lasso={magneticRef.current.lasso} scale={magneticRef.current.scale} zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />}
           {draftBox && <ShapeDraftOverlay box={draftBox} zoom={zoom} />}
           {polygonDraft && <PolygonDraftOverlay draft={polygonDraft} zoom={zoom} />}
           <WarpOverlay zoom={zoom} stageWidth={stageWidth} stageHeight={stageHeight} />
@@ -1043,6 +1210,20 @@ function MotionPathOverlay({ d, zoom, stageWidth, stageHeight }: { d: string; zo
  * du calque, figé au départ du geste), avec un rectangle interne positionné dans ce repère local —
  * reste donc correctement aligné même si le calque est pivoté/mis à l'échelle.
  */
+/** Contour magnétique en cours (coordonnées de l'image analysée ÷ `scale` = scène) et ses ancres. */
+function MagneticDraftOverlay({ lasso, scale, zoom, stageWidth, stageHeight }: { lasso: MagneticLasso; scale: number; zoom: number; stageWidth: number; stageHeight: number }) {
+  const points = lasso.points.map((p) => `${(p.x / scale).toFixed(1)},${(p.y / scale).toFixed(1)}`).join(' ');
+  const size = 6 / zoom;
+  return (
+    <svg className="magnetic-draft" width={stageWidth * zoom} height={stageHeight * zoom} viewBox={`0 0 ${stageWidth} ${stageHeight}`}>
+      <polyline points={points} className="magnetic-draft__path" />
+      {lasso.anchors.map((a, i) => (
+        <rect key={i} x={a.x / scale - size / 2} y={a.y / scale - size / 2} width={size} height={size} className={`magnetic-draft__anchor${i === 0 ? ' magnetic-draft__anchor--start' : ''}`} />
+      ))}
+    </svg>
+  );
+}
+
 function ShapeDraftOverlay({ box, zoom }: { box: { state: LayerState; a: Point; b: Point }; zoom: number }) {
   const { state: s, a, b } = box;
   const left = Math.min(a.x, b.x) * zoom;
