@@ -575,6 +575,11 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .sketch-toolbox__selection strong { flex: 1; font-size: 11px; }
 .sketch-toolbox__selection button { padding: 2px 6px; }
 .sketch-toolbox__bucket { display: flex; flex-direction: column; gap: 4px; }
+.sketch-toolbox__lasso { display: flex; flex-direction: column; gap: 4px; }
+.magnetic-draft { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.magnetic-draft__path { fill: none; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 1px #000); }
+.magnetic-draft__anchor { fill: #fff; stroke: #000; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.magnetic-draft__anchor--start { fill: var(--accent); }
 .sketch-toolbox__tools--off { opacity: 0.55; }
 .sketch-toolbox__brush-editor summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
 .brush-editor { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }

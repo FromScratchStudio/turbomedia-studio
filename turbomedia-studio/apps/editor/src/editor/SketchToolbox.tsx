@@ -22,6 +22,7 @@ import {
   type Stage,
 } from '@turbomedia/core';
 import { BLEND_MODE_GROUPS } from './blendModes';
+import { SELECTION_OP_LABELS, type SelectionOp } from '../components/selectionMask';
 import { BrushEditor } from './BrushEditor';
 
 // « Soustraction » exige un voile sur toute la scène : réservé aux calques normaux.
@@ -48,6 +49,53 @@ export interface BucketOptions {
   source: 'sublayer' | 'sketch' | 'scene' | (string & {});
 }
 
+/** Lasso à main levée, lasso magnétique (suit les bords), baguette magique (zone de couleur). */
+export type LassoKind = 'free' | 'magnetic' | 'wand';
+
+export const LASSO_KINDS: readonly { kind: LassoKind; icon: string; label: string; hint: string }[] = [
+  { kind: 'free', icon: '⭕', label: 'Main levée', hint: 'Tracez le contour de la zone à main levée' },
+  { kind: 'magnetic', icon: '🧲', label: 'Magnétique', hint: 'Cliquez pour commencer, puis longez un bord : le contour s’y accroche. Clic = ancre, Retour arrière = retirer la dernière ancre, double-clic / Entrée / clic sur le départ = fermer, Échap = annuler' },
+  { kind: 'wand', icon: '🪄', label: 'Baguette', hint: 'Cliquez dans une zone : sélectionne les pixels de couleur proche' },
+];
+
+export interface SelectionOptions {
+  kind: LassoKind;
+  /** Opération par défaut ; Maj (ajouter) et Alt (soustraire) la remplacent le temps d'un geste. */
+  op: SelectionOp;
+  /** Baguette : écart de couleur toléré (0–255). */
+  tolerance: number;
+  /** Baguette : zone d'un seul tenant autour du clic (sinon toute la couleur, partout). */
+  contiguous: boolean;
+  /** Image analysée (baguette, lasso magnétique) : mêmes choix que le pot de peinture (`BucketOptions.source`). */
+  source: BucketOptions['source'];
+  /** Lasso magnétique : rayon d'accroche au bord le plus net (px). */
+  width: number;
+  /** Lasso magnétique : distance entre deux ancres posées automatiquement (px ; 0 = au clic seulement). */
+  frequency: number;
+}
+
+export const DEFAULT_SELECTION_OPTIONS: SelectionOptions = { kind: 'free', op: 'replace', tolerance: 32, contiguous: true, source: 'sketch', width: 10, frequency: 60 };
+
+/** Liste des images de référence (pot, baguette, lasso magnétique) ; `sublayer` : seulement si l'outil sait l'analyser. */
+function SourceSelect({ value, onChange, referenceLayers, sublayer, title }: { value: string; onChange: (v: string) => void; referenceLayers: { id: string; name: string }[]; sublayer: boolean; title: string }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} title={title}>
+      {sublayer && <option value="sublayer">Calque lié actif</option>}
+      <option value="sketch">{sublayer ? 'Tout le croquis' : 'Ce croquis'}</option>
+      <option value="scene">Toute la scène</option>
+      {referenceLayers.length > 0 && (
+        <optgroup label="Un calque du projet">
+          {referenceLayers.map((l) => (
+            <option key={l.id} value={l.id}>
+              {l.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </select>
+  );
+}
+
 interface Props {
   layer: Layer;
   stage: Stage;
@@ -60,6 +108,12 @@ interface Props {
   referenceLayers: { id: string; name: string }[];
   /** Une sélection au lasso est-elle active ? Les traits et aplats posés sont alors coupés à cette zone. */
   hasSelection: boolean;
+  /** Résumé de la sélection (« 2 zones ») ; absent : pas de sélection. */
+  selectionSummary?: string;
+  selection: SelectionOptions;
+  onSelectionOptionsChange: (options: SelectionOptions) => void;
+  /** Un contour magnétique est en cours de tracé. */
+  magneticDrafting?: boolean;
   onSelectionFill: () => void;
   onSelectionErase: () => void;
   onSelectionClear: () => void;
@@ -71,7 +125,7 @@ interface Props {
  * Boîte à outils du croquis (affichée sur la scène quand l'outil croquis est actif) : calque lié actif parmi
  * les cinq, outil (crayon, encre, aplat, aquarelle, gomme), type de pinceau, couleur et épaisseur.
  */
-export function SketchToolbox({ layer, stage, update, mode, onModeChange, bucket, onBucketChange, referenceLayers, hasSelection, onSelectionFill, onSelectionErase, onSelectionClear, onClose }: Props) {
+export function SketchToolbox({ layer, stage, update, mode, onModeChange, bucket, onBucketChange, referenceLayers, hasSelection, selectionSummary, selection, onSelectionOptionsChange, magneticDrafting, onSelectionFill, onSelectionErase, onSelectionClear, onClose }: Props) {
   const rough = layer.rough;
   if (!rough) return null;
   const tool = rough.tool ?? 'pencil';
@@ -176,7 +230,7 @@ export function SketchToolbox({ layer, stage, update, mode, onModeChange, bucket
         {(
           [
             ['draw', '🖌 Dessin', 'Dessiner avec l’outil et le pinceau choisis'],
-            ['lasso', '⭕ Lasso', 'Sélectionner une zone à main levée : ce que vous peignez ensuite reste dans cette zone'],
+            ['lasso', '⭕ Sélection', 'Sélectionner une ou plusieurs zones (lasso, lasso magnétique, baguette magique) : ce que vous peignez ensuite reste dans la sélection'],
             ['bucket', '🪣 Pot', 'Pot de peinture : cliquez dans une zone fermée pour la remplir d’un aplat'],
           ] as const
         ).map(([m, label, hint]) => (
@@ -187,7 +241,7 @@ export function SketchToolbox({ layer, stage, update, mode, onModeChange, bucket
       </div>
       {hasSelection && (
         <div className="sketch-toolbox__selection">
-          <strong>Sélection active</strong>
+          <strong>Sélection{selectionSummary ? ` · ${selectionSummary}` : ' active'}</strong>
           <button type="button" onClick={onSelectionFill} title="Remplir la sélection de la couleur courante, sur le calque lié actif">
             Remplir
           </button>
@@ -199,24 +253,89 @@ export function SketchToolbox({ layer, stage, update, mode, onModeChange, bucket
           </button>
         </div>
       )}
+      {mode === 'lasso' && (
+        <div className="sketch-toolbox__lasso">
+          <div className="sketch-toolbox__modes" role="radiogroup" aria-label="Type de sélection">
+            {LASSO_KINDS.map(({ kind, icon, label, hint }) => (
+              <button
+                key={kind}
+                type="button"
+                role="radio"
+                aria-checked={selection.kind === kind}
+                className={selection.kind === kind ? 'active' : ''}
+                title={hint}
+                onClick={() => onSelectionOptionsChange({ ...selection, kind })}
+              >
+                {icon} {label}
+              </button>
+            ))}
+          </div>
+          <div className="sketch-toolbox__modes" role="radiogroup" aria-label="Combinaison avec la sélection précédente">
+            {(Object.keys(SELECTION_OP_LABELS) as SelectionOp[]).map((op) => (
+              <button
+                key={op}
+                type="button"
+                role="radio"
+                aria-checked={selection.op === op}
+                className={selection.op === op ? 'active' : ''}
+                title={SELECTION_OP_LABELS[op].hint}
+                onClick={() => onSelectionOptionsChange({ ...selection, op })}
+              >
+                {SELECTION_OP_LABELS[op].icon} {SELECTION_OP_LABELS[op].label}
+              </button>
+            ))}
+          </div>
+          {selection.kind !== 'free' && (
+            <label className="sketch-toolbox__row">
+              {selection.kind === 'wand' ? 'Couleurs de' : 'Bords de'}
+              <SourceSelect
+                value={selection.kind === 'magnetic' && selection.source === 'sublayer' ? 'sketch' : selection.source}
+                onChange={(source) => onSelectionOptionsChange({ ...selection, source })}
+                referenceLayers={referenceLayers}
+                sublayer={selection.kind === 'wand'}
+                title={selection.kind === 'wand' ? 'Image dont la baguette compare les couleurs' : 'Image dont le lasso suit les bords'}
+              />
+            </label>
+          )}
+          {selection.kind === 'wand' && (
+            <>
+              <label className="sketch-toolbox__row">
+                Tolérance
+                <input type="range" min={0} max={160} step={2} value={selection.tolerance} onChange={(e) => onSelectionOptionsChange({ ...selection, tolerance: Number(e.target.value) })} />
+                <span className="muted">{selection.tolerance}</span>
+              </label>
+              <label className="checkbox" title="Décoché : sélectionne cette couleur partout dans l’image, y compris dans des zones séparées">
+                <input type="checkbox" checked={selection.contiguous} onChange={(e) => onSelectionOptionsChange({ ...selection, contiguous: e.target.checked })} />
+                Zone contiguë seulement
+              </label>
+            </>
+          )}
+          {selection.kind === 'magnetic' && (
+            <>
+              <label className="sketch-toolbox__row">
+                Largeur
+                <input type="range" min={1} max={40} step={1} value={selection.width} onChange={(e) => onSelectionOptionsChange({ ...selection, width: Number(e.target.value) })} title="Distance à laquelle le contour s’accroche au bord le plus net" />
+                <span className="muted">{selection.width} px</span>
+              </label>
+              <label className="sketch-toolbox__row">
+                Fréquence
+                <input type="range" min={0} max={150} step={5} value={selection.frequency} onChange={(e) => onSelectionOptionsChange({ ...selection, frequency: Number(e.target.value) })} title="Distance entre deux ancres posées automatiquement (0 : seulement au clic)" />
+                <span className="muted">{selection.frequency === 0 ? 'au clic' : `${selection.frequency} px`}</span>
+              </label>
+            </>
+          )}
+          <p className="hint">
+            {magneticDrafting
+              ? 'Clic = ancre · Retour arrière = retirer · double-clic, Entrée ou clic sur le départ = fermer · Échap = annuler'
+              : 'Maj : ajouter · Alt : soustraire (le temps d’un geste). Plusieurs zones séparées peuvent être sélectionnées ensemble.'}
+          </p>
+        </div>
+      )}
       {mode === 'bucket' && (
         <div className="sketch-toolbox__bucket">
           <label className="sketch-toolbox__row">
             Zone d’après
-            <select value={bucket.source} onChange={(e) => onBucketChange({ ...bucket, source: e.target.value })} title="Ce qui sert de murs à la peinture">
-              <option value="sublayer">Calque lié actif</option>
-              <option value="sketch">Tout le croquis</option>
-              <option value="scene">Toute la scène</option>
-              {referenceLayers.length > 0 && (
-                <optgroup label="Un calque du projet">
-                  {referenceLayers.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+            <SourceSelect value={bucket.source} onChange={(source) => onBucketChange({ ...bucket, source })} referenceLayers={referenceLayers} sublayer title="Ce qui sert de murs à la peinture" />
           </label>
           <label className="sketch-toolbox__row">
             Tolérance
