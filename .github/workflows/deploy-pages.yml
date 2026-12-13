@@ -1,28 +1,39 @@
-name: Déployer sur GitHub Pages
+name: Deploy HINOIA static site
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      allow_unmanaged_target:
+        description: "Allow first publish to a non-managed target repository"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-# Une seule publication à la fois ; une nouvelle annule celle en cours plutôt que de s'empiler.
 concurrency:
-  group: pages
+  group: deploy-hinoia-turbomedia
   cancel-in-progress: true
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: turbomedia-studio
+    env:
+      TARGET_REPOSITORY: HINOIA/turbomedia-studio
+      TARGET_BRANCH: main
+      PUBLISH_DIR: apps/editor/dist
+      MARKER_FILE: .hinoia-generated-site
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -30,21 +41,80 @@ jobs:
           cache: npm
           cache-dependency-path: turbomedia-studio/package-lock.json
 
-      - run: npm ci
-      - run: npm run build
+      - name: Install dependencies
+        run: npm ci
 
-      - uses: actions/configure-pages@v5
+      - name: Build player bundle for test fixtures
+        run: npm run build:player
 
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: turbomedia-studio/apps/editor/dist
+      - name: Run type checks
+        run: npm run typecheck
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Run tests
+        run: npm test
+
+      - name: Build production artifacts
+        run: npm run build
+
+      - name: Validate generated static site
+        run: |
+          test -f "${PUBLISH_DIR}/index.html" || { echo "Missing ${PUBLISH_DIR}/index.html"; exit 1; }
+          test -d "${PUBLISH_DIR}/assets" || { echo "Missing ${PUBLISH_DIR}/assets"; exit 1; }
+
+      - name: Publish to external repository
+        env:
+          DEPLOY_TOKEN: ${{ secrets.HINOIA_DEPLOY_TOKEN }}
+          ALLOW_UNMANAGED_TARGET: ${{ github.event.inputs.allow_unmanaged_target == 'true' && 'true' || 'false' }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ -z "${DEPLOY_TOKEN}" ]; then
+            echo "Missing required secret: HINOIA_DEPLOY_TOKEN"
+            exit 1
+          fi
+
+          target_dir="${RUNNER_TEMP}/hinoia-target-repo"
+          rm -rf "${target_dir}"
+
+          git clone --quiet --depth 1 "https://x-access-token:${DEPLOY_TOKEN}@github.com/${TARGET_REPOSITORY}.git" "${target_dir}"
+
+          cd "${target_dir}"
+          git fetch --quiet origin "${TARGET_BRANCH}" || true
+          git checkout --quiet "${TARGET_BRANCH}" || git checkout --quiet -b "${TARGET_BRANCH}"
+
+          has_tracked_files="$(git ls-tree -r --name-only HEAD | wc -l | tr -d ' ')"
+          marker_exists="false"
+          if git ls-tree -r --name-only HEAD | grep -Fxq "${MARKER_FILE}"; then
+            marker_exists="true"
+          fi
+
+          if [ "${has_tracked_files}" != "0" ] && [ "${marker_exists}" != "true" ] && [ "${ALLOW_UNMANAGED_TARGET}" != "true" ]; then
+            echo "Refusing to overwrite unmanaged target repository content."
+            echo "Run workflow_dispatch once with allow_unmanaged_target=true after verifying target repository purpose."
+            exit 1
+          fi
+
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -a "${GITHUB_WORKSPACE}/turbomedia-studio/${PUBLISH_DIR}/." .
+
+          cat > "${MARKER_FILE}" <<EOF
+          managed-by: ${SOURCE_REPOSITORY}
+          source-ref: ${SOURCE_REF_NAME}
+          source-sha: ${SOURCE_SHA}
+          generated-at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+          EOF
+
+          touch .nojekyll
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+
+          git commit -m "Deploy from ${SOURCE_REPOSITORY}@${SOURCE_SHA}"
+          git push origin "${TARGET_BRANCH}"

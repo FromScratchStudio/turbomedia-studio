@@ -50,6 +50,8 @@ scripts/    Parcours de bout en bout dans Chrome (pilotage DevTools, sans dépen
 docs/       Documentation technique et mesures
 ```
 
+Guide de déploiement GitHub Pages inter-organisations : `docs/deployment/github-pages-hinoia-turbomedia.md`.
+
 L'éditeur, l'aperçu et l'export utilisent **le même moteur de rendu** : ce que vous voyez dans l'éditeur est ce que verra le lecteur final.
 
 ## Dossier d'un projet
