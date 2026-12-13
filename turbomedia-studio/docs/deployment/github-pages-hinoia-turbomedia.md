@@ -41,7 +41,7 @@ Pipeline :
 Sécurité/fiabilité :
 
 - Concurrency activée (pas de déploiements concurrents).
-- Refus d’écraser un repo cible déjà peuplé s’il n’est pas encore marqué comme “géré” (`.hinoia-generated-site`), sauf exécution manuelle explicite avec `allow_unmanaged_target=true`.
+- Refus d’écraser un repo cible qui contient déjà des fichiers hors `.github/` s’il n’est pas encore marqué comme “géré” (`.hinoia-generated-site`), sauf exécution manuelle explicite avec `allow_unmanaged_target=true`. Les fichiers de configuration GitHub déjà présents (par exemple le workflow Pages initial) sont remplacés lors de la première publication.
 - Publication limitée aux fichiers générés (`dist`), sans sources ni `.env`.
 
 ## Commandes locales de vérification
@@ -117,4 +117,4 @@ Option alternative (repo cible) :
 - En cas d’échec :
   - `Missing required secret: HINOIA_DEPLOY_TOKEN` : secret absent/invalide.
   - Erreur clone/push : token sans droits suffisants sur `HINOIA/turbomedia-studio`.
-  - Refus “unmanaged target repository content” : vérifier le rôle du contenu existant puis relancer manuellement avec `allow_unmanaged_target=true` si validé.
+  - Refus “unmanaged target repository content” : vérifier le rôle des fichiers existants hors `.github/` puis relancer manuellement avec `allow_unmanaged_target=true` si validé.
