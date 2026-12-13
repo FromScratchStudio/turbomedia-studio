@@ -94,16 +94,16 @@ jobs:
           git fetch --quiet origin "${TARGET_BRANCH}" || true
           git checkout --quiet "${TARGET_BRANCH}" || git checkout --quiet -b "${TARGET_BRANCH}"
 
-          has_tracked_files="0"
+          has_unmanaged_files="0"
           marker_exists="false"
           if git rev-parse --verify --quiet HEAD >/dev/null; then
-            has_tracked_files="$(git ls-tree -r --name-only HEAD | wc -l | tr -d ' ')"
+            has_unmanaged_files="$(git ls-tree -r --name-only HEAD | awk -v marker="${MARKER_FILE}" '$0 !~ /^\.github\// && $0 != marker { count++ } END { print count + 0 }')"
             if git ls-tree -r --name-only HEAD | grep -Fxq "${MARKER_FILE}"; then
               marker_exists="true"
             fi
           fi
 
-          if [ "${has_tracked_files}" != "0" ] && [ "${marker_exists}" != "true" ] && [ "${ALLOW_UNMANAGED_TARGET}" != "true" ]; then
+          if [ "${has_unmanaged_files}" != "0" ] && [ "${marker_exists}" != "true" ] && [ "${ALLOW_UNMANAGED_TARGET}" != "true" ]; then
             echo "Refusing to overwrite unmanaged target repository content."
             echo "Run workflow_dispatch once with allow_unmanaged_target=true after verifying target repository purpose."
             exit 1
