@@ -86,9 +86,10 @@ jobs:
           esac
           EOF
           chmod 700 "${askpass_script}"
+          export GIT_ASKPASS="${askpass_script}"
+          export GIT_TERMINAL_PROMPT=0
 
-          GIT_ASKPASS="${askpass_script}" GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 "https://github.com/${TARGET_REPOSITORY}.git" "${target_dir}"
-          rm -f "${askpass_script}"
+          git clone --quiet --depth 1 "https://github.com/${TARGET_REPOSITORY}.git" "${target_dir}"
 
           cd "${target_dir}"
           git fetch --quiet origin "${TARGET_BRANCH}" || true
@@ -132,3 +133,4 @@ jobs:
 
           git commit -m "Deploy from ${SOURCE_REPOSITORY}@${SOURCE_SHA}"
           git push origin "${TARGET_BRANCH}"
+          rm -f "${askpass_script}"
