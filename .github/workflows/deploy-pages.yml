@@ -54,7 +54,7 @@ jobs:
         run: npm test
 
       - name: Build production artifacts
-        run: npm run build
+        run: npm run build:editor
 
       - name: Validate generated static site
         run: |
@@ -75,18 +75,32 @@ jobs:
           fi
 
           target_dir="${RUNNER_TEMP}/hinoia-target-repo"
+          askpass_script="${RUNNER_TEMP}/git-askpass-hinoia.sh"
           rm -rf "${target_dir}"
 
-          git clone --quiet --depth 1 "https://x-access-token:${DEPLOY_TOKEN}@github.com/${TARGET_REPOSITORY}.git" "${target_dir}"
+          cat > "${askpass_script}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) echo "x-access-token" ;;
+            *) echo "${DEPLOY_TOKEN}" ;;
+          esac
+          EOF
+          chmod 700 "${askpass_script}"
+
+          GIT_ASKPASS="${askpass_script}" GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 "https://github.com/${TARGET_REPOSITORY}.git" "${target_dir}"
+          rm -f "${askpass_script}"
 
           cd "${target_dir}"
           git fetch --quiet origin "${TARGET_BRANCH}" || true
           git checkout --quiet "${TARGET_BRANCH}" || git checkout --quiet -b "${TARGET_BRANCH}"
 
-          has_tracked_files="$(git ls-tree -r --name-only HEAD | wc -l | tr -d ' ')"
+          has_tracked_files="0"
           marker_exists="false"
-          if git ls-tree -r --name-only HEAD | grep -Fxq "${MARKER_FILE}"; then
-            marker_exists="true"
+          if git rev-parse --verify --quiet HEAD >/dev/null; then
+            has_tracked_files="$(git ls-tree -r --name-only HEAD | wc -l | tr -d ' ')"
+            if git ls-tree -r --name-only HEAD | grep -Fxq "${MARKER_FILE}"; then
+              marker_exists="true"
+            fi
           fi
 
           if [ "${has_tracked_files}" != "0" ] && [ "${marker_exists}" != "true" ] && [ "${ALLOW_UNMANAGED_TARGET}" != "true" ]; then
