@@ -206,6 +206,15 @@ export const BLEND_MODES = [
 ] as const;
 export type BlendMode = (typeof BLEND_MODES)[number];
 
+/**
+ * Lecture d'un calque audio/vidéo : `simple` = une seule fois ; `loop` = en boucle tout le long de la
+ * séquence ; `section` = une seule fois pendant la lecture, mais quand la séquence attend un clic à un
+ * point d'arrêt, le son rejoue en boucle la section qui vient d'être lue (du point d'arrêt précédent à
+ * celui-ci) ; à la reprise, il repart de l'endroit où la lecture s'était arrêtée.
+ */
+export const MEDIA_LOOP_MODES = ['simple', 'loop', 'section'] as const;
+export type MediaLoopMode = (typeof MEDIA_LOOP_MODES)[number];
+
 export const TEXT_ALIGNS = ['left', 'center', 'right'] as const;
 export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
@@ -350,7 +359,14 @@ export interface Layer {
   blendMode?: BlendMode;
   /** Décalage de lecture du média (ms) au début du calque. */
   mediaOffset: number;
+  /** Boucle du média sur toute la séquence (mode `loop`, voir `mediaLoopMode`). */
   loop: boolean;
+  /**
+   * Mode de lecture du média quand il diffère de ce que dit `loop` : seule la valeur `section` est
+   * enregistrée (absent = `loop` ou `simple` selon `loop`, donc anciens projets inchangés). Lire et
+   * écrire via `mediaLoopMode` / `withMediaLoopMode`.
+   */
+  loopMode?: 'section';
   /** Valeurs de base, utilisées quand une propriété n'a pas d'images clés. */
   props: LayerProps;
   tracks: Tracks;

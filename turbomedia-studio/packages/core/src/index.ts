@@ -8,5 +8,6 @@ export * from './factory';
 export * from './roughBrushes';
 export * from './validate';
 export * from './edit';
+export * from './mediaLoop';
 export * from './version';
 export * from './deform';

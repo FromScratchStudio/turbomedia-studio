@@ -176,6 +176,8 @@ export class TurboMediaPlayer {
   /** Horloge de fond des clips (voir `ensureClipClock`) : 0 = arrêtée. */
   private clipRafId = 0;
   private clipLastFrame = 0;
+  /** Temps (ms) passé à attendre au point d'arrêt courant : position des boucles de section (voir `advanceHold`). */
+  private holdElapsed = 0;
   /** Le lecteur est-il visible dans la page (IntersectionObserver) ? Hors écran, les clips ne tournent pas. */
   private onScreen = true;
   private readonly resolveUrl: AssetUrlResolver;
@@ -353,6 +355,7 @@ export class TurboMediaPlayer {
     this.playing = true;
     cancelAnimationFrame(this.clipRafId); // la boucle principale prend le relais pour les clips
     this.clipRafId = 0;
+    this.renderer.releaseMediaHold(); // les boucles de section reprennent là où la lecture s'était arrêtée
     this.lastFrame = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
     this.emit('play');
@@ -400,8 +403,11 @@ export class TurboMediaPlayer {
 
   seek(time: number): void {
     this.time = Math.min(this.sequence.duration, Math.max(0, time));
+    this.holdElapsed = 0;
+    this.renderer.releaseMediaHold(); // une boucle de section repart de zéro (ou s'arrête) au nouvel endroit
     this.draw();
     this.emit('timeupdate');
+    this.ensureClipClock();
   }
 
   goToSequence(index: number, time = 0): void {
@@ -409,6 +415,7 @@ export class TurboMediaPlayer {
     const bounded = Math.min(this.project.sequences.length - 1, Math.max(0, index));
     this.seqIndex = bounded;
     this.stops = this.options.mode === 'continuous' ? [this.sequence.duration] : stepStops(this.sequence);
+    this.renderer.releaseMediaHold();
     this.renderer.setScene(this.project, this.sequence);
     this.layout();
     this.syncCover(time);
@@ -475,6 +482,7 @@ export class TurboMediaPlayer {
     this.root.focus();
     this.emit('annotateend');
     if (resume) this.play();
+    else this.ensureClipClock(); // une boucle de section suspendue pendant l'annotation reprend
   }
 
   toggleAnnotating(): void {
@@ -754,13 +762,44 @@ export class TurboMediaPlayer {
 
   private readonly clipTick = (now: number): void => {
     this.clipRafId = 0;
-    if (this.playing || !this.onScreen) return;
+    if (this.playing) return;
+    if (!this.onScreen) return this.endHold(); // hors écran : pas de son en boucle non plus
     const dt = Math.min(Math.max(0, now - this.clipLastFrame), MAX_FRAME_STEP_MS);
     this.clipLastFrame = now;
     const active = this.advanceClips(dt);
     this.renderer.renderClipLayers(Math.min(this.time, this.sequence.duration - EPS));
-    if (active) this.clipRafId = requestAnimationFrame(this.clipTick);
+    const holding = this.advanceHold(dt);
+    if (active || holding) this.clipRafId = requestAnimationFrame(this.clipTick);
   };
+
+  /**
+   * La séquence attend-elle un clic à un point d'arrêt ? (Lecteur lancé, en pause pile sur un arrêt, sans
+   * annotation, chargement ni couverture d'intro en cours.) C'est là que bouclent les sons en mode `section`.
+   */
+  private heldAtStop(): boolean {
+    if (!this.started || this.playing || this.loading || this.annotating || this.coverRemaining > 0) return false;
+    return this.stops.some((s) => Math.abs(s - this.time) <= EPS);
+  }
+
+  /**
+   * Boucles de section, portées par l'horloge de fond : à chaque image de l'attente au point d'arrêt, les
+   * sons en mode `section` rejouent la section qui vient d'être lue (voir `SceneRenderer.holdMedia`).
+   * Renvoie `true` tant qu'au moins un son boucle.
+   */
+  private advanceHold(dt: number): boolean {
+    if (!this.heldAtStop()) {
+      this.endHold();
+      return false;
+    }
+    const looping = this.renderer.holdMedia(this.time, this.holdElapsed, this.stops);
+    this.holdElapsed += dt;
+    return looping;
+  }
+
+  /** Arrête les boucles de section : les sons se remettent en pause à la position de la timeline. */
+  private endHold(): void {
+    if (this.renderer.releaseMediaHold()) this.draw();
+  }
 
   destroy(): void {
     this.loading = null;
@@ -881,6 +920,7 @@ export class TurboMediaPlayer {
 
   private landOnStop(stop: number): void {
     this.time = stop;
+    this.holdElapsed = 0;
     this.draw();
     const isEnd = stop >= this.sequence.duration - EPS;
     if (isEnd && this.options.mode === 'continuous' && this.advanceSequence()) return;

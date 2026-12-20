@@ -459,6 +459,8 @@ export interface LayerStyle {
   tracks: Tracks;
   fit: Fit;
   loop: boolean;
+  /** Boucle de section (voir `Layer.loopMode`) ; absent = selon `loop`. */
+  loopMode?: 'section';
   /** Mode de fusion ; absent = `normal`. */
   blendMode?: BlendMode;
   crop?: Shape;
@@ -472,6 +474,7 @@ export interface LayerStyle {
 
 export function copyLayerStyle(layer: Layer): LayerStyle {
   const style: LayerStyle = { props: { ...layer.props }, tracks: { ...layer.tracks }, fit: layer.fit, loop: layer.loop };
+  if (layer.loopMode) style.loopMode = layer.loopMode;
   if (layer.blendMode) style.blendMode = layer.blendMode;
   if (layer.crop) style.crop = layer.crop;
   if (layer.border) style.border = layer.border;
@@ -487,8 +490,9 @@ export function copyLayerStyle(layer: Layer): LayerStyle {
 
 /** Applique une mise en page copiée : remplace entièrement (pas de fusion) crop/bordure/masque/effets/trajectoire du calque cible. */
 export function pasteLayerStyle(layer: Layer, style: LayerStyle): Layer {
-  const { blendMode, crop, border, mask, audioEffects, motionPath, ...rest } = layer;
+  const { loopMode, blendMode, crop, border, mask, audioEffects, motionPath, ...rest } = layer;
   const next: Layer = { ...rest, props: { ...style.props }, tracks: { ...style.tracks }, fit: style.fit, loop: style.loop };
+  if (style.loopMode) next.loopMode = style.loopMode;
   if (style.blendMode) next.blendMode = style.blendMode;
   if (style.crop) next.crop = style.crop;
   if (style.border) next.border = style.border;

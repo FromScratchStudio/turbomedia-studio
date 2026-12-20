@@ -14,6 +14,8 @@ import {
   getAudioEffects,
   isAnimated,
   keyframeTimes,
+  mediaLoopMode,
+  withMediaLoopMode,
   moveSequence,
   removeLayerFromGroup,
   removeMarker,
@@ -55,6 +57,7 @@ import {
   type Easing,
   type Group,
   type Layer,
+  type MediaLoopMode,
   type RoughContent,
   type SplashConfig,
   type Shot,
@@ -101,6 +104,14 @@ const TRANSFORM_PROPS: PropSpec[] = [
 ];
 const VOLUME_PROP: PropSpec = { prop: 'volume', label: 'Volume', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
 const PAN_PROP: PropSpec = { prop: 'pan', label: 'Pan (balance)', step: 5, precision: 0, suffix: '%', min: -1, max: 1, scale: 100 };
+/** Modes de lecture proposés : la boucle de section (aux points d'arrêt) n'existe que pour les sons. */
+const MEDIA_LOOP_OPTIONS: { mode: MediaLoopMode; label: string; audioOnly?: boolean }[] = [
+  { mode: 'simple', label: 'Simple (une seule fois)' },
+  { mode: 'loop', label: 'En boucle (toute la séquence)' },
+  { mode: 'section', label: "Boucle de section (aux points d'arrêt)", audioOnly: true },
+];
+const MEDIA_LOOP_HINT =
+  "Simple : lu une seule fois. En boucle : rejoue sans fin tout le long de la séquence. Boucle de section : lu normalement, mais quand la lecture attend un clic à un point d'arrêt, le son rejoue en boucle la section qui vient d'être lue ; à la reprise, il repart de là où la lecture s'était arrêtée.";
 const PROGRESS_PROP: PropSpec = { prop: 'progress', label: 'Progression sur la trajectoire', step: 5, precision: 0, suffix: '%', min: 0, max: 1, scale: 100 };
 /** Position et adoucissement du masque (voir `Mask`) : animables comme les autres propriétés, affichés seulement si un masque est actif. */
 const MASK_PROPS: PropSpec[] = [
@@ -921,10 +932,15 @@ function LayerInspector({ layer }: { layer: Layer }) {
         )}
         {isMedia && (
           <>
-            <label className="checkbox">
-              <input type="checkbox" checked={layer.loop} onChange={(e) => update((l) => ({ ...l, loop: e.target.checked }))} />
-              Lecture en boucle
-            </label>
+            <Field label="Lecture">
+              <select title={MEDIA_LOOP_HINT} value={mediaLoopMode(layer)} onChange={(e) => update((l) => withMediaLoopMode(l, e.target.value as MediaLoopMode))}>
+                {MEDIA_LOOP_OPTIONS.filter((o) => !o.audioOnly || layer.kind === 'audio' || mediaLoopMode(layer) === o.mode).map((o) => (
+                  <option key={o.mode} value={o.mode}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <label className="checkbox">
               <input type="checkbox" checked={layer.muted} onChange={(e) => update((l) => ({ ...l, muted: e.target.checked }))} />
               Muet (mixeur)
