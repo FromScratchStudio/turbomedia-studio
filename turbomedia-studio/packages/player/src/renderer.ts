@@ -11,6 +11,8 @@ import {
   findAsset,
   findClip,
   getAudioEffects,
+  mediaLoopMode,
+  sectionLoopPosition,
   sampleClip,
   sampleDeformAt,
   type Border,
@@ -107,6 +109,8 @@ interface LayerNode {
   playPending?: boolean;
   /** Instant (`performance.now()`) du dernier recalage en lecture (voir `RESYNC_COOLDOWN_MS`). */
   lastResyncAt?: number;
+  /** Boucle de section en cours (voir `holdMedia`) : numéro du tour ; absent = le média suit la timeline. */
+  holdCycle?: number;
   /** Effets audio demandés mais illisibles par Web Audio (CORS / file://) : signalé une seule fois. */
   webAudioWarned?: boolean;
   gradeFilter: SVGFilterElement;
@@ -520,7 +524,8 @@ export class SceneRenderer {
         node.borderSvg.style.display = 'none';
         node.maskBorderSvg.style.display = 'none';
         this.showInvertVeils(node, false);
-        if (node.media && !node.media.paused) node.media.pause();
+        // Un son qui finit pile sur le point d'arrêt continue sa boucle de section (voir `holdMedia`).
+        if (node.media && !node.media.paused && node.holdCycle === undefined) node.media.pause();
         continue;
       }
       // La trajectoire place le calque dans SON repère (celui du groupe s'il en a un) : elle est donc
@@ -921,12 +926,63 @@ ${await this.options.captureFontCss([...families])}`;
     }
   }
 
-  /** Élément `<video>`/`<audio>` du calque dans la scène courante (pour attendre son chargement), ou `null`. */
   /** Tous les médias (vidéo, son) de la séquence affichée — l'enregistrement vidéo en capte le son. */
   mediaElements(): HTMLMediaElement[] {
     return [...this.nodes.values()].flatMap((node) => (node.media ? [node.media] : []));
   }
 
+  /**
+   * Boucle de section (voir `sectionLoopPosition`) : pendant que la séquence attend un clic au point
+   * d'arrêt `stop` depuis `heldMs`, les calques en mode `section` rejouent en boucle la section qui vient
+   * d'être lue ; les autres médias restent en pause. À appeler à chaque image de l'attente ; renvoie
+   * `true` si au moins un calque boucle (sinon inutile de rappeler). `releaseMediaHold` y met fin.
+   */
+  holdMedia(stop: number, heldMs: number, stops: readonly number[]): boolean {
+    let looping = false;
+    for (const node of this.nodes.values()) {
+      const media = node.media;
+      const position = media ? sectionLoopPosition(node.layer, stops, stop, heldMs) : null;
+      if (!media || !position) {
+        if (node.holdCycle !== undefined) {
+          node.holdCycle = undefined;
+          media?.pause();
+        }
+        continue;
+      }
+      looping = true;
+      if (this.audioContext?.state === 'suspended') void this.audioContext.resume().catch(() => undefined);
+      if (node.holdCycle !== position.cycle) {
+        // Début de l'attente ou nouveau tour : retour immédiat au début de la section, sans attendre le
+        // délai entre deux recalages (`RESYNC_COOLDOWN_MS`).
+        node.holdCycle = position.cycle;
+        try {
+          media.currentTime = this.mediaTarget(node.layer, media, position.t);
+          node.lastResyncAt = performance.now();
+        } catch {
+          // Média pas encore prêt : la prochaine image réessaiera.
+        }
+      }
+      this.syncMedia(node, position.t, true, computeLayerState(node.layer, position.t));
+    }
+    return looping;
+  }
+
+  /**
+   * Fin de l'attente au point d'arrêt : les médias en boucle de section rendent la main à la timeline,
+   * qui les recale aussitôt là où la lecture s'était arrêtée. Renvoie `true` si un média bouclait.
+   */
+  releaseMediaHold(): boolean {
+    let released = false;
+    for (const node of this.nodes.values()) {
+      if (node.holdCycle === undefined) continue;
+      node.holdCycle = undefined;
+      node.lastResyncAt = undefined; // recalage immédiat à la reprise, sans délai
+      released = true;
+    }
+    return released;
+  }
+
+  /** Élément `<video>`/`<audio>` du calque dans la scène courante (pour attendre son chargement), ou `null`. */
   mediaElement(layerId: string): HTMLMediaElement | null {
     return this.nodes.get(layerId)?.media ?? null;
   }
@@ -1380,10 +1436,10 @@ ${await this.options.captureFontCss([...families])}`;
   private syncMedia(node: LayerNode, t: number, playing: boolean, state: LayerState): void {
     const { media, layer } = node;
     if (!media) return;
-    let target = Math.max(0, (t - layer.start + layer.mediaOffset) / 1000);
+    const target = this.mediaTarget(layer, media, t);
     const duration = media.duration;
     const known = Number.isFinite(duration) && duration > 0;
-    if (known) target = layer.loop ? target % duration : Math.min(target, duration);
+    const looping = mediaLoopMode(layer) === 'loop';
 
     const effects = getAudioEffects(layer);
     let chain = this.audioChains.get(layer.id);
@@ -1405,15 +1461,24 @@ ${await this.options.captureFontCss([...families])}`;
           media.currentTime = target;
           node.lastResyncAt = now;
         }
-        const finished = known && !layer.loop && target >= duration - 0.05;
+        const finished = known && !looping && target >= duration - 0.05;
         if (media.paused && !finished) this.playMedia(node, media);
-      } else {
+      } else if (node.holdCycle === undefined) {
+        // (En boucle de section, c'est `holdMedia` qui pilote le média pendant l'attente.)
         if (!media.paused) media.pause();
         if (drift > DRIFT_WHILE_PAUSED) media.currentTime = target;
       }
     } catch {
       // Média pas encore prêt : la prochaine image réessaiera.
     }
+  }
+
+  /** Position (s) du média à l'instant `t` de la séquence : décalage, puis boucle (mode `loop`) ou butée en fin de fichier. */
+  private mediaTarget(layer: Layer, media: HTMLMediaElement, t: number): number {
+    const target = Math.max(0, (t - layer.start + layer.mediaOffset) / 1000);
+    const duration = media.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return target;
+    return mediaLoopMode(layer) === 'loop' ? target % duration : Math.min(target, duration);
   }
 
   private dispose(node: LayerNode): void {

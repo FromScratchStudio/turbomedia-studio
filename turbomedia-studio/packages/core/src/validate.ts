@@ -688,6 +688,14 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
   const blendMode = r.optionalString('blendMode');
   if (blendMode && blendMode !== 'normal' && (BLEND_MODES as readonly string[]).includes(blendMode)) layer.blendMode = blendMode as BlendMode;
 
+  // Mode de lecture : seule `section` est enregistrée ; `loop`/`simple` explicites (écrits à la main)
+  // sont ramenés sur le booléen `loop`, une valeur inconnue est ignorée (le booléen fait foi).
+  const loopMode = r.optionalString('loopMode');
+  if (loopMode === 'section') {
+    layer.loopMode = 'section';
+    layer.loop = false;
+  } else if (loopMode === 'loop' || loopMode === 'simple') layer.loop = loopMode === 'loop';
+
   const audioEffects = parseAudioEffects(r.child('audioEffects'));
   if (audioEffects) layer.audioEffects = audioEffects;
 
