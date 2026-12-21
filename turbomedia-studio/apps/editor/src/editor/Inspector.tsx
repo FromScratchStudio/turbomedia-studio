@@ -30,6 +30,7 @@ import {
   setMotionPath,
   setProjectCover,
   setProjectAnnotations,
+  setProjectOrientation,
   setProjectRecording,
   setProjectSplash,
   setSequenceCover,
@@ -58,6 +59,7 @@ import {
   type Group,
   type Layer,
   type MediaLoopMode,
+  type ReadingOrientation,
   type RoughContent,
   type SplashConfig,
   type Shot,
@@ -1206,15 +1208,53 @@ export function RecordingToggle({ enabled, onChange }: { enabled: boolean; onCha
   );
 }
 
-/** Réglages « Fonctions du lecteur » du projet (inspecteur et fenêtre d'export) : annotations, enregistrement vidéo. */
+const ORIENTATION_OPTIONS: { value: ReadingOrientation; label: string; hint: string }[] = [
+  { value: 'auto', label: 'Automatique (suit l’appareil)', hint: 'L’histoire s’affiche droite, comme l’appareil est tenu (comportement d’avant). Le spectateur peut imposer une orientation avec le bouton ⟲ du lecteur.' },
+  {
+    value: 'landscape',
+    label: 'Paysage',
+    hint: 'Sur un téléphone ou une tablette tenu en portrait, l’histoire pivote d’un quart de tour pour remplir l’écran : le spectateur tourne son appareil pour lire. Il peut changer d’orientation avec le bouton du lecteur.',
+  },
+  {
+    value: 'portrait',
+    label: 'Portrait',
+    hint: 'Sur un téléphone ou une tablette tenu en paysage, l’histoire pivote d’un quart de tour : le spectateur tourne son appareil pour lire. Il peut changer d’orientation avec le bouton du lecteur.',
+  },
+];
+
+/**
+ * Orientation de lecture par défaut du projet (`Project.orientation`) : elle part dans l'export et s'applique
+ * sur mobile/tablette (jamais sur ordinateur, qui ne se tourne pas) ; le spectateur garde le dernier mot.
+ */
+export function OrientationSetting({ value, onChange }: { value: ReadingOrientation; onChange: (orientation: ReadingOrientation) => void }) {
+  const current = ORIENTATION_OPTIONS.find((o) => o.value === value) ?? ORIENTATION_OPTIONS[0]!;
+  return (
+    <>
+      <Field label="Orientation de lecture par défaut (mobile, tablette)">
+        <select value={value} onChange={(e) => onChange(e.target.value as ReadingOrientation)}>
+          {ORIENTATION_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <p className="hint">{current.hint}</p>
+    </>
+  );
+}
+
+/** Réglages « Fonctions du lecteur » du projet (inspecteur et fenêtre d'export) : annotations, enregistrement vidéo, orientation. */
 export function PlayerFeatureToggles() {
   const { store } = useSession();
   const annotations = useEditor((s) => s.project.annotations !== false);
   const recording = useEditor((s) => s.project.recording !== false);
+  const orientation = useEditor((s) => s.project.orientation ?? 'auto');
   return (
     <>
       <AnnotationsToggle enabled={annotations} onChange={(enabled) => store.updateProject((p) => setProjectAnnotations(p, enabled))} />
       <RecordingToggle enabled={recording} onChange={(enabled) => store.updateProject((p) => setProjectRecording(p, enabled))} />
+      <OrientationSetting value={orientation} onChange={(value) => store.updateProject((p) => setProjectOrientation(p, value))} />
     </>
   );
 }

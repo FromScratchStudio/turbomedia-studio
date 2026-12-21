@@ -896,5 +896,8 @@ export function parseProject(input: unknown): Project {
   // Seul « non » est enregistré : un projet sans le champ (ou d'avant cette option) garde les annotations.
   if (r.raw('annotations') === false) project.annotations = false;
   if (r.raw('recording') === false) project.recording = false;
+  // Orientation : seules `portrait`/`landscape` sont enregistrées ; autre valeur (ou `auto`) = champ absent.
+  const orientation = r.raw('orientation');
+  if (orientation === 'portrait' || orientation === 'landscape') project.orientation = orientation;
   return project;
 }

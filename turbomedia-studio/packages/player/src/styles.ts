@@ -16,7 +16,7 @@ export const PLAYER_CSS = `
 .tm-player{--tm-bg:#000;--tm-fg:#fff;--tm-bar:rgba(0,0,0,.65);--tm-btn:rgba(255,255,255,.15);--tm-btn-hover:rgba(255,255,255,.3);--tm-tint:rgba(0,0,0,.45);--tm-track:rgba(255,255,255,.16);color-scheme:dark;position:relative;width:100%;max-height:100%;overflow:hidden;background:var(--tm-bg);color:var(--tm-fg);outline:none;user-select:none;-webkit-user-select:none;cursor:pointer;font-family:system-ui,sans-serif;touch-action:manipulation}
 .tm-player--light{--tm-bg:#f4f3ef;--tm-fg:#1b1c20;--tm-bar:rgba(244,243,239,.85);--tm-btn:rgba(0,0,0,.07);--tm-btn-hover:rgba(0,0,0,.15);--tm-tint:rgba(244,243,239,.5);--tm-track:rgba(0,0,0,.12);color-scheme:light}
 .tm-player:fullscreen{max-height:none;height:100%;aspect-ratio:auto!important}
-.tm-player{container-type:inline-size}
+.tm-frame{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;container-type:inline-size}
 .tm-player--swipe{touch-action:pan-y pinch-zoom}
 .tm-player--fullscreen{position:fixed;inset:0;z-index:2147483646;width:100%;height:100%;height:100dvh;max-height:none;aspect-ratio:auto!important}
 .tm-player:fullscreen .tm-controls,.tm-player--fullscreen .tm-controls{padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right));padding-bottom:max(8px,env(safe-area-inset-bottom))}

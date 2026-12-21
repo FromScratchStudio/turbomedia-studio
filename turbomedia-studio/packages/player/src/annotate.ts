@@ -4,6 +4,8 @@
  * SVG posé sur la scène, en coordonnées de scène : elles restent calées quand le lecteur change de taille.
  */
 
+import { toFrameLocal } from './orientation';
+
 export type AnnotationTool = 'pen' | 'highlight' | 'rect' | 'arrow' | 'text';
 
 export const ANNOTATION_TOOLS: readonly AnnotationTool[] = ['pen', 'highlight', 'rect', 'arrow', 'text'];
@@ -147,6 +149,8 @@ export class AnnotationLayer {
   private activeFlag = false;
   /** Appelé après chaque changement (ajout, annulation, effacement) — la barre d'outils met à jour ses boutons. */
   onChange: () => void = () => undefined;
+  /** Le cadre du lecteur pivote d'un quart de tour (orientation de lecture, voir `needsQuarterTurn`) : le pointeur est converti en conséquence. */
+  quarterTurn = false;
 
   constructor(
     private readonly doc: Document,
@@ -210,9 +214,13 @@ export class AnnotationLayer {
   /** Point du pointeur, en coordonnées de scène. */
   toStage(clientX: number, clientY: number): AnnotationPoint {
     const box = this.el.getBoundingClientRect();
-    const sx = box.width > 0 ? this.stage.width / box.width : 1;
-    const sy = box.height > 0 ? this.stage.height / box.height : 1;
-    return { x: (clientX - box.left) * sx, y: (clientY - box.top) * sy };
+    // Cadre pivoté : la boîte à l'écran est couchée (largeur à l'écran = hauteur de la scène).
+    const shownWidth = this.quarterTurn ? box.height : box.width;
+    const shownHeight = this.quarterTurn ? box.width : box.height;
+    const sx = shownWidth > 0 ? this.stage.width / shownWidth : 1;
+    const sy = shownHeight > 0 ? this.stage.height / shownHeight : 1;
+    const local = toFrameLocal(clientX, clientY, box, this.quarterTurn);
+    return { x: local.x * sx, y: local.y * sy };
   }
 
   /** SVG autonome (dimensions de la scène), prêt à être rastérisé par-dessus la capture de la scène. */
@@ -289,9 +297,9 @@ export class AnnotationLayer {
     input.className = 'tm-annotate-input';
     input.placeholder = 'Votre note…';
     input.setAttribute('aria-label', 'Texte de l’annotation');
-    const host = this.overlayHost.getBoundingClientRect();
-    input.style.left = `${clientX - host.left}px`;
-    input.style.top = `${clientY - host.top}px`;
+    const local = toFrameLocal(clientX, clientY, this.overlayHost.getBoundingClientRect(), this.quarterTurn);
+    input.style.left = `${local.x}px`;
+    input.style.top = `${local.y}px`;
     input.style.color = this.color;
     const width = this.strokeWidth;
     const color = this.color;
