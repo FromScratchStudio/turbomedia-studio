@@ -93,13 +93,16 @@ function demoPage(project: Project, options: ExportOptions): string {
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>${title}</title>
 ${coverMetaTags(project)}<style>
   html, body { margin: 0; height: 100%; background: #111; }
   /* La page suit le thème du player (clair : choisi, ou automatique sur un système en clair). */
   body:has(.tm-player--light) { background: #e9e8e3; }
-  main { height: 100%; display: flex; align-items: center; justify-content: center; }
+  /* 100dvh : hauteur réellement visible sur mobile (barres du navigateur déduites), pas celle de l'écran entier. */
+  main { height: 100%; height: 100dvh; display: flex; align-items: center; justify-content: center; }
   .turbomedia { width: 100%; height: 100%; }
 </style>
 </head>

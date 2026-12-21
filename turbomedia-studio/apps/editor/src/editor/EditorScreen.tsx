@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { SINGLE_PANEL_MAX_WIDTH, useDisplay } from '../components/display';
 import { startDrag } from '../components/drag';
 import { notify, notifyError } from '../components/notify';
 import { installTouchTracking } from '../components/touch';
@@ -23,7 +24,7 @@ import { bindShortcuts } from './shortcuts';
 import { bindTouchGestures } from './touchGestures';
 import { StageCanvas } from './StageCanvas';
 import { Timeline } from './Timeline';
-import { TopBar } from './TopBar';
+import { TopBar, type SidePanel } from './TopBar';
 
 interface Props {
   opened: OpenedProject;
@@ -54,11 +55,41 @@ function createSession(opened: OpenedProject, mode: StorageMode): { session: Edi
 
 const MIN_TIMELINE_HEIGHT = 160;
 const DEFAULT_TIMELINE_HEIGHT = 280;
+/** Tablette : timeline plus basse au départ (la scène a besoin de la hauteur, surtout en paysage). */
+const TABLET_TIMELINE_HEIGHT = 200;
+/** Barre de redimensionnement de la timeline : fine à la souris, plus épaisse au doigt (et en tablette, où elle porte le bouton masquer/afficher). */
+const RESIZE_BAR = { compact: 6, comfortable: 14, tablet: 28 } as const;
+
+/** Colonnes de la zone centrale en tablette : la scène, et les panneaux latéraux ouverts. */
+export function tabletColumns(panels: Record<SidePanel, boolean>): string {
+  return [panels.assets ? 'minmax(220px, 280px)' : '', 'minmax(0, 1fr)', panels.inspector ? 'minmax(260px, 320px)' : ''].filter(Boolean).join(' ');
+}
+
+/**
+ * Ouvre/ferme un panneau latéral en tablette. Sur un écran étroit (portrait), un seul panneau tient à côté
+ * de la scène : ouvrir l'un ferme l'autre.
+ */
+export function togglePanel(panels: Record<SidePanel, boolean>, panel: SidePanel, width: number): Record<SidePanel, boolean> {
+  const open = !panels[panel];
+  const next = { ...panels, [panel]: open };
+  if (open && width < SINGLE_PANEL_MAX_WIDTH) next[panel === 'assets' ? 'inspector' : 'assets'] = false;
+  return next;
+}
 
 export function EditorScreen({ opened, mode, onClose }: Props) {
   const { session, autosaver } = useMemo(() => createSession(opened, mode), [opened, mode]);
   const [overlay, setOverlay] = useState<'preview' | 'export' | 'mixer' | 'sampler' | null>(null);
-  const [timelineHeight, setTimelineHeight] = useState(DEFAULT_TIMELINE_HEIGHT);
+  const display = useDisplay();
+  const tablet = display.layout === 'tablet';
+  const [timelineHeight, setTimelineHeight] = useState(() => (tablet ? TABLET_TIMELINE_HEIGHT : DEFAULT_TIMELINE_HEIGHT));
+  const [timelineOpen, setTimelineOpen] = useState(true);
+  // Tablette : propriétés ouvertes d'emblée s'il reste assez de place pour la scène, ressources à la demande.
+  const [panels, setPanels] = useState<Record<SidePanel, boolean>>(() => ({ assets: false, inspector: display.env.width >= SINGLE_PANEL_MAX_WIDTH }));
+  const narrow = display.env.width < SINGLE_PANEL_MAX_WIDTH;
+  useEffect(() => {
+    // Rotation en portrait avec les deux panneaux ouverts : on garde les propriétés.
+    if (narrow) setPanels((p) => (p.assets && p.inspector ? { ...p, assets: false } : p));
+  }, [narrow]);
 
   useEffect(() => {
     const { project } = session.store.getState();
@@ -115,22 +146,46 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
     startDrag(e, (_dx, dy) => setTimelineHeight(Math.min(max, Math.max(MIN_TIMELINE_HEIGHT, start - dy))));
   };
 
+  const resizeBar = tablet ? RESIZE_BAR.tablet : RESIZE_BAR[display.density];
+  const timelineRow = tablet && !timelineOpen ? 0 : timelineHeight;
+  const className = ['editor', tablet ? 'editor--tablet' : '', tablet && !timelineOpen ? 'editor--timeline-closed' : ''].filter(Boolean).join(' ');
+
   return (
     <SessionProvider session={session}>
-      <div className="editor" style={{ gridTemplateRows: `auto minmax(0, 1fr) 6px ${timelineHeight}px` }}>
+      <div className={className} style={{ gridTemplateRows: `auto minmax(0, 1fr) ${resizeBar}px ${timelineRow}px` }}>
         <TopBar
           onClose={close}
           onPreview={() => setOverlay('preview')}
           onExport={() => setOverlay('export')}
           onMixer={() => setOverlay('mixer')}
           onSampler={() => setOverlay('sampler')}
+          layout={display.layout}
+          panels={panels}
+          onTogglePanel={(panel) => setPanels((p) => togglePanel(p, panel, display.env.width))}
         />
-        <div className="editor__main">
-          <AssetPanel />
-          <StageCanvas />
-          <Inspector />
-        </div>
-        <div className="editor__resize" onPointerDown={onResizeTimeline} title="Glisser pour redimensionner la timeline" />
+        {tablet ? (
+          <div className="editor__main" style={{ gridTemplateColumns: tabletColumns(panels) }}>
+            {panels.assets && <AssetPanel />}
+            <StageCanvas />
+            {panels.inspector && <Inspector />}
+          </div>
+        ) : (
+          <div className="editor__main">
+            <AssetPanel />
+            <StageCanvas />
+            <Inspector />
+          </div>
+        )}
+        {tablet ? (
+          <div className="editor__resize editor__resize--tablet" onPointerDown={timelineOpen ? onResizeTimeline : undefined} title={timelineOpen ? 'Glisser pour redimensionner la timeline' : undefined}>
+            {timelineOpen && <span className="editor__grip" aria-hidden />}
+            <button type="button" className="editor__timeline-toggle" onPointerDown={(e) => e.stopPropagation()} onClick={() => setTimelineOpen((o) => !o)} aria-expanded={timelineOpen}>
+              {timelineOpen ? '▾ Masquer la timeline' : '▴ Afficher la timeline'}
+            </button>
+          </div>
+        ) : (
+          <div className="editor__resize" onPointerDown={onResizeTimeline} title="Glisser pour redimensionner la timeline" />
+        )}
         <Timeline />
         {overlay === 'preview' && <PreviewModal onClose={() => setOverlay(null)} />}
         {overlay === 'export' && <ExportDialog onClose={() => setOverlay(null)} />}

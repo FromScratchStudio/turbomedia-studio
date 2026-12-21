@@ -72,6 +72,16 @@ describe('exportProject — couverture', () => {
     const html = files.written['export/index.html']!;
     expect(html).not.toContain('og:image');
   });
+
+  it('page exportée adaptée au mobile : encoche (viewport-fit), écran d’accueil, hauteur réellement visible (100dvh)', async () => {
+    const project = createProject({ title: 'Mobile' });
+    const files = memoryFiles();
+    await exportProject(project, files, { mode: 'step', controls: true, startOverlay: true });
+    const html = files.written['export/index.html']!;
+    expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
+    expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes">');
+    expect(html).toMatch(/main \{[^}]*height: 100dvh;/);
+  });
 });
 
 describe('exportProject — polices BD', () => {
