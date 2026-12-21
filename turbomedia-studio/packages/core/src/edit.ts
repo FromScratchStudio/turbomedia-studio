@@ -19,6 +19,7 @@ import { moveDeformKeyframesAt, removeDeformKeyframesAt, setDeformKeyframesEaseA
 import type { ChannelHost } from './deform/channels';
 import { createId } from './ids';
 import type {
+  ReadingOrientation,
   AnimatableProp,
   Animated,
   Asset,
@@ -752,6 +753,12 @@ export function setProjectSplash(project: Project, splash: SplashConfig | undefi
 export function setProjectAnnotations(project: Project, enabled: boolean): Project {
   const { annotations: _previous, ...rest } = project;
   return enabled ? rest : { ...rest, annotations: false };
+}
+
+/** Orientation de lecture par défaut du projet (voir `Project.orientation`) ; `auto` = champ absent. */
+export function setProjectOrientation(project: Project, orientation: ReadingOrientation): Project {
+  const { orientation: _previous, ...rest } = project;
+  return orientation === 'auto' ? rest : { ...rest, orientation };
 }
 
 /** Autorise ou non l'enregistrement vidéo de l'écran par le spectateur (voir `Project.recording`) ; « oui » = champ absent. */

@@ -1,4 +1,4 @@
-import { isExternalUrl, parseProject, stepStops, type Cover, type PlayClipOptions, type Project, type Sequence } from '@turbomedia/core';
+import { isExternalUrl, parseProject, stepStops, type Cover, type PlayClipOptions, type Project, type ReadingOrientation, type Sequence } from '@turbomedia/core';
 import { DEFORM_BACKENDS, type DeformBackend } from './deform';
 import { SceneRenderer, type AssetUrlResolver } from './renderer';
 import { injectPlayerStyles } from './styles';
@@ -7,6 +7,8 @@ import { criticalAssets, criticalWindowEnd, ImagePreloader, MediaPreloader, medi
 import { Splash, type SplashContent } from './splash';
 import { usedComicFamilies } from './comicFontFamilies';
 import { AnnotationLayer, AnnotationToolbar, applyRecordButton, composeScreenshot, saveBlob, screenshotFileName } from './annotate';
+import { effectiveOrientation, frameGeometry, needsQuarterTurn, nextOrientation, ORIENTATION_ICONS, ORIENTATION_LABELS } from './orientation';
+import { exitNativeFullscreen, nativeFullscreenElement, requestNativeFullscreen, swipeDirection, type TouchPoint } from './touch';
 import { formatRecordingTime, recordingFileName, recordingSupported, ScreenRecorder, type RecordingAudio, type RecordingResult } from './record';
 
 export type PlaybackMode = 'step' | 'continuous';
@@ -21,6 +23,11 @@ export interface PlayerOptions {
   startOverlay?: boolean;
   keyboard?: boolean;
   clickToAdvance?: boolean;
+  /**
+   * Écran tactile (défaut : `true`) : glisser le doigt horizontalement tourne la page — vers la gauche,
+   * étape suivante ; vers la droite, étape précédente. Le défilement vertical de la page reste possible.
+   */
+  swipe?: boolean;
   loop?: boolean;
   /** Base de résolution des chemins d'assets relatifs (par défaut : URL du JSON ou du document). */
   baseUrl?: string;
@@ -64,6 +71,14 @@ export interface PlayerOptions {
    * navigateur demande son autorisation, un refus n'empêche pas d'enregistrer). `false` : jamais de micro.
    */
   recordMicrophone?: boolean;
+  /**
+   * Orientation de lecture par défaut sur écran tactile (remplace celle du projet, `Project.orientation`) :
+   * `landscape`/`portrait` font pivoter l'histoire d'un quart de tour quand l'appareil est tenu dans l'autre
+   * sens ; `auto` : jamais. Le spectateur peut la changer (bouton d'orientation, voir `orientationSwitch`).
+   */
+  orientation?: ReadingOrientation;
+  /** Bouton d'orientation de lecture dans les contrôles (défaut : `true`). */
+  orientationSwitch?: boolean;
 }
 
 /** Durée minimale par défaut de l'écran de chargement à l'ouverture (ms). */
@@ -97,7 +112,7 @@ export interface PlayerState {
   clip?: { layerId: string; clipId: string; name: string };
 }
 
-export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend' | 'annotatestart' | 'annotateend' | 'recordstart' | 'recordend';
+export type PlayerEvent = 'play' | 'pause' | 'step' | 'sequencechange' | 'end' | 'timeupdate' | 'clipend' | 'annotatestart' | 'annotateend' | 'recordstart' | 'recordend' | 'orientationchange';
 
 /** État d'un calque animé par des clips (voir `TurboMediaPlayer.clipState`). */
 export interface LayerClipState {
@@ -144,9 +159,14 @@ const EPS = 1;
 
 export class TurboMediaPlayer {
   readonly root: HTMLDivElement;
+  /**
+   * Cadre qui porte tout le contenu du lecteur (scène, contrôles, annotation, écrans) : il pivote d'un quart
+   * de tour quand l'orientation de lecture le demande (voir `layout`), le reste suit.
+   */
+  private readonly frame: HTMLDivElement;
   private readonly viewport: HTMLDivElement;
   private readonly renderer: SceneRenderer;
-  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme' | 'splashMinMs'>>;
+  private readonly options: Required<Omit<PlayerOptions, 'sequence' | 'resolveUrl' | 'baseUrl' | 'deformBackend' | 'theme' | 'splashMinMs' | 'orientation'>>;
   private readonly splashMinMs: number;
   /** L'écran d'ouverture (durée minimale) a-t-il déjà été joué ? Seul le premier chargement le subit. */
   private introShown = false;
@@ -161,7 +181,13 @@ export class TurboMediaPlayer {
   private loadToken = 0;
   private readonly listeners = new Map<PlayerEvent, Set<Listener>>();
   private readonly cleanups: (() => void)[] = [];
-  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement; record: HTMLButtonElement | null } | null = null;
+  private controls: { bar: HTMLDivElement; play: HTMLButtonElement; counter: HTMLSpanElement; progress: HTMLDivElement; theme: HTMLButtonElement; record: HTMLButtonElement | null; orientation: HTMLButtonElement | null } | null = null;
+  /** Orientation par défaut (intégration, sinon projet) ; ne s'applique d'elle-même que sur écran tactile. */
+  private readonly preferredOrientation: ReadingOrientation;
+  /** Orientation choisie par le spectateur (bouton), `null` tant qu'il n'a rien choisi. */
+  private readerOrientation: ReadingOrientation | null = null;
+  /** Le cadre pivote-t-il actuellement d'un quart de tour ? */
+  private turned = false;
   private themeSetting: PlayerTheme = 'dark';
   /** Préférence « clair » du système, suivie en direct pour le thème `auto` (`null` hors navigateur). */
   private readonly lightScheme: MediaQueryList | null;
@@ -201,6 +227,10 @@ export class TurboMediaPlayer {
   /** Message bref en bas du lecteur (vidéo enregistrée, échec…). */
   private noticeEl: HTMLDivElement | null = null;
   private noticeTimer = 0;
+  /** Un glissé tactile vient de naviguer : le `click` qui pourrait le suivre ne doit pas avancer une 2ᵉ fois. */
+  private suppressClickUntil = 0;
+  /** Plein écran simulé (navigateurs sans plein écran d'élément : Safari sur iPhone) : `overflow` d'origine de la page. */
+  private pseudoFullscreen: { overflow: string } | null = null;
 
   /** Charge un projet depuis une URL de JSON, un objet déjà parsé ou un JSON brut, puis monte le player. */
   static async load(container: HTMLElement, source: string | unknown, options: PlayerOptions = {}): Promise<TurboMediaPlayer> {
@@ -235,12 +265,15 @@ export class TurboMediaPlayer {
       startOverlay: options.startOverlay ?? true,
       keyboard: options.keyboard ?? true,
       clickToAdvance: options.clickToAdvance ?? true,
+      swipe: options.swipe ?? true,
       loop: options.loop ?? false,
       preload: options.preload ?? true,
       annotations: (options.annotations ?? true) && project.annotations !== false,
       recording: (options.recording ?? true) && project.recording !== false && recordingSupported(doc.defaultView),
       recordMicrophone: options.recordMicrophone ?? true,
+      orientationSwitch: options.orientationSwitch ?? true,
     };
+    this.preferredOrientation = options.orientation ?? project.orientation ?? 'auto';
     this.splashMinMs = Math.max(0, options.splashMinMs ?? SPLASH_MIN_MS);
     const baseUrl = options.baseUrl ?? doc.baseURI;
     const resolveUrl = options.resolveUrl ?? ((asset) => (isExternalUrl(asset.src) ? asset.src : new URL(asset.src, baseUrl).href));
@@ -253,14 +286,17 @@ export class TurboMediaPlayer {
     this.root.setAttribute('role', 'region');
     this.root.setAttribute('aria-label', project.title);
 
+    this.frame = doc.createElement('div');
+    this.frame.className = 'tm-frame';
+    this.root.appendChild(this.frame);
     this.viewport = doc.createElement('div');
     this.viewport.className = 'tm-viewport';
-    this.root.appendChild(this.viewport);
+    this.frame.appendChild(this.viewport);
     this.renderer = new SceneRenderer(this.viewport, { mode: 'player', resolveUrl, deformBackend: options.deformBackend });
     this.preloader = new ImagePreloader(doc);
     this.mediaPreloader = new MediaPreloader(doc);
     this.splash = this.options.preload ? new Splash(doc, this.splashContent()) : null;
-    if (this.splash) this.root.appendChild(this.splash.el);
+    if (this.splash) this.frame.appendChild(this.splash.el);
 
     this.lightScheme = lightSchemeQuery(doc.defaultView);
     if (this.lightScheme) {
@@ -429,10 +465,67 @@ export class TurboMediaPlayer {
     this.renderer.setMuted(muted);
   }
 
+  /** Le player occupe-t-il tout l'écran (plein écran natif, ou simulé là où le navigateur ne le permet pas) ? */
+  get fullscreen(): boolean {
+    return this.pseudoFullscreen !== null || nativeFullscreenElement(this.root.ownerDocument) === this.root;
+  }
+
+  /**
+   * Bascule le plein écran. Là où le navigateur ne sait pas mettre un élément en plein écran (Safari sur
+   * iPhone) ou le refuse, le player occupe toute la fenêtre à la place (plein écran simulé, sortie par le même
+   * bouton ou Échap). Sur mobile, une histoire en paysage demande en plus l'orientation paysage (si permis).
+   */
   toggleFullscreen(): void {
     const doc = this.root.ownerDocument;
-    if (doc.fullscreenElement) void doc.exitFullscreen();
-    else void this.root.requestFullscreen?.().catch(() => undefined);
+    if (this.pseudoFullscreen) return this.setPseudoFullscreen(false);
+    if (nativeFullscreenElement(doc)) {
+      exitNativeFullscreen(doc);
+      return;
+    }
+    const request = requestNativeFullscreen(this.root);
+    if (!request) return this.setPseudoFullscreen(true);
+    void request.then(
+      () => this.lockLandscape(),
+      () => this.setPseudoFullscreen(true),
+    );
+  }
+
+  private setPseudoFullscreen(on: boolean): void {
+    const body = this.root.ownerDocument.body;
+    if (on && !this.pseudoFullscreen) {
+      this.pseudoFullscreen = { overflow: body.style.overflow };
+      body.style.overflow = 'hidden'; // la page ne défile plus derrière le player
+      this.root.classList.add('tm-player--fullscreen');
+      this.lockLandscape();
+    } else if (!on && this.pseudoFullscreen) {
+      body.style.overflow = this.pseudoFullscreen.overflow;
+      this.pseudoFullscreen = null;
+      this.root.classList.remove('tm-player--fullscreen');
+      this.unlockOrientation();
+    }
+    this.layout();
+  }
+
+  /**
+   * Plein écran sur mobile/tablette : demande au système l'orientation de lecture (choisie, sinon celle de
+   * l'histoire si elle est en paysage). Ignoré si refusé ou non pris en charge (Safari) : le quart de tour
+   * du cadre prend alors le relais (voir `layout`).
+   */
+  private lockLandscape(): void {
+    const { width, height } = this.project.stage;
+    const view = this.root.ownerDocument.defaultView;
+    const screenOrientation = view?.screen?.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void> }) | undefined;
+    if (!screenOrientation?.lock || !this.touchScreen()) return;
+    const wanted = this.orientation !== 'auto' ? this.orientation : width > height ? 'landscape' : null;
+    if (wanted) void screenOrientation.lock(wanted).catch(() => undefined);
+  }
+
+  private unlockOrientation(): void {
+    try {
+      this.root.ownerDocument.defaultView?.screen?.orientation?.unlock?.();
+    } catch {
+      // non verrouillée ou non prise en charge
+    }
   }
 
   // ─── Annotations & capture ─────────────────────────────────────────────────
@@ -461,7 +554,7 @@ export class TurboMediaPlayer {
     const annotator = this.ensureAnnotator();
     annotator.layer.active = true;
     this.root.classList.add('tm-player--annotating');
-    this.root.appendChild(annotator.toolbar.el);
+    this.frame.appendChild(annotator.toolbar.el);
     annotator.toolbar.refresh();
     this.emit('annotatestart');
   }
@@ -512,7 +605,8 @@ export class TurboMediaPlayer {
   private ensureAnnotator(): { layer: AnnotationLayer; toolbar: AnnotationToolbar } {
     if (this.annotator) return this.annotator;
     const doc = this.root.ownerDocument;
-    const layer = new AnnotationLayer(doc, this.project.stage, this.viewport, this.root);
+    const layer = new AnnotationLayer(doc, this.project.stage, this.viewport, this.frame);
+    layer.quarterTurn = this.turned;
     const toolbar = new AnnotationToolbar(doc, layer, {
       capture: () => {
         toolbar.say('Capture…');
@@ -659,7 +753,7 @@ export class TurboMediaPlayer {
       badge.textContent = `● ${formatRecordingTime(this.recorder?.elapsedMs ?? 0)}${mic}`;
     };
     tick();
-    this.root.appendChild(badge);
+    this.frame.appendChild(badge);
     this.recordBadge = badge;
     this.recordTimer = doc.defaultView?.setInterval(tick, 500) ?? 0;
   }
@@ -680,7 +774,7 @@ export class TurboMediaPlayer {
       this.noticeEl.setAttribute('role', 'status');
     }
     this.noticeEl.textContent = message;
-    this.root.appendChild(this.noticeEl);
+    this.frame.appendChild(this.noticeEl);
     const view = doc.defaultView;
     view?.clearTimeout(this.noticeTimer);
     this.noticeTimer =
@@ -818,6 +912,7 @@ export class TurboMediaPlayer {
     this.recorder = null;
     this.hideRecordBadge();
     this.root.ownerDocument.defaultView?.clearTimeout(this.noticeTimer);
+    this.setPseudoFullscreen(false);
     this.renderer.destroy();
     this.root.remove();
   }
@@ -1120,12 +1215,64 @@ export class TurboMediaPlayer {
 
   private layout(): void {
     const { width, height } = this.project.stage;
+    const turned = needsQuarterTurn(this.orientation, this.screenPortrait());
+    if (turned !== this.turned) {
+      this.turned = turned;
+      this.root.classList.toggle('tm-player--turned', turned);
+      if (this.annotator) this.annotator.layer.quarterTurn = turned;
+    }
+    // Pivoté, le lecteur prend la forme de l'histoire couchée (haut et étroit pour une histoire en paysage).
+    this.root.style.aspectRatio = turned ? `${height} / ${width}` : `${width} / ${height}`;
     const box = this.root.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) return;
-    const scale = Math.min(box.width / width, box.height / height);
-    const dx = (box.width - width * scale) / 2;
-    const dy = (box.height - height * scale) / 2;
+    Object.assign(this.frame.style, frameGeometry(box.width, box.height, turned));
+    const frameWidth = turned ? box.height : box.width;
+    const frameHeight = turned ? box.width : box.height;
+    const scale = Math.min(frameWidth / width, frameHeight / height);
+    const dx = (frameWidth - width * scale) / 2;
+    const dy = (frameHeight - height * scale) / 2;
     this.viewport.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+  }
+
+  /** Orientation de lecture appliquée (choix du spectateur, sinon celle du projet sur écran tactile, voir `effectiveOrientation`). */
+  get orientation(): ReadingOrientation {
+    return effectiveOrientation(this.readerOrientation, this.preferredOrientation, this.touchScreen());
+  }
+
+  /** L'histoire est-elle affichée pivotée d'un quart de tour (orientation imposée, appareil tenu dans l'autre sens) ? */
+  get rotated(): boolean {
+    return this.turned;
+  }
+
+  /** Choix du spectateur : `landscape`/`portrait` (l'histoire pivote si l'appareil est tenu dans l'autre sens) ou `auto`. */
+  setOrientation(orientation: ReadingOrientation): void {
+    this.readerOrientation = orientation;
+    this.layout();
+    this.updateOrientationButton();
+    this.emit('orientationchange');
+  }
+
+  private touchScreen(): boolean {
+    return this.root.ownerDocument.defaultView?.matchMedia?.('(pointer: coarse)').matches ?? false;
+  }
+
+  /** Écran (fenêtre) tenu en portrait ? */
+  private screenPortrait(): boolean {
+    const view = this.root.ownerDocument.defaultView;
+    if (!view) return false;
+    const query = view.matchMedia?.('(orientation: portrait)');
+    return query ? query.matches : view.innerHeight > view.innerWidth;
+  }
+
+  private updateOrientationButton(): void {
+    const button = this.controls?.orientation;
+    if (!button) return;
+    const current = this.orientation;
+    const label = `Orientation de lecture : ${ORIENTATION_LABELS[current]} — toucher pour passer en ${ORIENTATION_LABELS[nextOrientation(current)]}`;
+    button.textContent = ORIENTATION_ICONS[current];
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.dataset['orientation'] = current;
   }
 
   private bindEvents(): void {
@@ -1160,14 +1307,38 @@ export class TurboMediaPlayer {
 
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
+      if (performance.now() < this.suppressClickUntil) return;
       if (this.annotating || !this.options.clickToAdvance || target.closest('.tm-controls, .tm-start, .tm-layer--interactive, .tm-annotate-bar, .tm-rec-badge, .tm-notice')) return;
       this.next();
     };
     this.root.addEventListener('click', onClick);
     this.cleanups.push(() => this.root.removeEventListener('click', onClick));
 
+    // Plein écran natif quitté par le système (geste, touche Échap du navigateur) : orientation libérée.
+    const onFullscreenChange = () => {
+      if (!nativeFullscreenElement(doc)) this.unlockOrientation();
+    };
+    for (const type of ['fullscreenchange', 'webkitfullscreenchange']) {
+      doc.addEventListener(type, onFullscreenChange);
+      this.cleanups.push(() => doc.removeEventListener(type, onFullscreenChange));
+    }
+
+    if (this.options.swipe) this.bindSwipe();
+
+    // Appareil tourné (ou rotation automatique activée/désactivée) : le cadre pivote ou se redresse.
+    const orientationQuery = view?.matchMedia?.('(orientation: portrait)');
+    if (orientationQuery?.addEventListener) {
+      const onOrientation = () => this.layout();
+      orientationQuery.addEventListener('change', onOrientation);
+      this.cleanups.push(() => orientationQuery.removeEventListener('change', onOrientation));
+    }
+
     if (this.options.keyboard) {
       const onKey = (event: KeyboardEvent) => {
+        if (event.key === 'Escape' && this.pseudoFullscreen && !this.annotating) {
+          event.preventDefault();
+          return this.setPseudoFullscreen(false);
+        }
         if (this.annotating) {
           // Pendant l'annotation, les touches de navigation ne font rien (l'image doit rester figée).
           if (event.key === 'Escape') this.stopAnnotating();
@@ -1197,6 +1368,48 @@ export class TurboMediaPlayer {
     }
   }
 
+  /**
+   * Glisser un doigt horizontalement sur la scène tourne la page (voir `swipeDirection`). Événements
+   * `touch*` (pas `pointer*`) : le navigateur ne les annule pas quand la page défile verticalement.
+   */
+  private bindSwipe(): void {
+    this.root.classList.add('tm-player--swipe');
+    let start: TouchPoint | null = null;
+    const ignored = (target: EventTarget | null) =>
+      target instanceof Element && target.closest('.tm-controls, .tm-start, .tm-layer--interactive, .tm-annotate-bar, .tm-rec-badge') !== null;
+    const onStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      start = event.touches.length === 1 && touch && !ignored(event.target) ? { ...this.readerPoint(touch.clientX, touch.clientY), t: performance.now() } : null;
+    };
+    const onEnd = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      const from = start;
+      start = null;
+      if (!from || !touch || this.annotating || event.touches.length > 0) return;
+      const now = performance.now();
+      const direction = swipeDirection(from, { ...this.readerPoint(touch.clientX, touch.clientY), t: now });
+      if (!direction) return;
+      this.suppressClickUntil = now + 500;
+      this.dismissStartOverlay();
+      if (direction === 'next') this.next();
+      else this.prev();
+    };
+    const onCancel = () => (start = null);
+    this.root.addEventListener('touchstart', onStart, { passive: true });
+    this.root.addEventListener('touchend', onEnd, { passive: true });
+    this.root.addEventListener('touchcancel', onCancel, { passive: true });
+    this.cleanups.push(() => {
+      this.root.removeEventListener('touchstart', onStart);
+      this.root.removeEventListener('touchend', onEnd);
+      this.root.removeEventListener('touchcancel', onCancel);
+    });
+  }
+
+  /** Point d'écran vu par le spectateur : cadre pivoté, son « horizontal » est la verticale de l'écran. */
+  private readerPoint(clientX: number, clientY: number): { x: number; y: number } {
+    return this.turned ? { x: clientY, y: -clientX } : { x: clientX, y: clientY };
+  }
+
   private buildStartOverlay(): void {
     const doc = this.root.ownerDocument;
     const button = doc.createElement('button');
@@ -1208,16 +1421,18 @@ export class TurboMediaPlayer {
       this.start();
     });
     button.appendChild(this.brandMark());
-    this.root.appendChild(button);
+    this.frame.appendChild(button);
   }
 
   private buildControls(): void {
     const doc = this.root.ownerDocument;
     const bar = doc.createElement('div');
     bar.className = 'tm-controls';
-    const button = (label: string, title: string, action: () => void) => {
+    const button = (label: string, title: string, action: () => void, role?: string) => {
       const b = doc.createElement('button');
       b.type = 'button';
+      // Rôle lu par la feuille de style : sur un player étroit (mobile), les boutons secondaires se masquent.
+      if (role) b.dataset['tmRole'] = role;
       b.textContent = label;
       b.title = title;
       b.setAttribute('aria-label', title);
@@ -1228,28 +1443,31 @@ export class TurboMediaPlayer {
       bar.appendChild(b);
       return b;
     };
-    button('⏮', 'Précédent', () => this.prev());
-    const play = button('▶', 'Lecture / pause', () => this.toggle());
-    button('⏭', 'Suivant', () => this.next());
+    button('⏮', 'Précédent', () => this.prev(), 'prev');
+    const play = button('▶', 'Lecture / pause', () => this.toggle(), 'play');
+    button('⏭', 'Suivant', () => this.next(), 'next');
     const counter = doc.createElement('span');
     counter.className = 'tm-counter';
     bar.appendChild(counter);
     // Libellé/infobulle posés par `applyTheme` (dépendent du thème affiché).
-    const theme = button('☀', 'Thème clair / sombre', () => this.setTheme(this.resolvedTheme === 'light' ? 'dark' : 'light'));
-    if (this.options.annotations) button('✎', 'Annoter l’écran : tracer, surligner, encadrer, capturer (met en pause) — touche A', () => this.toggleAnnotating());
+    const theme = button('☀', 'Thème clair / sombre', () => this.setTheme(this.resolvedTheme === 'light' ? 'dark' : 'light'), 'theme');
+    if (this.options.annotations) button('✎', 'Annoter l’écran : tracer, surligner, encadrer, capturer (met en pause) — touche A', () => this.toggleAnnotating(), 'annotate');
     let record: HTMLButtonElement | null = null;
     if (this.options.recording) {
-      record = button('⏺', '', () => this.toggleRecording());
+      record = button('⏺', '', () => this.toggleRecording(), 'record');
       record.classList.add('tm-record');
       applyRecordButton(record, false);
     }
-    button('⛶', 'Plein écran', () => this.toggleFullscreen());
+    // Libellé posé par `updateOrientationButton` (dépend de l'orientation courante).
+    const orientation = this.options.orientationSwitch ? button('', '', () => this.setOrientation(nextOrientation(this.orientation)), 'orientation') : null;
+    button('⛶', 'Plein écran', () => this.toggleFullscreen(), 'fullscreen');
     bar.appendChild(this.brandMark());
 
     const progress = doc.createElement('div');
     progress.className = 'tm-progress';
-    this.root.append(bar, progress);
-    this.controls = { bar, play, counter, progress, theme, record };
+    this.frame.append(bar, progress);
+    this.controls = { bar, play, counter, progress, theme, record, orientation };
+    this.updateOrientationButton();
   }
 
   /** Logo HINOIA (masque CSS teinté par `currentColor` : inversé avec le thème, voir `HINOIA_LOGO_DATA_URI`). */

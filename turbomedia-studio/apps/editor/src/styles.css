@@ -78,6 +78,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* Tablette/mobile : hauteur réellement visible (barres du navigateur déduites) — sinon la timeline passe sous la barre de Safari. */
+@supports (height: 100dvh) { #root { height: 100dvh; } }
 body { background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); overflow: hidden; }
 h1, h2, h3, h4 { margin: 0; font-weight: 600; }
 code, kbd, pre { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; }
@@ -208,8 +210,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .topbar__group select { width: 200px; }
 .topbar__history { white-space: nowrap; }
 /* Écran tactile : cibles assez grandes pour le doigt (≈ 44 px recommandés). */
-@media (pointer: coarse) { .topbar__history { min-height: 40px; min-width: 44px; padding: 0 14px; font-size: 14px; } }
-.topbar__help { position: relative; }
+:root[data-density='comfortable'] .topbar__history { min-height: 40px; min-width: 44px; padding: 0 14px; font-size: 14px; }
+.topbar__popover { position: relative; }
+.topbar__popover > button.active { background: var(--accent-soft); color: var(--accent); }
 .save-status { background: transparent; border-color: transparent; color: var(--text-muted); font-size: 12px; }
 .save-status--pending, .save-status--saving { color: var(--key); }
 .save-status--error { color: var(--danger); }
@@ -387,11 +390,9 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-key--group.tl-key--selected { background: #fff; }
 
 /* Cibles tactiles élargies (doigt moins précis qu'un pointeur souris), sans changer le rendu à la souris/stylet fin. */
-@media (pointer: coarse) {
-  .tl-bar__edge { width: 16px; }
-  .tl-key { width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; }
-  .tl-marker { min-width: 24px; height: 22px; line-height: 22px; font-size: 12px; }
-}
+:root[data-density='comfortable'] .tl-bar__edge { width: 16px; }
+:root[data-density='comfortable'] .tl-key { width: 17px; height: 17px; margin: -8.5px 0 0 -8.5px; }
+:root[data-density='comfortable'] .tl-marker { min-width: 24px; height: 22px; line-height: 22px; font-size: 12px; }
 .tl-subrow { height: calc(var(--tl-row-h, 28px) * 0.785); background: var(--subrow-bg); }
 .tl-label--sub { padding-left: 46px; color: var(--text-muted); font-size: 11px; }
 
@@ -408,9 +409,7 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-shot__cut { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 2; touch-action: none; }
 .tl-shot__cut:hover { background: var(--hover-line); }
 .tl-shots__playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); pointer-events: none; z-index: 3; }
-@media (pointer: coarse) {
-  .tl-shot__cut { width: 16px; }
-}
+:root[data-density='comfortable'] .tl-shot__cut { width: 16px; }
 
 .tl-hover-preview {
   position: fixed;
@@ -602,3 +601,59 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .archive-select { list-style: none; margin: 0 0 10px; padding: 0; max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
 .archive-select li { padding: 5px 10px; border-bottom: 1px solid var(--border); }
 .archive-select li:last-child { border-bottom: 0; }
+
+/* ─── Affichage : tablette & commandes tactiles (voir src/components/display.ts) ─── */
+/* Commandes agrandies (`data-density="comfortable"` sur <html> : écran tactile, ou choix dans « Affichage »).
+   Limité aux barres, panneaux et dialogues : les lignes de la timeline gardent leur hauteur. */
+:root[data-density='comfortable'] :is(.topbar, .panel, .canvas__toolbar, .timeline__toolbar, .dialog, .popover, .sketch-toolbox, .home) button { min-height: 36px; }
+:root[data-density='comfortable'] :is(.topbar, .panel, .canvas__toolbar, .timeline__toolbar, .dialog, .popover, .sketch-toolbox) .icon-button { min-width: 36px; }
+:root[data-density='comfortable'] :is(.topbar, .panel, .canvas__toolbar, .timeline__toolbar, .dialog, .popover, .sketch-toolbox) :is(select, input[type='text'], input[type='url'], input:not([type]), textarea) { min-height: 36px; padding: 7px 10px; }
+:root[data-density='comfortable'] .number-field input { min-height: 34px; }
+:root[data-density='comfortable'] input[type='checkbox'] { width: 20px; height: 20px; }
+:root[data-density='comfortable'] input[type='color'] { width: 40px; height: 34px; }
+:root[data-density='comfortable'] input[type='range'] { min-height: 28px; }
+:root[data-density='comfortable'] .checkbox { min-height: 32px; }
+:root[data-density='comfortable'] .asset { padding: 8px 6px; }
+:root[data-density='comfortable'] .selection__handle { width: 22px; height: 22px; border-radius: 4px; }
+:root[data-density='comfortable'] .selection__handle--nw { left: -11px; top: -11px; }
+:root[data-density='comfortable'] .selection__handle--ne { right: -11px; top: -11px; }
+:root[data-density='comfortable'] .selection__handle--sw { left: -11px; bottom: -11px; }
+:root[data-density='comfortable'] .selection__handle--se { right: -11px; bottom: -11px; }
+/* Sans survol possible (doigt), les actions révélées au survol restent visibles. */
+:root[data-density='comfortable'] .asset__buttons { display: flex; }
+@media (hover: none) {
+  .asset__buttons { display: flex; }
+  .project-card__forget { opacity: 1; }
+}
+/* Appui long sur la scène ou la timeline : pas de menu « copier/partager » ni de sélection de texte. */
+.canvas, .timeline, .editor__resize { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Disposition tablette : scène pleine largeur, panneaux latéraux à la demande, barre condensée. */
+.editor--tablet .topbar { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+.editor--tablet .topbar__title { width: auto; flex: 1 1 140px; min-width: 100px; }
+.editor--tablet .topbar__group select { width: 160px; }
+.topbar__toggle.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+@media (max-width: 820px) { .editor--tablet .topbar__label { display: none; } }
+.editor--tablet .editor__main > .panel { min-width: 0; }
+.editor--tablet .timeline__toolbar { flex-wrap: wrap; }
+.editor__resize--tablet { display: flex; align-items: center; justify-content: center; gap: 14px; background: var(--bg-elevated); border-top: 1px solid var(--border); }
+.editor__resize--tablet:hover, .editor__resize--tablet:active { background: var(--bg-elevated); }
+.editor__grip { width: 48px; height: 5px; border-radius: 3px; background: var(--border); }
+.editor__resize--tablet:active .editor__grip { background: var(--accent); }
+.editor__timeline-toggle { padding: 1px 10px; font-size: 12px; min-height: 0 !important; background: transparent; }
+.editor--timeline-closed .timeline { display: none; }
+
+/* Menus et réglages des barres (fermés en touchant ailleurs, pas au survol). */
+.popover--menu { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 260px; max-width: min(360px, calc(100vw - 16px)); max-height: min(75vh, 640px); overflow: auto; }
+.popover--menu .menu-item { text-align: left; }
+.popover--menu .save-status { text-align: left; border-color: var(--border); }
+.popover__title { margin: 8px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.popover__title:first-child { margin-top: 0; }
+.menu-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.display-settings { display: flex; flex-direction: column; gap: 12px; min-width: 240px; }
+.display-settings__group { display: flex; flex-direction: column; gap: 6px; }
+.display-settings__label { font-weight: 600; }
+.display-settings .hint { margin: 0; white-space: normal; }
+.segmented { display: flex; gap: 4px; flex-wrap: wrap; }
+.segmented button { flex: 1; }
+.segmented button.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }

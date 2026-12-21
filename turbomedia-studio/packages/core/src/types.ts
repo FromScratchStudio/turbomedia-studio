@@ -215,6 +215,16 @@ export type BlendMode = (typeof BLEND_MODES)[number];
 export const MEDIA_LOOP_MODES = ['simple', 'loop', 'section'] as const;
 export type MediaLoopMode = (typeof MEDIA_LOOP_MODES)[number];
 
+/**
+ * Orientation de lecture dans le lecteur : comment le spectateur tient son écran. `auto` : l'histoire
+ * s'affiche droite, comme l'appareil est tenu. `landscape` / `portrait` : si l'écran est tenu dans l'autre
+ * sens (téléphone en portrait pour une histoire à lire en paysage, rotation automatique bloquée, page
+ * intégrée…), le lecteur fait pivoter l'histoire d'un quart de tour pour remplir l'écran : on tourne
+ * l'appareil pour lire.
+ */
+export const READING_ORIENTATIONS = ['auto', 'portrait', 'landscape'] as const;
+export type ReadingOrientation = (typeof READING_ORIENTATIONS)[number];
+
 export const TEXT_ALIGNS = ['left', 'center', 'right'] as const;
 export type TextAlign = (typeof TEXT_ALIGNS)[number];
 
@@ -809,6 +819,11 @@ export interface Project {
    * `false` : la fonction n'est pas exposée par le lecteur, quelle que soit la page qui intègre le projet exporté.
    */
   recording?: boolean;
+  /**
+   * Orientation de lecture proposée par défaut sur mobile/tablette (voir `READING_ORIENTATIONS`) ; absent =
+   * `auto`. Le spectateur peut la changer avec le bouton d'orientation du lecteur.
+   */
+  orientation?: Exclude<ReadingOrientation, 'auto'>;
   sequences: Sequence[];
 }
 

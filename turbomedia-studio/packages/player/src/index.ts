@@ -49,6 +49,7 @@ export {
   type RecordingResult,
   type ScreenRecorderOptions,
 } from './record';
+export { effectiveOrientation, frameGeometry, isReadingOrientation, needsQuarterTurn, nextOrientation, ORIENTATION_ICONS, ORIENTATION_LABELS, toFrameLocal } from './orientation';
 export { injectPlayerStyles, injectCatalogStyles, PLAYER_CSS, CATALOG_CSS } from './styles';
 export { mount, autoInit, getPlayer, getCatalog, readDatasetOptions } from './embed';
 export { catalog, TurboMediaCatalog, type CatalogEvent, type CatalogManifest, type CatalogOptions, type CatalogProject } from './catalog';
