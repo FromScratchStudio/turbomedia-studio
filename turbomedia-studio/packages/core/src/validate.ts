@@ -753,7 +753,20 @@ function parseMarker(value: unknown, path: string): Marker {
 
 function parseShot(value: unknown, path: string): Shot {
   const r = Reader.of(value, path);
-  return { id: r.string('id'), start: Math.max(0, Math.round(r.number('start', 0))), title: r.string('title', ''), text: r.string('text', '') };
+  const parseId = (item: unknown, p: string) => {
+    if (typeof item !== 'string') throw new ProjectValidationError(p, 'chaîne attendue');
+    return item;
+  };
+  const linkedLayerIds = [...new Set(r.array('linkedLayerIds', parseId, []))];
+  const linkedGroupIds = [...new Set(r.array('linkedGroupIds', parseId, []))];
+  return {
+    id: r.string('id'),
+    start: Math.max(0, Math.round(r.number('start', 0))),
+    title: r.string('title', ''),
+    text: r.string('text', ''),
+    ...(linkedLayerIds.length > 0 ? { linkedLayerIds } : {}),
+    ...(linkedGroupIds.length > 0 ? { linkedGroupIds } : {}),
+  };
 }
 
 /**

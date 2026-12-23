@@ -37,6 +37,14 @@ function newShot(start: number): Shot {
   return { id: createId(), start, title: '', text: '' };
 }
 
+const uniqueIds = (ids: readonly string[] | undefined): string[] | undefined => {
+  if (!ids || ids.length === 0) return undefined;
+  const unique = [...new Set(ids)];
+  return unique.length > 0 ? unique : undefined;
+};
+
+const mergeIds = (first: readonly string[] | undefined, second: readonly string[] | undefined): string[] | undefined => uniqueIds([...(first ?? []), ...(second ?? [])]);
+
 /** Commence un découpage : un seul plan couvrant toute la séquence (sans effet s'il en existe déjà un). */
 export function startShots(sequence: Sequence): { sequence: Sequence; shot?: Shot } {
   if (sequence.shots.length > 0) return { sequence };
@@ -95,15 +103,28 @@ export function removeShot(sequence: Sequence, shotId: string): Sequence {
   const shots = sequence.shots.filter((s) => s.id !== shotId);
   if (index === 0) {
     const next = shots[0]!;
-    shots[0] = { ...next, start: 0, title: next.title || removed.title, text: joinTexts(removed.text, next.text) };
+    shots[0] = {
+      ...next,
+      start: 0,
+      title: next.title || removed.title,
+      text: joinTexts(removed.text, next.text),
+      linkedLayerIds: mergeIds(removed.linkedLayerIds, next.linkedLayerIds),
+      linkedGroupIds: mergeIds(removed.linkedGroupIds, next.linkedGroupIds),
+    };
   } else {
     const previous = shots[index - 1]!;
-    shots[index - 1] = { ...previous, title: previous.title || removed.title, text: joinTexts(previous.text, removed.text) };
+    shots[index - 1] = {
+      ...previous,
+      title: previous.title || removed.title,
+      text: joinTexts(previous.text, removed.text),
+      linkedLayerIds: mergeIds(previous.linkedLayerIds, removed.linkedLayerIds),
+      linkedGroupIds: mergeIds(previous.linkedGroupIds, removed.linkedGroupIds),
+    };
   }
   return { ...sequence, shots };
 }
 
-export function updateShot(sequence: Sequence, shotId: string, patch: Partial<Pick<Shot, 'title' | 'text'>>): Sequence {
+export function updateShot(sequence: Sequence, shotId: string, patch: Partial<Pick<Shot, 'title' | 'text' | 'linkedLayerIds' | 'linkedGroupIds'>>): Sequence {
   return { ...sequence, shots: sequence.shots.map((s) => (s.id === shotId ? { ...s, ...patch } : s)) };
 }
 
