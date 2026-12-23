@@ -91,13 +91,25 @@ describe('découpage en plans', () => {
 
   it('supprimer un plan le fusionne avec le précédent : durée et texte passent au voisin, rien n’est perdu', () => {
     const sequence = threeShots();
-    const merged = removeShot(sequence, sequence.shots[1]!.id);
+    const withLinks = {
+      ...sequence,
+      shots: sequence.shots.map((shot, index) =>
+        index === 0
+          ? { ...shot, linkedLayerIds: ['layer-a'], linkedGroupIds: ['group-a'] }
+          : index === 1
+            ? { ...shot, linkedLayerIds: ['layer-b'], linkedGroupIds: ['group-b'] }
+            : shot,
+      ),
+    };
+    const merged = removeShot(withLinks, withLinks.shots[1]!.id);
     expect(bounds(merged)).toEqual([
       [0, 5000],
       [5000, 10_000],
     ]);
     expect(merged.shots[0]!.text).toBe('Rue la nuit.\n\nGros plan sur la porte.');
     expect(merged.shots[0]!.title).toBe('Plan large');
+    expect(merged.shots[0]!.linkedLayerIds).toEqual(['layer-a', 'layer-b']);
+    expect(merged.shots[0]!.linkedGroupIds).toEqual(['group-a', 'group-b']);
   });
 
   it('supprimer le premier plan le fusionne avec le suivant, qui reprend le début à 0', () => {
@@ -146,5 +158,34 @@ describe('découpage en plans', () => {
     const legacy = JSON.parse(JSON.stringify(createProject({ title: 'Ancien' })));
     delete legacy.sequences[0].shots;
     expect(parseProject(legacy).sequences[0]!.shots).toEqual([]);
+  });
+
+  it('parse les liens de plans en retirant les doublons', () => {
+    const parsed = parseProject({
+      format: 'turbomedia',
+      version: 1,
+      id: 'p',
+      title: 'Plan lié',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      stage: { width: 1920, height: 1080, background: '#000' },
+      assets: [],
+      customFonts: [],
+      sequenceCoversEnabled: false,
+      sequences: [
+        {
+          id: 's',
+          name: 'S',
+          duration: 1000,
+          background: 'transparent',
+          layers: [],
+          markers: [],
+          groups: [],
+          shots: [{ id: 'shot-1', start: 0, title: '', text: '', linkedLayerIds: ['l1', 'l1', 'l2'], linkedGroupIds: ['g1', 'g1'] }],
+        },
+      ],
+    });
+    expect(parsed.sequences[0]!.shots[0]!.linkedLayerIds).toEqual(['l1', 'l2']);
+    expect(parsed.sequences[0]!.shots[0]!.linkedGroupIds).toEqual(['g1']);
   });
 });

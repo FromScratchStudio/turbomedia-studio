@@ -756,6 +756,10 @@ export interface Shot {
   /** Titre court facultatif (vide = « Plan N »). */
   title: string;
   text: string;
+  /** Calques explicitement liés à ce plan du découpage (références vers `Sequence.layers`). */
+  linkedLayerIds?: string[];
+  /** Groupes explicitement liés à ce plan du découpage (références vers `Sequence.groups`). */
+  linkedGroupIds?: string[];
 }
 
 export interface Sequence {

@@ -193,7 +193,18 @@ function ShotInspector({ shotId }: { shotId: string }) {
   if (!range) return null;
   const previous = ranges[range.index - 1];
   const next = ranges[range.index + 1];
-  const update = (patch: Partial<Pick<Shot, 'title' | 'text'>>) => actions.updateSequence((s) => updateShot(s, shotId, patch));
+  const update = (patch: Partial<Pick<Shot, 'title' | 'text' | 'linkedLayerIds' | 'linkedGroupIds'>>) => actions.updateSequence((s) => updateShot(s, shotId, patch));
+  const linkedLayerIds = new Set(range.shot.linkedLayerIds ?? []);
+  const linkedGroupIds = new Set(range.shot.linkedGroupIds ?? []);
+  const assetLayers = sequence.layers.filter((layer) => layer.assetId);
+  const toggleLayerLink = (layerId: string) => {
+    const nextLinks = linkedLayerIds.has(layerId) ? [...linkedLayerIds].filter((id) => id !== layerId) : [...linkedLayerIds, layerId];
+    update({ linkedLayerIds: nextLinks.length > 0 ? nextLinks : undefined });
+  };
+  const toggleGroupLink = (groupId: string) => {
+    const nextLinks = linkedGroupIds.has(groupId) ? [...linkedGroupIds].filter((id) => id !== groupId) : [...linkedGroupIds, groupId];
+    update({ linkedGroupIds: nextLinks.length > 0 ? nextLinks : undefined });
+  };
   const goTo = (target: ShotRange) => {
     store.selectShot(target.shot.id);
     clock.seek(target.start);
@@ -231,6 +242,38 @@ function ShotInspector({ shotId }: { shotId: string }) {
           />
         </Field>
         <p className="hint">Repère d’édition calé sur la timeline : jamais affiché par le lecteur ni exporté à l’écran.</p>
+      </Section>
+
+      <Section title="Liens assets ↔ découpage">
+        <Field label={`Groupes liés (${linkedGroupIds.size})`}>
+          {sequence.groups.length === 0 ? (
+            <p className="hint">Aucun groupe dans cette séquence.</p>
+          ) : (
+            <>
+              {sequence.groups.map((group) => (
+                <label key={group.id} className="checkbox">
+                  <input type="checkbox" checked={linkedGroupIds.has(group.id)} onChange={() => toggleGroupLink(group.id)} />
+                  🗂 {group.name}
+                </label>
+              ))}
+            </>
+          )}
+        </Field>
+        <Field label={`Calques assets liés (${linkedLayerIds.size})`}>
+          {assetLayers.length === 0 ? (
+            <p className="hint">Aucun calque asset dans cette séquence.</p>
+          ) : (
+            <>
+              {assetLayers.map((layer) => (
+                <label key={layer.id} className="checkbox">
+                  <input type="checkbox" checked={linkedLayerIds.has(layer.id)} onChange={() => toggleLayerLink(layer.id)} />
+                  {ASSET_ICONS[layer.kind]} {layer.name}
+                </label>
+              ))}
+            </>
+          )}
+        </Field>
+        <p className="hint">Assignez plusieurs calques et/ou groupes à ce plan pour relier le découpage aux assets de production.</p>
       </Section>
 
       <Section title="Durée">
