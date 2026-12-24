@@ -47,8 +47,6 @@ import {
   updateMask,
   updatePanel,
   updateRough,
-  updateShot,
-  shotRanges,
   type AnimatableProp,
   type Animated,
   type Asset,
@@ -62,8 +60,6 @@ import {
   type ReadingOrientation,
   type RoughContent,
   type SplashConfig,
-  type Shot,
-  type ShotRange,
   type TextContent,
   type TransitionPreset,
 } from '@turbomedia/core';
@@ -81,6 +77,7 @@ import { AudioEffectsFields } from './AudioEffectsFields';
 import { DeformSection } from './DeformSection';
 import { ClipSection } from './ClipSection';
 import { BindingSection } from './BindingSection';
+import { ShotInspector, ShotLinksSection } from './ShotInspector';
 import { isInRiggedGroup, RigSection } from './RigSection';
 import { BorderSection, CropSection, MaskSection, PanelSection } from './ShapeFields';
 
@@ -177,77 +174,6 @@ export function Inspector() {
         <SequenceInspector />
       )}
     </aside>
-  );
-}
-
-/**
- * Plan du découpage : titre et description (le cœur de la piste), bornes temporelles en lecture seule
- * (on les change en coupant/glissant les coupes dans la timeline, ce qui garde le découpage contigu),
- * navigation d'un plan à l'autre et actions de découpe.
- */
-function ShotInspector({ shotId }: { shotId: string }) {
-  const { actions, clock, store } = useSession();
-  const sequence = useEditor(selectSequence);
-  const ranges = shotRanges(sequence);
-  const range = ranges.find((r) => r.shot.id === shotId);
-  if (!range) return null;
-  const previous = ranges[range.index - 1];
-  const next = ranges[range.index + 1];
-  const update = (patch: Partial<Pick<Shot, 'title' | 'text'>>) => actions.updateSequence((s) => updateShot(s, shotId, patch));
-  const goTo = (target: ShotRange) => {
-    store.selectShot(target.shot.id);
-    clock.seek(target.start);
-  };
-
-  return (
-    <>
-      <header className="panel__header">
-        <h3>
-          🎬 Plan {range.index + 1} / {ranges.length}
-        </h3>
-        <div className="panel__header-actions">
-          <button type="button" className="icon-button" disabled={!previous} onClick={() => previous && goTo(previous)} title="Plan précédent">
-            ◀
-          </button>
-          <button type="button" className="icon-button" disabled={!next} onClick={() => next && goTo(next)} title="Plan suivant">
-            ▶
-          </button>
-          <button type="button" className="icon-button" onClick={() => actions.deleteSelection()} title="Supprimer ce plan (fusionné avec son voisin, texte conservé — Suppr)">
-            🗑
-          </button>
-        </div>
-      </header>
-
-      <Section title="Description">
-        <Field label="Titre">
-          <TextField value={range.shot.title} placeholder={`Plan ${range.index + 1}`} onCommit={(title) => update({ title: title.trim() })} />
-        </Field>
-        <Field label="Description du plan / de la scène">
-          <TextField
-            value={range.shot.text}
-            multiline
-            placeholder="Cadrage, action, personnages, décor, dialogue, son, intention…"
-            onCommit={(text) => update({ text })}
-          />
-        </Field>
-        <p className="hint">Repère d’édition calé sur la timeline : jamais affiché par le lecteur ni exporté à l’écran.</p>
-      </Section>
-
-      <Section title="Durée">
-        <p className="hint">
-          {formatTime(range.start)} → {formatTime(range.end)} ({formatTime(range.end - range.start)})
-        </p>
-        <div className="button-row">
-          <button type="button" onClick={() => clock.seek(range.start)} title="Placer la tête de lecture au début du plan">
-            ⇤ Début du plan
-          </button>
-          <button type="button" onClick={() => actions.splitShotAtPlayhead()} title="Couper le plan à la tête de lecture (K)">
-            ✂ Couper ici
-          </button>
-        </div>
-        <p className="hint">Glissez la bordure gauche d’un plan dans la piste « Découpage » pour déplacer la coupe ; l’outil 🪒 Lame coupe aussi sur cette piste.</p>
-      </Section>
-    </>
   );
 }
 
@@ -416,6 +342,8 @@ function GroupInspector({ group }: { group: Group }) {
           </div>
         ))}
       </Section>
+
+      <ShotLinksSection target={{ kind: 'group', id: group.id }} />
     </>
   );
 }
@@ -957,6 +885,8 @@ function LayerInspector({ layer }: { layer: Layer }) {
       {isMedia && (
         <AudioEffectsFields effects={getAudioEffects(layer)} onChange={(fn) => update((l) => updateAudioEffects(l, fn))} />
       )}
+
+      <ShotLinksSection target={{ kind: 'layer', id: layer.id }} />
     </>
   );
 }

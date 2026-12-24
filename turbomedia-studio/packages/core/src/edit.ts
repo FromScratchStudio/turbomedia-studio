@@ -545,7 +545,10 @@ export function reorderLayer(sequence: Sequence, layerId: string, direction: 'fo
  */
 function detachFromGroup(layer: Layer, groups: readonly Group[]): Layer {
   const group = layer.groupId ? groups.find((g) => g.id === layer.groupId) : undefined;
-  return { ...(group ? bakeGroupIntoLayer(layer, group) : layer), groupId: undefined };
+  const detached: Layer = { ...(group ? bakeGroupIntoLayer(layer, group) : layer), groupId: undefined };
+  // Liens au découpage hérités du groupe : reportés sur le calque, qui reste ainsi dans les mêmes plans.
+  if (group?.shotIds?.length) detached.shotIds = [...new Set([...(layer.shotIds ?? []), ...group.shotIds])];
+  return detached;
 }
 
 /**

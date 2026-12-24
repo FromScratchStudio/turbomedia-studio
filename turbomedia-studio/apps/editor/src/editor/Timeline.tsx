@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ANIMATABLE_PROPS,
   isAnimated,
@@ -8,8 +8,13 @@ import {
   moveLayerInTime,
   moveLayerKeyframe,
   moveShotStart,
+  effectiveShotIds,
+  setShotLink,
   shotLabel,
   shotRanges,
+  shotSlugline,
+  SHOT_FRAMING_LABELS,
+  SHOT_STATUS_LABELS,
   reorderGroup,
   reorderLayer,
   removeLayerFromGroup,
@@ -25,9 +30,11 @@ import {
   type Group,
   type Layer,
   type Sequence,
+  type ShotLinkTarget,
 } from '@turbomedia/core';
 import { startDrag } from '../components/drag';
 import { NumberField } from '../components/fields';
+import { notify } from '../components/notify';
 import { ASSET_ICONS, formatTime } from '../components/format';
 import { PINCH_SLOP, twoFingers } from '../components/touch';
 import { selectSequence, useAssetUrlsVersion, useClock, useEditor, useSession, useThumbnailsVersion, type EditorSession } from '../state/context';
@@ -116,6 +123,41 @@ function recordedDrag(session: EditorSession, e: ReactPointerEvent, onMove: (dx:
       onMove(dx, ev);
     },
     (moved) => onEnd?.(moved),
+  );
+}
+
+/** Type MIME du glisser-déposer d'un calque/groupe (par son nom) vers un plan de la piste « Découpage », pour l'y lier. */
+const SHOT_LINK_MIME = 'application/x-turbomedia-shot-link';
+
+/** Rend le libellé d'une ligne glissable vers un plan (lien au découpage) — souris/stylet, le tactile passe par l'inspecteur. */
+function shotLinkDragProps(target: ShotLinkTarget, enabled: boolean) {
+  if (!enabled) return {};
+  return {
+    draggable: true,
+    onDragStart: (e: ReactDragEvent) => {
+      e.dataTransfer.setData(SHOT_LINK_MIME, JSON.stringify(target));
+      e.dataTransfer.effectAllowed = 'link';
+    },
+  };
+}
+
+/**
+ * Contexte « découpage » transmis aux lignes de la timeline : numéro affiché de chaque plan (badges des
+ * barres) et plan sélectionné dont on met les éléments liés en évidence (`null` si aucun plan n'est
+ * sélectionné ou s'il n'a encore aucun lien — rien n'est alors estompé).
+ */
+interface ShotContext {
+  numbers: ReadonlyMap<string, number>;
+  focusShotId: string | null;
+}
+
+function ShotBadge({ ids, numbers }: { ids: readonly string[] | undefined; numbers: ReadonlyMap<string, number> }) {
+  const shown = (ids ?? []).map((id) => numbers.get(id)).filter((n): n is number => n !== undefined).sort((a, b) => a - b);
+  if (shown.length === 0) return null;
+  return (
+    <span className="tl-bar__shots" title={`Lié au${shown.length > 1 ? 'x' : ''} plan${shown.length > 1 ? 's' : ''} ${shown.join(', ')} du découpage`}>
+      🎬 {shown.join(',')}
+    </span>
   );
 }
 
@@ -246,6 +288,10 @@ export function Timeline() {
 
   const layersFrontFirst = [...sequence.layers].reverse();
   const rows = buildTimelineRows(layersFrontFirst, sequence.groups);
+  const selectedShotId = useEditor((s) => s.selectedShotId);
+  const shotNumbers = useMemo(() => new Map(shotRanges(sequence).map((r) => [r.shot.id, r.index + 1])), [sequence]);
+  const focusHasLinks = !!selectedShotId && (sequence.layers.some((l) => l.shotIds?.includes(selectedShotId)) || sequence.groups.some((g) => g.shotIds?.includes(selectedShotId)));
+  const shotContext: ShotContext = { numbers: shotNumbers, focusShotId: focusHasLinks ? selectedShotId : null };
 
   return (
     <section className="timeline">
@@ -307,6 +353,7 @@ export function Timeline() {
                 razorActive={razorActive}
                 expandedLayerIds={expanded}
                 onToggleLayerExpanded={toggleExpanded}
+                shots={shotContext}
               />
             ) : (
               <LayerRows
@@ -319,6 +366,7 @@ export function Timeline() {
                 isFront={i === 0}
                 isBack={i === rows.length - 1}
                 razorActive={razorActive}
+                shots={shotContext}
               />
             ),
           )}
@@ -431,8 +479,36 @@ function ShotTrack({ sequence, scale, razorActive }: { sequence: Sequence; scale
   const session = useSession();
   const { store, clock, actions } = session;
   const selectedShotId = useEditor((s) => s.selectedShotId);
+  const selectedLayerId = useEditor((s) => s.selectedLayerId);
+  const selectedGroupId = useEditor((s) => s.selectedGroupId);
   const [expanded, setExpanded] = useState(() => localStorage.getItem(SHOT_TRACK_EXPANDED_KEY) !== '0');
+  const [dropShotId, setDropShotId] = useState<string | null>(null);
   const ranges = shotRanges(sequence);
+  // Plans de l'élément sélectionné dans la timeline (liens hérités du groupe compris), mis en évidence.
+  const selectedLayer = selectedLayerId ? sequence.layers.find((l) => l.id === selectedLayerId) : undefined;
+  const highlighted = new Set(
+    selectedGroupId ? (sequence.groups.find((g) => g.id === selectedGroupId)?.shotIds ?? []) : selectedLayer ? effectiveShotIds(sequence, selectedLayer) : [],
+  );
+  const linkCount = (shotId: string) => {
+    const groups = sequence.groups.filter((g) => g.shotIds?.includes(shotId));
+    return sequence.layers.filter((l) => l.shotIds?.includes(shotId) || groups.some((g) => g.id === l.groupId)).length;
+  };
+
+  const onDragOver = (e: ReactDragEvent, shotId: string) => {
+    if (!e.dataTransfer.types.includes(SHOT_LINK_MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'link';
+    if (dropShotId !== shotId) setDropShotId(shotId);
+  };
+  const onDrop = (e: ReactDragEvent, shotId: string, label: string) => {
+    setDropShotId(null);
+    const raw = e.dataTransfer.getData(SHOT_LINK_MIME);
+    if (!raw) return;
+    e.preventDefault();
+    const target = JSON.parse(raw) as ShotLinkTarget;
+    actions.updateSequence((s) => setShotLink(s, target, shotId, true));
+    notify(`Lié au plan « ${label} ».`);
+  };
 
   const toggleExpanded = () =>
     setExpanded((value) => {
@@ -481,19 +557,54 @@ function ShotTrack({ sequence, scale, razorActive }: { sequence: Sequence; scale
       </div>
       <div className="tl-track" onPointerDown={(e) => e.button === 0 && ranges.length === 0 && actions.startShots()}>
         {ranges.length === 0 && <span className="tl-shots__empty">Cliquez ici pour commencer un découpage de la séquence en plans (repères d’édition, jamais affichés au lecteur)</span>}
-        {ranges.map((range) => (
-          <div
-            key={range.shot.id}
-            className={`tl-shot${range.shot.id === selectedShotId ? ' tl-shot--selected' : ''}${range.index % 2 ? ' tl-shot--alt' : ''}${razorActive ? ' tl-bar--razor' : ''}`}
-            style={{ left: scale.toPx(range.start), width: Math.max(2, scale.toPx(range.end - range.start)) }}
-            onPointerDown={(e) => onShotPointerDown(e, range.shot.id)}
-            title={`${shotLabel(range)} — ${formatTime(range.start)} → ${formatTime(range.end)}${range.shot.text ? `\n\n${range.shot.text}` : ''}`}
-          >
-            {range.index > 0 && <span className="tl-shot__cut" onPointerDown={(e) => dragCut(e, range.shot.id, range.start)} />}
-            <span className="tl-shot__title">{shotLabel(range)}</span>
-            {expanded && range.shot.text && <span className="tl-shot__text">{range.shot.text}</span>}
-          </div>
-        ))}
+        {ranges.map((range) => {
+          const { shot } = range;
+          const label = shotLabel(range);
+          const links = linkCount(shot.id);
+          const framing = shot.framing ? SHOT_FRAMING_LABELS[shot.framing] : undefined;
+          const status = shot.status ? SHOT_STATUS_LABELS[shot.status] : undefined;
+          const slugline = shotSlugline(shot);
+          const meta = [slugline, shot.characters?.join(', '), shot.mood].filter(Boolean).join(' · ');
+          const tooltip = [
+            `${label} — ${formatTime(range.start)} → ${formatTime(range.end)}`,
+            [framing?.label, status && `Statut : ${status.label}`].filter(Boolean).join(' · '),
+            meta,
+            shot.goal && `Objectif : ${shot.goal}`,
+            shot.text,
+            links ? `🔗 ${links} calque${links > 1 ? 's' : ''} lié${links > 1 ? 's' : ''}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+          return (
+            <div
+              key={shot.id}
+              className={`tl-shot${shot.id === selectedShotId ? ' tl-shot--selected' : ''}${range.index % 2 ? ' tl-shot--alt' : ''}${razorActive ? ' tl-bar--razor' : ''}${highlighted.has(shot.id) ? ' tl-shot--linked' : ''}${dropShotId === shot.id ? ' tl-shot--drop' : ''}`}
+              style={{ left: scale.toPx(range.start), width: Math.max(2, scale.toPx(range.end - range.start)) }}
+              onPointerDown={(e) => onShotPointerDown(e, shot.id)}
+              onDragOver={(e) => onDragOver(e, shot.id)}
+              onDragLeave={() => setDropShotId((id) => (id === shot.id ? null : id))}
+              onDrop={(e) => onDrop(e, shot.id, label)}
+              title={tooltip}
+            >
+              {range.index > 0 && <span className="tl-shot__cut" onPointerDown={(e) => dragCut(e, shot.id, range.start)} />}
+              <span className="tl-shot__title">
+                {status && <span className="tl-shot__status" style={{ background: status.color }} />}
+                {framing && <span className="tl-shot__framing">{framing.short}</span>}
+                <span className="tl-shot__name">{label}</span>
+                {links > 0 && <span className="tl-shot__links">🔗{links}</span>}
+              </span>
+              {expanded && meta && <span className="tl-shot__meta">{meta}</span>}
+              {expanded && shot.text && <span className="tl-shot__text">{shot.text}</span>}
+              {shot.palette && (
+                <span className="tl-shot__palette">
+                  {shot.palette.map((color, i) => (
+                    <span key={i} style={{ background: color }} />
+                  ))}
+                </span>
+              )}
+            </div>
+          );
+        })}
         <ShotTrackPlayhead scale={scale} />
       </div>
     </div>
@@ -519,9 +630,16 @@ interface LayerRowsProps {
   razorActive: boolean;
   /** Présent si ce calque appartient à un groupe (voir `GroupRows`) : remplace les boutons d'avancer/reculer — casseraient la contiguïté du groupe — par un retrait du groupe, et teinte le bord de la ligne. */
   group?: Group;
+  shots: ShotContext;
 }
 
-function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack, razorActive, group }: LayerRowsProps) {
+/** Classe de mise en évidence d'une ligne vis-à-vis du plan sélectionné (voir `ShotContext`). */
+function shotFocusClass(focusShotId: string | null, linked: (shotId: string) => boolean): string {
+  if (!focusShotId) return '';
+  return linked(focusShotId) ? ' tl-row--shot-linked' : ' tl-row--shot-dim';
+}
+
+function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, isBack, razorActive, group, shots }: LayerRowsProps) {
   const session = useSession();
   const { store, clock, actions } = session;
   const selectedLayerId = useEditor((s) => s.selectedLayerId);
@@ -604,10 +722,15 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
   return (
     <>
       <div
-        className={`tl-row tl-layer${selected ? ' tl-layer--selected' : ''}${layer.visible ? '' : ' tl-layer--hidden'}${multiSelected ? ' tl-layer--multi-selected' : ''}${group ? ' tl-layer--grouped' : ''}`}
+        className={`tl-row tl-layer${selected ? ' tl-layer--selected' : ''}${layer.visible ? '' : ' tl-layer--hidden'}${multiSelected ? ' tl-layer--multi-selected' : ''}${group ? ' tl-layer--grouped' : ''}${shotFocusClass(shots.focusShotId, (id) => !!layer.shotIds?.includes(id) || !!group?.shotIds?.includes(id))}`}
         style={group ? { boxShadow: `inset 3px 0 0 ${group.color}` } : undefined}
       >
-        <div className="tl-label" onPointerDown={onLabelPointerDown} title="Clic : sélectionner — Ctrl/Maj+clic : ajouter à la sélection multiple (pour grouper)">
+        <div
+          className="tl-label"
+          onPointerDown={onLabelPointerDown}
+          title={`Clic : sélectionner — Ctrl/Maj+clic : ajouter à la sélection multiple (pour grouper)${shots.numbers.size ? ' — glisser sur un plan du découpage pour l’y lier' : ''}`}
+          {...shotLinkDragProps({ kind: 'layer', id: layer.id }, shots.numbers.size > 0)}
+        >
           <button type="button" className="tl-expand" onClick={onToggleExpanded} disabled={animatedProps.length === 0} title="Afficher les pistes animées">
             {animatedProps.length === 0 ? '' : expanded ? '▾' : '▸'}
           </button>
@@ -658,6 +781,7 @@ function LayerRows({ layer, asset, scale, expanded, onToggleExpanded, isFront, i
           >
             <LayerThumb thumb={thumb} />
             <span className="tl-bar__edge tl-bar__edge--start" onPointerDown={(e) => dragBar(e, 'start')} />
+            <ShotBadge ids={layer.shotIds} numbers={shots.numbers} />
             <span className="tl-bar__label">{layer.name}</span>
             <span className="tl-bar__edge tl-bar__edge--end" onPointerDown={(e) => dragBar(e, 'end')} />
             {razorActive && razorX !== null && <span className="tl-bar__razor-line" style={{ left: razorX }} />}
@@ -708,6 +832,7 @@ interface GroupRowsProps {
   razorActive: boolean;
   expandedLayerIds: ReadonlySet<string>;
   onToggleLayerExpanded: (id: string) => void;
+  shots: ShotContext;
 }
 
 /**
@@ -715,7 +840,7 @@ interface GroupRowsProps {
  * de ses calques via `LayerRows` (leurs boutons d'avancer/reculer sont alors remplacés — voir
  * `LayerRowsProps.group` — pour ne jamais casser la contiguïté du groupe dans `Sequence.layers`).
  */
-function GroupRows({ group, members, assetById, scale, isFront, isBack, razorActive, expandedLayerIds, onToggleLayerExpanded }: GroupRowsProps) {
+function GroupRows({ group, members, assetById, scale, isFront, isBack, razorActive, expandedLayerIds, onToggleLayerExpanded, shots }: GroupRowsProps) {
   const session = useSession();
   const { store, actions, clock } = session;
   const selectedGroupId = useEditor((s) => s.selectedGroupId);
@@ -773,8 +898,10 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
 
   return (
     <>
-      <div className={`tl-row tl-group${selected ? ' tl-group--selected' : ''}`}>
-        <div className="tl-label" onPointerDown={() => store.selectGroup(group.id)}>
+      <div
+        className={`tl-row tl-group${selected ? ' tl-group--selected' : ''}${shotFocusClass(shots.focusShotId, (id) => !!group.shotIds?.includes(id) || members.some((l) => l.shotIds?.includes(id)))}`}
+      >
+        <div className="tl-label" onPointerDown={() => store.selectGroup(group.id)} {...shotLinkDragProps({ kind: 'group', id: group.id }, shots.numbers.size > 0)}>
           <button
             type="button"
             className="tl-expand"
@@ -825,6 +952,7 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
             style={{ left: scale.toPx(groupStart), width: Math.max(4, scale.toPx(groupEnd - groupStart)), borderColor: group.color }}
             onPointerDown={dragGroupBar}
           >
+            <ShotBadge ids={group.shotIds} numbers={shots.numbers} />
             <span className="tl-bar__label">
               🗂 {group.name} ({members.length})
             </span>
@@ -854,6 +982,7 @@ function GroupRows({ group, members, assetById, scale, isFront, isBack, razorAct
             isBack={false}
             razorActive={razorActive}
             group={group}
+            shots={shots}
           />
         ))}
     </>
