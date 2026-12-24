@@ -21,7 +21,7 @@ import { channelExists, type ChannelHost } from './deform/channels';
 import { isRoughBlendMode, isRoughTool, normalizeBrushParams, resolveBrush, ROUGH_MAX_LAYERS, type RoughCustomBrush } from './roughBrushes';
 import { layersBox } from './group';
 import { requiredFormatVersion } from './version';
-import { normalizeShots } from './shots';
+import { cleanShot, normalizeShots, sanitizeShotIds } from './shots';
 import {
   ANIMATABLE_PROPS,
   ASSET_TYPES,
@@ -69,6 +69,13 @@ import {
   type Shape,
   type Skeleton,
   type Shot,
+  SHOT_ANGLES,
+  SHOT_FRAMINGS,
+  SHOT_MOVEMENTS,
+  SHOT_SETTINGS,
+  SHOT_STATUSES,
+  SHOT_TEXT_FIELDS,
+  SHOT_TIMES_OF_DAY,
   type SplashConfig,
   type Stage,
   type TextContent,
@@ -720,6 +727,9 @@ function parseLayer(value: unknown, path: string, stage: Stage, assetIds: Set<st
   // Tolérant : un `groupId` qui ne référence plus un groupe connu (fichier corrompu/édité à la main) est simplement ignoré, pas rejeté.
   const groupId = r.optionalString('groupId');
   if (groupId && groupIds.has(groupId)) layer.groupId = groupId;
+  // Liens au découpage : vérifiés contre les plans de la séquence une fois ceux-ci lus (voir `parseSequence`).
+  const shotIds = stringList(r.raw('shotIds'));
+  if (shotIds.length > 0) layer.shotIds = shotIds;
   const bindReader = r.child('bind');
   if (bindReader && layer.groupId) {
     // Os vérifiés une fois les groupes lus (voir `resolveBindings`).
@@ -751,9 +761,38 @@ function parseMarker(value: unknown, path: string): Marker {
   return { id: r.string('id'), t: Math.max(0, r.number('t')), label: r.string('label', '') };
 }
 
+/** Tableau de chaînes, tolérant : absent ou mal formé = vide, éléments non textuels ignorés. */
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+const SHOT_CHOICE_FIELDS = {
+  framing: SHOT_FRAMINGS,
+  angle: SHOT_ANGLES,
+  movement: SHOT_MOVEMENTS,
+  setting: SHOT_SETTINGS,
+  timeOfDay: SHOT_TIMES_OF_DAY,
+  status: SHOT_STATUSES,
+} as const;
+
+/**
+ * Fiche du plan (voir `ShotDetails`) : purement éditoriale, donc lue avec tolérance — une valeur de
+ * mauvais type ou inconnue (fichier d'une version future, édité à la main) est ignorée, jamais rejetée.
+ */
 function parseShot(value: unknown, path: string): Shot {
   const r = Reader.of(value, path);
-  return { id: r.string('id'), start: Math.max(0, Math.round(r.number('start', 0))), title: r.string('title', ''), text: r.string('text', '') };
+  const shot: Shot & Record<string, unknown> = { id: r.string('id'), start: Math.max(0, Math.round(r.number('start', 0))), title: r.string('title', ''), text: r.string('text', '') };
+  for (const field of SHOT_TEXT_FIELDS) {
+    const v = r.raw(field);
+    if (typeof v === 'string') shot[field] = v;
+  }
+  for (const [field, allowed] of Object.entries(SHOT_CHOICE_FIELDS)) {
+    const v = r.raw(field);
+    if (typeof v === 'string' && (allowed as readonly string[]).includes(v)) shot[field] = v;
+  }
+  shot.characters = stringList(r.raw('characters'));
+  shot.palette = stringList(r.raw('palette'));
+  return cleanShot(shot);
 }
 
 /**
@@ -780,7 +819,18 @@ function parseGroup(r: Reader, members: readonly Layer[]): Group {
     props,
     tracks: parseTracks(r.child('tracks')),
     ...parseGroupRig(r.child('rig')),
+    ...(stringList(r.raw('shotIds')).length > 0 ? { shotIds: stringList(r.raw('shotIds')) } : {}),
   };
+}
+
+/** Ne garde, sur chaque calque/groupe, que les liens vers des plans existants (champ retiré sinon). */
+function resolveShotLinks<T extends { shotIds?: string[] }>(items: T[], known: ReadonlySet<string>): T[] {
+  return items.map((item) => {
+    if (!item.shotIds) return item;
+    const { shotIds, ...rest } = item;
+    const kept = sanitizeShotIds(shotIds, known);
+    return (kept ? { ...rest, shotIds: kept } : rest) as T;
+  });
 }
 
 /** Squelette d'un groupe et ses pistes (canaux validés contre lui, comme pour une image). */
@@ -836,7 +886,9 @@ function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set
   const groupIds = new Set(groupReaders.map((g) => g.string('id')));
   const layers = normalizeGroupContiguity(r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds, groupIds), []));
   const groups = groupReaders.map((g) => parseGroup(g, layers.filter((l) => l.groupId === g.string('id'))));
-  const boundLayers = resolveBindings(layers, groups);
+  const shots = normalizeShots(r.array('shots', parseShot, []));
+  const shotIds = new Set(shots.map((s) => s.id));
+  const boundLayers = resolveShotLinks(resolveBindings(layers, groups), shotIds);
   const sequence: Sequence = {
     id: r.string('id'),
     name: r.string('name', 'Séquence'),
@@ -845,8 +897,11 @@ function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set
     layers: boundLayers,
     markers: r.array('markers', parseMarker, []).sort((a, b) => a.t - b.t),
     // Pas de groupe orphelin : un groupe dont tous les membres ont été ignorés (tolérance ci-dessus) ne doit pas réapparaître vide.
-    groups: groups.filter((g) => layers.some((l) => l.groupId === g.id)),
-    shots: normalizeShots(r.array('shots', parseShot, [])),
+    groups: resolveShotLinks(
+      groups.filter((g) => layers.some((l) => l.groupId === g.id)),
+      shotIds,
+    ),
+    shots,
   };
   const cover = parseCover(r.child('cover'), assetIds);
   if (cover) sequence.cover = cover;

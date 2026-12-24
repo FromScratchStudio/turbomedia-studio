@@ -394,6 +394,13 @@ export interface Layer {
   deform?: LayerDeform;
   /** Rattachement aux os du squelette de son groupe (voir `LayerBinding`, `GroupRig`). */
   bind?: LayerBinding;
+  /**
+   * Plans du découpage (`Shot.id` de sa séquence) auxquels ce calque est lié : relie une partie de la
+   * timeline à une section du découpage. Plusieurs plans possibles (un son qui en traverse plusieurs) ;
+   * absent = aucun lien. Un calque d'un groupe hérite en plus des liens de son groupe (voir
+   * `effectiveShotIds`). Purement éditorial : jamais lu par le player.
+   */
+  shotIds?: string[];
 }
 
 /**
@@ -740,6 +747,8 @@ export interface Group extends Animated {
   originY: number;
   /** Squelette du groupe (cas multicouche, voir `GroupRig`) ; absent = groupe ordinaire. */
   rig?: GroupRig;
+  /** Plans du découpage auxquels le groupe (donc chacun de ses calques) est lié — voir `Layer.shotIds`. */
+  shotIds?: string[];
 }
 
 /**
@@ -749,13 +758,65 @@ export interface Group extends Animated {
  * est le début du plan suivant (ou la fin de la séquence) — ni trou ni chevauchement possibles, on ne
  * fait que couper, déplacer une coupe ou fusionner (voir `splitShotAt`/`moveShotStart`/`removeShot`).
  */
-export interface Shot {
+export interface Shot extends ShotDetails {
   id: string;
   /** Début (ms). Le premier plan commence toujours à 0. */
   start: number;
   /** Titre court facultatif (vide = « Plan N »). */
   title: string;
   text: string;
+}
+
+/** Valeur de plan (échelle de cadrage), du plus large au plus serré. */
+export const SHOT_FRAMINGS = ['extreme-wide', 'wide', 'full', 'american', 'medium', 'medium-close', 'close-up', 'extreme-close-up', 'insert'] as const;
+export type ShotFraming = (typeof SHOT_FRAMINGS)[number];
+/** Angle de prise de vue. */
+export const SHOT_ANGLES = ['eye-level', 'high', 'low', 'overhead', 'dutch', 'pov', 'over-shoulder'] as const;
+export type ShotAngle = (typeof SHOT_ANGLES)[number];
+/** Mouvement de caméra (ou son équivalent animé : parallaxe, zoom dans l'image…). */
+export const SHOT_MOVEMENTS = ['static', 'pan', 'tilt', 'dolly-in', 'dolly-out', 'tracking', 'zoom-in', 'zoom-out', 'handheld', 'parallax'] as const;
+export type ShotMovement = (typeof SHOT_MOVEMENTS)[number];
+/** Intérieur / extérieur, comme en tête d'une scène de scénario. */
+export const SHOT_SETTINGS = ['int', 'ext', 'int-ext'] as const;
+export type ShotSetting = (typeof SHOT_SETTINGS)[number];
+export const SHOT_TIMES_OF_DAY = ['dawn', 'day', 'dusk', 'night'] as const;
+export type ShotTimeOfDay = (typeof SHOT_TIMES_OF_DAY)[number];
+/** Avancement de la production du plan. */
+export const SHOT_STATUSES = ['todo', 'wip', 'review', 'done'] as const;
+export type ShotStatus = (typeof SHOT_STATUSES)[number];
+
+/** Champs texte libres d'un plan (voir `ShotDetails`), dans l'ordre d'affichage. */
+export const SHOT_TEXT_FIELDS = ['goal', 'mood', 'tone', 'location', 'dialogue', 'sound'] as const;
+export type ShotTextField = (typeof SHOT_TEXT_FIELDS)[number];
+
+/**
+ * Fiche d'un plan, en plus de son titre/sa description : informations de mise en scène et de
+ * production, toutes facultatives (champ absent = non renseigné, jamais écrit vide dans le fichier).
+ * Purement éditoriales, comme le plan lui-même : jamais lues par le player.
+ */
+export interface ShotDetails {
+  /** Objectif / intention du plan dans le récit (ce que le lecteur doit comprendre ou ressentir). */
+  goal?: string;
+  /** Ambiance (lumière, atmosphère : « pluvieuse, néons blafards »…). */
+  mood?: string;
+  /** Ton (dramatique, comique, inquiétant…). */
+  tone?: string;
+  /** Décor / lieu. */
+  location?: string;
+  /** Dialogues, voix off, texte à l'écran (bulles, récitatifs). */
+  dialogue?: string;
+  /** Son : musique, bruitages, silence. */
+  sound?: string;
+  framing?: ShotFraming;
+  angle?: ShotAngle;
+  movement?: ShotMovement;
+  setting?: ShotSetting;
+  timeOfDay?: ShotTimeOfDay;
+  status?: ShotStatus;
+  /** Personnages présents (noms libres, sans doublon). */
+  characters?: string[];
+  /** Palette de couleurs dominantes / d'étalonnage (`#rrggbb`). */
+  palette?: string[];
 }
 
 export interface Sequence {

@@ -410,6 +410,43 @@ input[type='checkbox'] { accent-color: var(--accent); }
 .tl-shot__cut:hover { background: var(--hover-line); }
 .tl-shots__playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); pointer-events: none; z-index: 3; }
 :root[data-density='comfortable'] .tl-shot__cut { width: 16px; }
+.tl-shot__title { display: flex; align-items: center; gap: 5px; }
+.tl-shot__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tl-shot__status { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.tl-shot__framing { flex: none; padding: 0 4px; border-radius: 3px; font-size: 9px; font-weight: 700; letter-spacing: .03em; background: var(--surface-faint); border: 1px solid currentColor; opacity: .75; }
+.tl-shot__links { flex: none; margin-left: auto; padding-left: 6px; font-weight: 400; color: var(--text-muted); }
+.tl-shot__meta { color: var(--text-muted); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tl-shot__palette { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; display: flex; pointer-events: none; }
+.tl-shot__palette > span { flex: 1; }
+/* Plan lié à l'élément sélectionné dans la timeline ; plan survolé pendant un glisser-déposer de lien. */
+.tl-shot--linked { border-color: var(--accent); background-image: linear-gradient(var(--accent-soft), var(--accent-soft)); }
+.tl-shot--drop { box-shadow: 0 0 0 2px var(--accent); background-image: linear-gradient(var(--accent-soft), var(--accent-soft)); }
+/* Plan sélectionné : ses éléments liés ressortent, les autres sont estompés. */
+.tl-row--shot-linked > .tl-label { box-shadow: inset -3px 0 0 var(--accent); }
+.tl-row--shot-dim > .tl-track { opacity: .35; }
+.tl-row--shot-dim > .tl-label .tl-name { opacity: .55; }
+.tl-label[draggable='true'] { cursor: grab; }
+.tl-bar__shots { position: relative; z-index: 1; flex: none; margin-left: 2px; padding: 0 4px; border-radius: 3px; font-size: 9px; line-height: 14px; background: rgba(0, 0, 0, 0.45); color: #fff; white-space: nowrap; pointer-events: none; }
+.tl-bar--group .tl-bar__shots { background: var(--accent-soft); color: var(--text); }
+
+/* Inspecteur de plan : liens, personnages, palette. */
+.shot-links { list-style: none; margin: 0 0 6px; padding: 0; }
+.shot-links li { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.shot-links li.shot-links__group { display: block; }
+.shot-links__row { display: flex; align-items: center; gap: 6px; min-height: 22px; }
+.shot-links__group > .shot-links { margin: 0 0 2px 18px; }
+.shot-links__name { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+.shot-links__name:hover { color: var(--accent); }
+.shot-links__present { flex: none; font-size: 9px; color: var(--accent); }
+.tag-list { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.tag-list input { flex: 1; min-width: 140px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; background: var(--surface-faint); }
+.tag button { border: 0; background: transparent; padding: 0 2px; font-size: 10px; color: var(--text-muted); }
+.shot-palette { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.shot-palette__swatch { position: relative; display: inline-flex; }
+.shot-palette__swatch input[type='color'] { width: 32px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.shot-palette__remove { position: absolute; top: -6px; right: -6px; width: 15px; height: 15px; padding: 0; border-radius: 50%; font-size: 8px; line-height: 13px; display: none; }
+.shot-palette__swatch:hover .shot-palette__remove { display: block; }
 
 .tl-hover-preview {
   position: fixed;

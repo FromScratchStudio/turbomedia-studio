@@ -20,6 +20,7 @@ import {
   shotAt,
   shotLabel,
   shotRanges,
+  SHOT_FRAMING_LABELS,
   stageDeltaToLayerDelta,
   updateCrop,
   updateMask,
@@ -1285,9 +1286,10 @@ function ShotCaption() {
   return (
     <button type="button" className="canvas__shot" onClick={() => store.selectShot(range.shot.id)} title="Plan du découpage à la tête de lecture — cliquer pour l’éditer">
       <span className="canvas__shot-label">
-        🎬 {range.index + 1}/{shotRanges(sequence).length} · {shotLabel(range)}
+        🎬 {range.index + 1}/{shotRanges(sequence).length} · {range.shot.framing ? `${SHOT_FRAMING_LABELS[range.shot.framing].short} · ` : ''}
+        {shotLabel(range)}
       </span>
-      <span className="canvas__shot-text">{range.shot.text || 'Pas encore de description.'}</span>
+      <span className="canvas__shot-text">{[range.shot.goal && `🎯 ${range.shot.goal}`, range.shot.text].filter(Boolean).join(' — ') || 'Pas encore de description.'}</span>
     </button>
   );
 }
