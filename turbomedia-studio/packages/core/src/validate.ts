@@ -786,7 +786,7 @@ const STORYBOARD_PLAN_MIN_DURATION = 100;
  * Fiche du plan (voir `ShotDetails`) : purement éditoriale, donc lue avec tolérance — une valeur de
  * mauvais type ou inconnue (fichier d'une version future, édité à la main) est ignorée, jamais rejetée.
  */
-function parseShot(value: unknown, path: string): Shot {
+function parseShot(value: unknown, path: string, assetIds?: Set<string>): Shot {
   const r = Reader.of(value, path);
   const shot: Shot & Record<string, unknown> = { id: r.string('id'), start: Math.max(0, Math.round(r.number('start', 0))), title: r.string('title', ''), text: r.string('text', '') };
   for (const field of SHOT_TEXT_FIELDS) {
@@ -799,10 +799,11 @@ function parseShot(value: unknown, path: string): Shot {
   }
   shot.characters = stringList(r.raw('characters'));
   shot.palette = stringList(r.raw('palette'));
+  if (assetIds) shot.assetIds = stringList(r.raw('assetIds')).filter((id) => assetIds.has(id));
   return cleanShot(shot);
 }
 
-function parseStoryboardPlan(value: unknown, path: string): StoryboardPlan {
+function parseStoryboardPlan(value: unknown, path: string, assetIds: Set<string>): StoryboardPlan {
   const r = Reader.of(value, path);
   const plan: StoryboardPlan & Record<string, unknown> = {
     id: r.string('id'),
@@ -820,6 +821,8 @@ function parseStoryboardPlan(value: unknown, path: string): StoryboardPlan {
   }
   plan.characters = stringList(r.raw('characters'));
   plan.palette = stringList(r.raw('palette'));
+  const planAssetIds = stringList(r.raw('assetIds')).filter((id) => assetIds.has(id));
+  if (planAssetIds.length > 0) plan.assetIds = planAssetIds;
   const links = r.array(
     'links',
     (item, p) => {
@@ -848,33 +851,40 @@ function parseStoryboardPlan(value: unknown, path: string): StoryboardPlan {
     status: plan.status,
     characters: plan.characters,
     palette: plan.palette,
+    assetIds: plan.assetIds,
   });
   const { start: _start, ...details } = cleaned;
   return { ...plan, ...details };
 }
 
-function parseStoryboardScene(value: unknown, path: string): StoryboardScene {
+function parseStoryboardScene(value: unknown, path: string, assetIds: Set<string>): StoryboardScene {
   const r = Reader.of(value, path);
-  return {
+  const scene: StoryboardScene = {
     id: r.string('id'),
     title: r.string('title', 'Scène'),
     synopsis: r.string('synopsis', ''),
-    plans: r.array('plans', parseStoryboardPlan, []),
+    plans: r.array('plans', (item, p) => parseStoryboardPlan(item, p, assetIds), []),
   };
+  const links = stringList(r.raw('assetIds')).filter((id) => assetIds.has(id));
+  if (links.length > 0) scene.assetIds = links;
+  return scene;
 }
 
-function parseStoryboardSequence(value: unknown, path: string): StoryboardSequence {
+function parseStoryboardSequence(value: unknown, path: string, assetIds: Set<string>): StoryboardSequence {
   const r = Reader.of(value, path);
-  return {
+  const sequence: StoryboardSequence = {
     id: r.string('id'),
     title: r.string('title', 'Séquence'),
-    scenes: r.array('scenes', parseStoryboardScene, []),
+    scenes: r.array('scenes', (item, p) => parseStoryboardScene(item, p, assetIds), []),
   };
+  const links = stringList(r.raw('assetIds')).filter((id) => assetIds.has(id));
+  if (links.length > 0) sequence.assetIds = links;
+  return sequence;
 }
 
-function parseStoryboard(r: Reader | undefined): StoryboardScript | undefined {
+function parseStoryboard(r: Reader | undefined, assetIds: Set<string>): StoryboardScript | undefined {
   if (!r) return undefined;
-  const sequences = r.array('sequences', parseStoryboardSequence, []);
+  const sequences = r.array('sequences', (item, p) => parseStoryboardSequence(item, p, assetIds), []);
   return sequences.length > 0 ? { sequences } : undefined;
 }
 
@@ -969,7 +979,7 @@ function parseSequence(value: unknown, path: string, stage: Stage, assetIds: Set
   const groupIds = new Set(groupReaders.map((g) => g.string('id')));
   const layers = normalizeGroupContiguity(r.array('layers', (item, p) => parseLayer(item, p, stage, assetIds, groupIds), []));
   const groups = groupReaders.map((g) => parseGroup(g, layers.filter((l) => l.groupId === g.string('id'))));
-  const shots = normalizeShots(r.array('shots', parseShot, []));
+  const shots = normalizeShots(r.array('shots', (item, p) => parseShot(item, p, assetIds), []));
   const shotIds = new Set(shots.map((s) => s.id));
   const boundLayers = resolveShotLinks(resolveBindings(layers, groups), shotIds);
   const sequence: Sequence = {
@@ -1028,7 +1038,7 @@ export function parseProject(input: unknown): Project {
     sequenceCoversEnabled: r.boolean('sequenceCoversEnabled', false),
     sequences,
   };
-  const storyboard = parseStoryboard(r.child('storyboard'));
+  const storyboard = parseStoryboard(r.child('storyboard'), assetIds);
   if (storyboard) project.storyboard = storyboard;
   const cover = parseCover(r.child('cover'), assetIds);
   if (cover) project.cover = cover;

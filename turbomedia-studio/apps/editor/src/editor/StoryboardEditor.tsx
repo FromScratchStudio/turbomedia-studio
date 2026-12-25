@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  addAsset,
   buildSequencesFromStoryboard,
   createStoryboardPlan,
   createStoryboardScene,
@@ -12,10 +13,12 @@ import {
   SHOT_SETTING_LABELS,
   SHOT_STATUS_LABELS,
   SHOT_TIME_OF_DAY_LABELS,
+  type Asset,
   type StoryboardPlan,
 } from '@turbomedia/core';
 import { Field, NumberField, TextField } from '../components/fields';
-import { notify } from '../components/notify';
+import { notify, notifyError } from '../components/notify';
+import { importFiles } from '../services/assetImport';
 import { useEditor, useSession } from '../state/context';
 
 const FRAMING_OPTIONS = Object.fromEntries(Object.entries(SHOT_FRAMING_LABELS).map(([k, v]) => [k, `${v.short} — ${v.label}`])) as Record<keyof typeof SHOT_FRAMING_LABELS, string>;
@@ -50,19 +53,55 @@ function parseCsv(value: string): string[] | undefined {
   return parsed.length > 0 ? parsed : undefined;
 }
 
+function toggleAsset(list: readonly string[] | undefined, assetId: string): string[] | undefined {
+  const next = list?.includes(assetId) ? list.filter((id) => id !== assetId) : [...(list ?? []), assetId];
+  return next.length > 0 ? next : undefined;
+}
+
+function AssetPicker({
+  label,
+  assets,
+  selectedIds,
+  onToggle,
+}: {
+  label: string;
+  assets: Asset[];
+  selectedIds: readonly string[] | undefined;
+  onToggle: (assetId: string) => void;
+}) {
+  return (
+    <Field label={label}>
+      {assets.length === 0 ? (
+        <p className="hint">Importez des ressources pour pouvoir les associer.</p>
+      ) : (
+        <div className="storyboard__assets">
+          {assets.map((asset) => (
+            <label key={asset.id} className="checkbox">
+              <input type="checkbox" checked={selectedIds?.includes(asset.id) ?? false} onChange={() => onToggle(asset.id)} />
+              {asset.name}
+            </label>
+          ))}
+        </div>
+      )}
+    </Field>
+  );
+}
+
 interface Props {
   onClose: () => void;
   onSwitchToTurbo: () => void;
 }
 
 export function StoryboardEditor({ onClose, onSwitchToTurbo }: Props) {
-  const { store } = useSession();
+  const { store, files, assetUrls } = useSession();
   const project = useEditor((state) => state.project);
   const storyboard = useMemo(() => ensureStoryboardScript(project), [project]);
+  const assetInput = useRef<HTMLInputElement>(null);
   const [selectedSequenceId, setSelectedSequenceId] = useState<string | null>(null);
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [selectedScenes, setSelectedScenes] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     if (!project.storyboard) {
@@ -112,6 +151,45 @@ export function StoryboardEditor({ onClose, onSwitchToTurbo }: Props) {
     }));
   };
 
+  const updateSequence = (recipe: (sequence: NonNullable<typeof selectedSequence>) => NonNullable<typeof selectedSequence>) => {
+    if (!selectedSequence) return;
+    updateStoryboard((script) => ({
+      sequences: script.sequences.map((sequence) => (sequence.id === selectedSequence.id ? recipe(sequence) : sequence)),
+    }));
+  };
+
+  const updateScene = (recipe: (scene: NonNullable<typeof selectedScene>) => NonNullable<typeof selectedScene>) => {
+    if (!selectedSequence || !selectedScene) return;
+    updateStoryboard((script) => ({
+      sequences: script.sequences.map((sequence) =>
+        sequence.id !== selectedSequence.id
+          ? sequence
+          : {
+              ...sequence,
+              scenes: sequence.scenes.map((scene) => (scene.id === selectedScene.id ? recipe(scene) : scene)),
+            },
+      ),
+    }));
+  };
+
+  const importList = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    setImporting(true);
+    try {
+      const { assets, rejected } = await importFiles(Array.from(fileList), files);
+      if (assets.length > 0) {
+        store.updateProject((current) => assets.reduce(addAsset, current));
+        await assetUrls.load(assets);
+        notify(`${assets.length} ressource(s) importée(s)`, 'success');
+      }
+      if (rejected.length > 0) notify(`Format non pris en charge : ${rejected.join(', ')}`, 'error');
+    } catch (error) {
+      notifyError(error, 'Import');
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const generateTurbo = () => {
     const refs = [...selectedScenes].map((key) => {
       const [sequenceId, sceneId] = key.split(':');
@@ -133,6 +211,10 @@ export function StoryboardEditor({ onClose, onSwitchToTurbo }: Props) {
         </div>
         <span className="muted">Mode storyboard</span>
         <div className="spacer" />
+        <button type="button" onClick={() => assetInput.current?.click()} disabled={importing}>
+          {importing ? 'Import…' : 'Importer des ressources'}
+        </button>
+        <input ref={assetInput} type="file" multiple accept="image/*,video/*,audio/*,.html,.htm" hidden onChange={(e) => void importList(e.target.files).finally(() => (e.target.value = ''))} />
         <button type="button" onClick={onSwitchToTurbo}>
           Ouvrir le mode TurboMédia
         </button>
@@ -223,10 +305,10 @@ export function StoryboardEditor({ onClose, onSwitchToTurbo }: Props) {
           ) : (
             <div className="storyboard__fields">
               <Field label="Titre de la scène">
-                <TextField value={selectedScene.title} onCommit={(title) => updateStoryboard((script) => ({ sequences: script.sequences.map((sequence) => (sequence.id !== selectedSequence?.id ? sequence : { ...sequence, scenes: sequence.scenes.map((scene) => (scene.id === selectedScene.id ? { ...scene, title } : scene)) })) }))} />
+                <TextField value={selectedScene.title} onCommit={(title) => updateScene((scene) => ({ ...scene, title }))} />
               </Field>
               <Field label="Synopsis de scène">
-                <TextField value={selectedScene.synopsis} multiline onCommit={(synopsis) => updateStoryboard((script) => ({ sequences: script.sequences.map((sequence) => (sequence.id !== selectedSequence?.id ? sequence : { ...sequence, scenes: sequence.scenes.map((scene) => (scene.id === selectedScene.id ? { ...scene, synopsis } : scene)) })) }))} />
+                <TextField value={selectedScene.synopsis} multiline onCommit={(synopsis) => updateScene((scene) => ({ ...scene, synopsis }))} />
               </Field>
               <Field label="Titre du plan">
                 <TextField value={selectedPlan.title} onCommit={(title) => updatePlan({ title })} />
@@ -275,6 +357,9 @@ export function StoryboardEditor({ onClose, onSwitchToTurbo }: Props) {
               <Field label="Palette (#rrggbb, séparés par des virgules)">
                 <TextField value={csv(selectedPlan.palette)} onCommit={(value) => updatePlan({ palette: parseCsv(value) })} />
               </Field>
+              <AssetPicker label="Assets de séquence" assets={project.assets} selectedIds={selectedSequence?.assetIds} onToggle={(assetId) => updateSequence((sequence) => ({ ...sequence, assetIds: toggleAsset(sequence.assetIds, assetId) }))} />
+              <AssetPicker label="Assets de scène" assets={project.assets} selectedIds={selectedScene.assetIds} onToggle={(assetId) => updateScene((scene) => ({ ...scene, assetIds: toggleAsset(scene.assetIds, assetId) }))} />
+              <AssetPicker label="Assets du plan" assets={project.assets} selectedIds={selectedPlan.assetIds} onToggle={(assetId) => updatePlan({ assetIds: toggleAsset(selectedPlan.assetIds, assetId) })} />
 
               {selectedPlan.links && selectedPlan.links.length > 0 && (
                 <p className="hint">

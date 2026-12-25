@@ -817,6 +817,8 @@ export interface ShotDetails {
   characters?: string[];
   /** Palette de couleurs dominantes / d'étalonnage (`#rrggbb`). */
   palette?: string[];
+  /** Assets associés à ce plan (`Project.assets`). */
+  assetIds?: string[];
 }
 
 export const PROJECT_TYPES = ['turbomedia', 'storyboard'] as const;
@@ -836,12 +838,16 @@ export interface StoryboardScene {
   id: string;
   title: string;
   synopsis: string;
+  /** Assets associés à la scène (`Project.assets`). */
+  assetIds?: string[];
   plans: StoryboardPlan[];
 }
 
 export interface StoryboardSequence {
   id: string;
   title: string;
+  /** Assets associés à la séquence (`Project.assets`). */
+  assetIds?: string[];
   scenes: StoryboardScene[];
 }
 

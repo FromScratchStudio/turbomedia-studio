@@ -31,7 +31,7 @@ export function ensureStoryboardScript(project: Project): StoryboardScript {
   return project.storyboard ?? defaultStoryboardScript();
 }
 
-function shotFromPlan(plan: StoryboardPlan, start: number, fallbackIndex: number): Shot {
+function shotFromPlan(plan: StoryboardPlan, start: number, fallbackIndex: number, inheritedAssetIds: readonly string[]): Shot {
   return cleanShot({
     id: createId(),
     start,
@@ -51,17 +51,19 @@ function shotFromPlan(plan: StoryboardPlan, start: number, fallbackIndex: number
     status: plan.status,
     characters: plan.characters,
     palette: plan.palette,
+    assetIds: [...inheritedAssetIds, ...(plan.assetIds ?? [])],
   });
 }
 
-function sequenceFromScene(scene: StoryboardScene): { sequence: Sequence; links: { planId: string; sequenceId: string; shotId: string }[] } {
+function sequenceFromScene(source: { sequence: StoryboardSequence; scene: StoryboardScene }): { sequence: Sequence; links: { planId: string; sequenceId: string; shotId: string }[] } {
+  const { sequence: storyboardSequence, scene } = source;
   const plans = scene.plans.length > 0 ? scene.plans : [createStoryboardPlan()];
   let time = 0;
   const shots: Shot[] = [];
   const links: { planId: string; sequenceId: string; shotId: string }[] = [];
   for (let i = 0; i < plans.length; i += 1) {
     const plan = plans[i]!;
-    const shot = shotFromPlan(plan, time, i);
+    const shot = shotFromPlan(plan, time, i, [...(storyboardSequence.assetIds ?? []), ...(scene.assetIds ?? [])]);
     shots.push(shot);
     links.push({ planId: plan.id, sequenceId: '', shotId: shot.id });
     time += Math.max(MIN_STORYBOARD_PLAN_DURATION, Math.round(plan.durationMs || DEFAULT_STORYBOARD_PLAN_DURATION));
@@ -79,8 +81,8 @@ export function buildSequencesFromStoryboard(project: Project, selected: readonl
   if (sourceScenes.length === 0) return project;
 
   const linksByPlan = new Map<string, { sequenceId: string; shotId: string }[]>();
-  const generated = sourceScenes.map(({ scene }) => {
-    const { sequence, links } = sequenceFromScene(scene);
+  const generated = sourceScenes.map((source) => {
+    const { sequence, links } = sequenceFromScene(source);
     for (const link of links) {
       const current = linksByPlan.get(link.planId) ?? [];
       current.push({ sequenceId: link.sequenceId, shotId: link.shotId });
