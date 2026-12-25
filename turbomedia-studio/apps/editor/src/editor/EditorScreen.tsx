@@ -23,6 +23,7 @@ import { SamplerDialog } from './SamplerDialog';
 import { bindShortcuts } from './shortcuts';
 import { bindTouchGestures } from './touchGestures';
 import { StageCanvas } from './StageCanvas';
+import { StoryboardEditor } from './StoryboardEditor';
 import { Timeline } from './Timeline';
 import { TopBar, type SidePanel } from './TopBar';
 
@@ -78,6 +79,7 @@ export function togglePanel(panels: Record<SidePanel, boolean>, panel: SidePanel
 
 export function EditorScreen({ opened, mode, onClose }: Props) {
   const { session, autosaver } = useMemo(() => createSession(opened, mode), [opened, mode]);
+  const [editorMode, setEditorMode] = useState<'turbomedia' | 'storyboard'>(() => (opened.project.projectType === 'storyboard' ? 'storyboard' : 'turbomedia'));
   const [overlay, setOverlay] = useState<'preview' | 'export' | 'mixer' | 'sampler' | null>(null);
   const display = useDisplay();
   const tablet = display.layout === 'tablet';
@@ -152,46 +154,51 @@ export function EditorScreen({ opened, mode, onClose }: Props) {
 
   return (
     <SessionProvider session={session}>
-      <div className={className} style={{ gridTemplateRows: `auto minmax(0, 1fr) ${resizeBar}px ${timelineRow}px` }}>
-        <TopBar
-          onClose={close}
-          onPreview={() => setOverlay('preview')}
-          onExport={() => setOverlay('export')}
-          onMixer={() => setOverlay('mixer')}
-          onSampler={() => setOverlay('sampler')}
-          layout={display.layout}
-          panels={panels}
-          onTogglePanel={(panel) => setPanels((p) => togglePanel(p, panel, display.env.width))}
-        />
-        {tablet ? (
-          <div className="editor__main" style={{ gridTemplateColumns: tabletColumns(panels) }}>
-            {panels.assets && <AssetPanel />}
-            <StageCanvas />
-            {panels.inspector && <Inspector />}
-          </div>
-        ) : (
-          <div className="editor__main">
-            <AssetPanel />
-            <StageCanvas />
-            <Inspector />
-          </div>
-        )}
-        {tablet ? (
-          <div className="editor__resize editor__resize--tablet" onPointerDown={timelineOpen ? onResizeTimeline : undefined} title={timelineOpen ? 'Glisser pour redimensionner la timeline' : undefined}>
-            {timelineOpen && <span className="editor__grip" aria-hidden />}
-            <button type="button" className="editor__timeline-toggle" onPointerDown={(e) => e.stopPropagation()} onClick={() => setTimelineOpen((o) => !o)} aria-expanded={timelineOpen}>
-              {timelineOpen ? '▾ Masquer la timeline' : '▴ Afficher la timeline'}
-            </button>
-          </div>
-        ) : (
-          <div className="editor__resize" onPointerDown={onResizeTimeline} title="Glisser pour redimensionner la timeline" />
-        )}
-        <Timeline />
-        {overlay === 'preview' && <PreviewModal onClose={() => setOverlay(null)} />}
-        {overlay === 'export' && <ExportDialog onClose={() => setOverlay(null)} />}
-        {overlay === 'mixer' && <MixerPanel onClose={() => setOverlay(null)} />}
-        {overlay === 'sampler' && <SamplerDialog onClose={() => setOverlay(null)} />}
-      </div>
+      {editorMode === 'storyboard' ? (
+        <StoryboardEditor onClose={close} onSwitchToTurbo={() => setEditorMode('turbomedia')} />
+      ) : (
+        <div className={className} style={{ gridTemplateRows: `auto minmax(0, 1fr) ${resizeBar}px ${timelineRow}px` }}>
+          <TopBar
+            onClose={close}
+            onPreview={() => setOverlay('preview')}
+            onStoryboard={opened.project.storyboard || opened.project.projectType === 'storyboard' ? () => setEditorMode('storyboard') : undefined}
+            onExport={() => setOverlay('export')}
+            onMixer={() => setOverlay('mixer')}
+            onSampler={() => setOverlay('sampler')}
+            layout={display.layout}
+            panels={panels}
+            onTogglePanel={(panel) => setPanels((p) => togglePanel(p, panel, display.env.width))}
+          />
+          {tablet ? (
+            <div className="editor__main" style={{ gridTemplateColumns: tabletColumns(panels) }}>
+              {panels.assets && <AssetPanel />}
+              <StageCanvas />
+              {panels.inspector && <Inspector />}
+            </div>
+          ) : (
+            <div className="editor__main">
+              <AssetPanel />
+              <StageCanvas />
+              <Inspector />
+            </div>
+          )}
+          {tablet ? (
+            <div className="editor__resize editor__resize--tablet" onPointerDown={timelineOpen ? onResizeTimeline : undefined} title={timelineOpen ? 'Glisser pour redimensionner la timeline' : undefined}>
+              {timelineOpen && <span className="editor__grip" aria-hidden />}
+              <button type="button" className="editor__timeline-toggle" onPointerDown={(e) => e.stopPropagation()} onClick={() => setTimelineOpen((o) => !o)} aria-expanded={timelineOpen}>
+                {timelineOpen ? '▾ Masquer la timeline' : '▴ Afficher la timeline'}
+              </button>
+            </div>
+          ) : (
+            <div className="editor__resize" onPointerDown={onResizeTimeline} title="Glisser pour redimensionner la timeline" />
+          )}
+          <Timeline />
+          {overlay === 'preview' && <PreviewModal onClose={() => setOverlay(null)} />}
+          {overlay === 'export' && <ExportDialog onClose={() => setOverlay(null)} />}
+          {overlay === 'mixer' && <MixerPanel onClose={() => setOverlay(null)} />}
+          {overlay === 'sampler' && <SamplerDialog onClose={() => setOverlay(null)} />}
+        </div>
+      )}
     </SessionProvider>
   );
 }

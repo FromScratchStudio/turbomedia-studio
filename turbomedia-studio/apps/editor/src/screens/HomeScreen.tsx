@@ -29,6 +29,11 @@ const MODE_LABELS: Record<StorageMode, { title: string; detail: string }> = {
   indexeddb: { title: 'Cet appareil', detail: 'Stockage interne du navigateur — iPad/Safari, entre autres' },
 };
 
+const PROJECT_TYPE_LABELS = {
+  turbomedia: 'TurboMédia',
+  storyboard: 'Storyboard',
+} as const;
+
 /** Vignette de couverture d'un projet ; chargée à la demande, l'accueil n'attend jamais après elle. */
 function ProjectThumb({ backend, project }: { backend: StorageBackend; project: ProjectRef }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -292,6 +297,7 @@ export function HomeScreen({ backend, availability, onModeChange, onOpen }: Prop
                   <ProjectThumb backend={backend} project={ref} />
                   <span className="project-card__body">
                   <span className="project-card__title">{ref.title}</span>
+                  <span className="project-card__meta">Type : {PROJECT_TYPE_LABELS[ref.projectType ?? 'turbomedia']}</span>
                   <span className="project-card__meta">📁 {ref.location}</span>
                   <span className="project-card__meta">Modifié le {formatDate(ref.updatedAt)}</span>
                   {opening === ref.id && <span className="project-card__meta">Ouverture…</span>}

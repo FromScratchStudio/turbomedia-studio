@@ -31,12 +31,13 @@ interface Props {
   panels?: Record<SidePanel, boolean>;
   onTogglePanel?: (panel: SidePanel) => void;
   onPreview: () => void;
+  onStoryboard?: () => void;
   onExport: () => void;
   onMixer: () => void;
   onSampler: () => void;
 }
 
-export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler, layout = 'desktop', panels, onTogglePanel }: Props) {
+export function TopBar({ onClose, onPreview, onStoryboard, onExport, onMixer, onSampler, layout = 'desktop', panels, onTogglePanel }: Props) {
   const { store, ref, mode, saveNow } = useSession();
   const project = useEditor((s) => s.project);
   const sequence = useEditor(selectSequence);
@@ -130,6 +131,11 @@ export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler, layou
         <button type="button" onClick={onPreview} title="Aperçu">
           ▶<span className="topbar__label"> Aperçu</span>
         </button>
+        {onStoryboard && (
+          <button type="button" onClick={onStoryboard} title="Retourner au storyboard">
+            🧭<span className="topbar__label"> Storyboard</span>
+          </button>
+        )}
         <button type="button" className="primary" onClick={onExport}>
           Exporter
         </button>
@@ -224,6 +230,11 @@ export function TopBar({ onClose, onPreview, onExport, onMixer, onSampler, layou
       <button type="button" onClick={onPreview} title="Aperçu (Ctrl+Entrée)">
         ▶ Aperçu
       </button>
+      {onStoryboard && (
+        <button type="button" onClick={onStoryboard} title="Retourner au storyboard">
+          🧭 Storyboard
+        </button>
+      )}
       <button type="button" className="primary" onClick={onExport}>
         Exporter
       </button>

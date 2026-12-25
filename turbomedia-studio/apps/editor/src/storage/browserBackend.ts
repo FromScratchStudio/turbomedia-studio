@@ -137,7 +137,7 @@ class HandleProjectFiles implements ProjectFiles {
   }
 }
 
-const toRef = ({ id, title, location, updatedAt }: StoredProject): ProjectRef => ({ id, title, location, updatedAt });
+const toRef = ({ id, title, projectType, location, updatedAt }: StoredProject): ProjectRef => ({ id, title, projectType, location, updatedAt });
 
 function requireHandle(target: FolderTarget): FileSystemDirectoryHandle {
   if (target.kind !== 'handle') throw new Error('Le mode navigateur attend un dossier choisi via le sélecteur natif');
@@ -160,14 +160,14 @@ export class BrowserBackend implements StorageBackend {
     }
     await handle.getDirectoryHandle(ASSETS_DIR, { create: true });
     await new HandleProjectFiles(handle).writeText(PROJECT_FILE, serializeProject(project));
-    return this.remember(handle, project.title);
+    return this.remember(handle, project.title, project.projectType);
   }
 
   async importProject(target: FolderTarget): Promise<ProjectRef> {
     const handle = requireHandle(target);
     await ensurePermission(handle);
     const project = await readProjectDocument(new HandleProjectFiles(handle));
-    return this.remember(handle, project.title);
+    return this.remember(handle, project.title, project.projectType);
   }
 
   async openProject(ref: ProjectRef): Promise<OpenedProject> {
@@ -175,7 +175,12 @@ export class BrowserBackend implements StorageBackend {
     if (!stored) throw new Error('Projet introuvable dans ce navigateur');
     await ensurePermission(stored.handle);
     const files = new TrackedFiles(new HandleProjectFiles(stored.handle), stored);
-    return { ref: toRef(stored), files, project: await readProjectDocument(files) };
+    const project = await readProjectDocument(files);
+    if (stored.projectType !== project.projectType) {
+      stored.projectType = project.projectType;
+      await projectStore.put(stored);
+    }
+    return { ref: toRef(stored), files, project };
   }
 
   async loadCover(ref: ProjectRef): Promise<Blob | undefined> {
@@ -190,13 +195,14 @@ export class BrowserBackend implements StorageBackend {
   }
 
   /** Un même dossier (au sens `isSameEntry`) réutilise son entrée existante. */
-  private async remember(handle: FileSystemDirectoryHandle, title: string): Promise<ProjectRef> {
+  private async remember(handle: FileSystemDirectoryHandle, title: string, projectType: Project['projectType']): Promise<ProjectRef> {
     const all = await projectStore.getAll<StoredProject>();
     let existing: StoredProject | undefined;
     for (const p of all) if (await p.handle.isSameEntry(handle)) existing = p;
     const entry: StoredProject = {
       id: existing?.id ?? createId(),
       title,
+      projectType,
       location: handle.name,
       updatedAt: new Date().toISOString(),
       handle,
@@ -225,8 +231,10 @@ class TrackedFiles implements ProjectFiles {
     await this.inner.writeText(path, text);
     if (path !== PROJECT_FILE) return;
     try {
-      const title = (JSON.parse(text) as { title?: unknown }).title;
+      const doc = JSON.parse(text) as { title?: unknown; projectType?: unknown };
+      const title = doc.title;
       if (typeof title === 'string') this.entry.title = title;
+      if (doc.projectType === 'turbomedia' || doc.projectType === 'storyboard') this.entry.projectType = doc.projectType;
     } catch {
       // le titre reste inchangé
     }

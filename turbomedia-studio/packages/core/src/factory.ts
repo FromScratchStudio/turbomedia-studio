@@ -18,27 +18,53 @@ import {
   type Project,
   type RoughContent,
   type RoughSublayer,
+  type StoryboardScript,
   type Sequence,
   type Shape,
   type Stage,
   type TextContent,
+  type ProjectType,
 } from './types';
 
 export const DEFAULT_SEQUENCE_DURATION = 10_000;
 
 export interface NewProjectOptions {
   title: string;
+  projectType?: ProjectType;
   width?: number;
   height?: number;
   background?: string;
 }
 
+const STORYBOARD_PLAN_DURATION = 4_000;
+
+export function createStoryboardScript(): StoryboardScript {
+  return {
+    sequences: [
+      {
+        id: createId(),
+        title: 'Séquence 1',
+        scenes: [
+          {
+            id: createId(),
+            title: 'Scène 1',
+            synopsis: '',
+            plans: [{ id: createId(), title: 'Plan 1', text: '', durationMs: STORYBOARD_PLAN_DURATION }],
+          },
+        ],
+      },
+    ],
+  };
+}
+
 export function createProject(options: NewProjectOptions, now = new Date()): Project {
   const stamp = now.toISOString();
-  return {
+  const projectType = options.projectType ?? 'turbomedia';
+  const project: Project = {
     format: FORMAT_ID,
     version: 1, // un projet neuf n'utilise aucune fonctionnalité v2 (voir `requiredFormatVersion`)
     id: createId(),
+    projectType,
     title: options.title.trim() || 'Sans titre',
     createdAt: stamp,
     updatedAt: stamp,
@@ -52,6 +78,8 @@ export function createProject(options: NewProjectOptions, now = new Date()): Pro
     sequenceCoversEnabled: false,
     sequences: [createSequence('Séquence 1')],
   };
+  if (projectType === 'storyboard') project.storyboard = createStoryboardScript();
+  return project;
 }
 
 export function createSequence(name: string, duration = DEFAULT_SEQUENCE_DURATION): Sequence {

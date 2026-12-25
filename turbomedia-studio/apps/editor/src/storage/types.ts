@@ -7,6 +7,7 @@ export type StorageMode = 'browser' | 'server' | 'indexeddb';
 export interface ProjectRef {
   id: string;
   title: string;
+  projectType?: Project['projectType'];
   /** Description lisible de l'emplacement (chemin complet, nom du dossier, ou libellé fixe en mode `indexeddb`). */
   location: string;
   updatedAt: string;

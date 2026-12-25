@@ -78,6 +78,11 @@ import {
   SHOT_TIMES_OF_DAY,
   type SplashConfig,
   type Stage,
+  PROJECT_TYPES,
+  type StoryboardPlan,
+  type StoryboardScene,
+  type StoryboardScript,
+  type StoryboardSequence,
   type TextContent,
   type Tracks,
 } from './types';
@@ -775,6 +780,8 @@ const SHOT_CHOICE_FIELDS = {
   status: SHOT_STATUSES,
 } as const;
 
+const STORYBOARD_PLAN_MIN_DURATION = 100;
+
 /**
  * Fiche du plan (voir `ShotDetails`) : purement éditoriale, donc lue avec tolérance — une valeur de
  * mauvais type ou inconnue (fichier d'une version future, édité à la main) est ignorée, jamais rejetée.
@@ -793,6 +800,82 @@ function parseShot(value: unknown, path: string): Shot {
   shot.characters = stringList(r.raw('characters'));
   shot.palette = stringList(r.raw('palette'));
   return cleanShot(shot);
+}
+
+function parseStoryboardPlan(value: unknown, path: string): StoryboardPlan {
+  const r = Reader.of(value, path);
+  const plan: StoryboardPlan & Record<string, unknown> = {
+    id: r.string('id'),
+    title: r.string('title', ''),
+    text: r.string('text', ''),
+    durationMs: Math.max(STORYBOARD_PLAN_MIN_DURATION, Math.round(r.number('durationMs', 4_000))),
+  };
+  for (const field of SHOT_TEXT_FIELDS) {
+    const v = r.raw(field);
+    if (typeof v === 'string') plan[field] = v;
+  }
+  for (const [field, allowed] of Object.entries(SHOT_CHOICE_FIELDS)) {
+    const v = r.raw(field);
+    if (typeof v === 'string' && (allowed as readonly string[]).includes(v)) plan[field] = v;
+  }
+  plan.characters = stringList(r.raw('characters'));
+  plan.palette = stringList(r.raw('palette'));
+  const links = r.array(
+    'links',
+    (item, p) => {
+      const link = Reader.of(item, p);
+      return { sequenceId: link.string('sequenceId'), shotId: link.string('shotId') };
+    },
+    [],
+  );
+  if (links.length > 0) plan.links = links;
+  const cleaned = cleanShot({
+    id: plan.id,
+    start: 0,
+    title: plan.title,
+    text: plan.text,
+    goal: plan.goal,
+    mood: plan.mood,
+    tone: plan.tone,
+    location: plan.location,
+    dialogue: plan.dialogue,
+    sound: plan.sound,
+    framing: plan.framing,
+    angle: plan.angle,
+    movement: plan.movement,
+    setting: plan.setting,
+    timeOfDay: plan.timeOfDay,
+    status: plan.status,
+    characters: plan.characters,
+    palette: plan.palette,
+  });
+  const { start: _start, ...details } = cleaned;
+  return { ...plan, ...details };
+}
+
+function parseStoryboardScene(value: unknown, path: string): StoryboardScene {
+  const r = Reader.of(value, path);
+  return {
+    id: r.string('id'),
+    title: r.string('title', 'Scène'),
+    synopsis: r.string('synopsis', ''),
+    plans: r.array('plans', parseStoryboardPlan, []),
+  };
+}
+
+function parseStoryboardSequence(value: unknown, path: string): StoryboardSequence {
+  const r = Reader.of(value, path);
+  return {
+    id: r.string('id'),
+    title: r.string('title', 'Séquence'),
+    scenes: r.array('scenes', parseStoryboardScene, []),
+  };
+}
+
+function parseStoryboard(r: Reader | undefined): StoryboardScript | undefined {
+  if (!r) return undefined;
+  const sequences = r.array('sequences', parseStoryboardSequence, []);
+  return sequences.length > 0 ? { sequences } : undefined;
 }
 
 /**
@@ -935,6 +1018,7 @@ export function parseProject(input: unknown): Project {
     // Recalculée d'après le contenu (voir `requiredFormatVersion`), pas recopiée du fichier.
     version: requiredFormatVersion({ sequences }),
     id: r.string('id'),
+    projectType: r.oneOf('projectType', PROJECT_TYPES, 'turbomedia'),
     title: r.string('title', 'Sans titre'),
     createdAt: r.string('createdAt', now),
     updatedAt: r.string('updatedAt', now),
@@ -944,6 +1028,8 @@ export function parseProject(input: unknown): Project {
     sequenceCoversEnabled: r.boolean('sequenceCoversEnabled', false),
     sequences,
   };
+  const storyboard = parseStoryboard(r.child('storyboard'));
+  if (storyboard) project.storyboard = storyboard;
   const cover = parseCover(r.child('cover'), assetIds);
   if (cover) project.cover = cover;
   const splash = parseSplash(r.child('splash'), assetIds);
