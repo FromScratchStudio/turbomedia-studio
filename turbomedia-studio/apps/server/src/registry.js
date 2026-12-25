@@ -4,7 +4,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 /**
- * @typedef {{ id: string, title: string, location: string, updatedAt: string }} ProjectRef
+ * @typedef {'turbomedia' | 'storyboard'} ProjectType
+ * @typedef {{ id: string, title: string, projectType?: ProjectType, location: string, updatedAt: string }} ProjectRef
  */
 
 /**
@@ -32,7 +33,7 @@ export class ProjectRegistry {
 
   /**
    * Enregistre un dossier projet ; un dossier déjà connu renvoie la référence existante, mise à jour.
-   * @param {{ location: string, title: string }} entry
+   * @param {{ location: string, title: string, projectType?: ProjectType }} entry
    * @returns {Promise<ProjectRef>}
    */
   add(entry) {
@@ -40,10 +41,10 @@ export class ProjectRegistry {
       const now = new Date().toISOString();
       const existing = refs.find((ref) => ref.location === entry.location);
       if (existing) {
-        Object.assign(existing, { title: entry.title, updatedAt: now });
+        Object.assign(existing, { title: entry.title, projectType: entry.projectType, updatedAt: now });
         return existing;
       }
-      const ref = { id: randomUUID(), title: entry.title, location: entry.location, updatedAt: now };
+      const ref = { id: randomUUID(), title: entry.title, projectType: entry.projectType, location: entry.location, updatedAt: now };
       refs.push(ref);
       return ref;
     });
@@ -51,7 +52,7 @@ export class ProjectRegistry {
 
   /**
    * @param {string} id
-   * @param {Partial<Pick<ProjectRef, 'title' | 'updatedAt'>>} patch
+   * @param {Partial<Pick<ProjectRef, 'title' | 'projectType' | 'updatedAt'>>} patch
    */
   update(id, patch) {
     return this.mutate((refs) => {

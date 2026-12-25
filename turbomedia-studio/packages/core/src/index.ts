@@ -4,6 +4,7 @@ export * from './easing';
 export * from './animation';
 export * from './group';
 export * from './shots';
+export * from './storyboard';
 export * from './factory';
 export * from './roughBrushes';
 export * from './validate';

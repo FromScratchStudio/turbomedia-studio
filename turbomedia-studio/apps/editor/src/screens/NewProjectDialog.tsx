@@ -27,6 +27,7 @@ interface Props {
 
 export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
   const [title, setTitle] = useState('Nouvelle séquence');
+  const [projectType, setProjectType] = useState<'turbomedia' | 'storyboard'>('turbomedia');
   const [size, setSize] = useState({ width: 1920, height: 1080 });
   const [subfolder, setSubfolder] = useState(true);
   const [handle, setHandle] = useState<FileSystemDirectoryHandle | null>(null);
@@ -54,7 +55,7 @@ export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
   const create = async () => {
     setBusy(true);
     try {
-      const project = createProject({ title, width: size.width, height: size.height });
+      const project = createProject({ title, projectType, width: size.width, height: size.height });
       onCreated(await backend.createProject(await resolveTarget(), project));
     } catch (error) {
       notifyError(error, 'Création impossible');
@@ -81,6 +82,12 @@ export function NewProjectDialog({ backend, onCreated, onClose }: Props) {
     >
       <Field label="Titre">
         <input autoFocus type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
+      </Field>
+      <Field label="Type de projet">
+        <select value={projectType} onChange={(e) => setProjectType(e.target.value as 'turbomedia' | 'storyboard')}>
+          <option value="turbomedia">TurboMédia (montage et animation)</option>
+          <option value="storyboard">Storyboard (script, séquences, scènes et plans)</option>
+        </select>
       </Field>
       <StageFormatPicker width={size.width} height={size.height} onChange={setSize} />
       <div className="field-row">

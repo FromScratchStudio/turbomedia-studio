@@ -819,6 +819,36 @@ export interface ShotDetails {
   palette?: string[];
 }
 
+export const PROJECT_TYPES = ['turbomedia', 'storyboard'] as const;
+export type ProjectType = (typeof PROJECT_TYPES)[number];
+
+export interface StoryboardPlan extends ShotDetails {
+  id: string;
+  title: string;
+  text: string;
+  /** Durée prévue (ms) pour la conversion en plan de timeline. */
+  durationMs: number;
+  /** Liens vers les plans générés en mode TurboMédia. */
+  links?: { sequenceId: string; shotId: string }[];
+}
+
+export interface StoryboardScene {
+  id: string;
+  title: string;
+  synopsis: string;
+  plans: StoryboardPlan[];
+}
+
+export interface StoryboardSequence {
+  id: string;
+  title: string;
+  scenes: StoryboardScene[];
+}
+
+export interface StoryboardScript {
+  sequences: StoryboardSequence[];
+}
+
 export interface Sequence {
   id: string;
   name: string;
@@ -858,6 +888,8 @@ export interface Project {
   /** Version requise par le contenu (voir `FORMAT_VERSION`, `requiredFormatVersion`). */
   version: FormatVersion;
   id: string;
+  /** Type du projet : storyboard (préparation) ou turbomedia (édition finale). */
+  projectType?: ProjectType;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -885,6 +917,8 @@ export interface Project {
    * `auto`. Le spectateur peut la changer avec le bouton d'orientation du lecteur.
    */
   orientation?: Exclude<ReadingOrientation, 'auto'>;
+  /** Script narratif source, présent surtout pour les projets storyboard. */
+  storyboard?: StoryboardScript;
   sequences: Sequence[];
 }
 

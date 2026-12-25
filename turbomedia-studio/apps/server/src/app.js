@@ -40,14 +40,19 @@ export function createApp({ registry, staticDir, version }) {
     return ref;
   }
 
-  /** @param {string} dir */
-  async function readProjectTitle(dir) {
+  /** @param {string} dir @returns {Promise<{ title: string, projectType: import('./registry.js').ProjectType }>} */
+  async function readProjectInfo(dir) {
     const raw = await readFile(path.join(dir, PROJECT_FILE), 'utf8').catch(() => {
       throw new HttpError(404, `Aucun fichier ${PROJECT_FILE} dans ce dossier`);
     });
     try {
       const doc = JSON.parse(raw);
-      return typeof doc.title === 'string' ? doc.title : path.basename(dir);
+      /** @type {import('./registry.js').ProjectType} */
+      const projectType = doc.projectType === 'storyboard' ? 'storyboard' : 'turbomedia';
+      return {
+        title: typeof doc.title === 'string' ? doc.title : path.basename(dir),
+        projectType,
+      };
     } catch {
       throw new HttpError(422, `${PROJECT_FILE} n'est pas un JSON valide`);
     }
@@ -86,13 +91,14 @@ export function createApp({ registry, staticDir, version }) {
     await writeFile(file, JSON.stringify(body.document, null, 2));
     await mkdir(path.join(dir, ASSETS_DIR), { recursive: true });
     const title = typeof body.document.title === 'string' ? body.document.title : path.basename(dir);
-    sendJson(res, 201, await registry.add({ location: dir, title }));
+    /** @type {import('./registry.js').ProjectType} */
+    const projectType = body.document.projectType === 'storyboard' ? 'storyboard' : 'turbomedia';
+    sendJson(res, 201, await registry.add({ location: dir, title, projectType }));
   });
 
   route('POST', /^\/api\/projects\/import$/, async ({ req, res }) => {
     const dir = requireAbsoluteDir((await readJsonBody(req)).path);
-    const title = await readProjectTitle(dir);
-    sendJson(res, 200, await registry.add({ location: dir, title }));
+    sendJson(res, 200, await registry.add({ location: dir, ...(await readProjectInfo(dir)) }));
   });
 
   route('DELETE', /^\/api\/projects\/([\w-]+)$/, async ({ res, params }) => {
@@ -129,8 +135,12 @@ export function createApp({ registry, staticDir, version }) {
     const file = resolveInside(ref.location, relative);
     await writeStreamAtomic(req, file);
     if (relative === PROJECT_FILE) {
-      const title = await readProjectTitle(ref.location).catch(() => ref.title);
-      await registry.update(ref.id, { title, updatedAt: new Date().toISOString() });
+      const { title, projectType } = await readProjectInfo(ref.location).catch(() => {
+        /** @type {import('./registry.js').ProjectType} */
+        const fallbackType = ref.projectType === 'storyboard' ? 'storyboard' : 'turbomedia';
+        return { title: ref.title, projectType: fallbackType };
+      });
+      await registry.update(ref.id, { title, projectType, updatedAt: new Date().toISOString() });
     }
     res.writeHead(204).end();
   });

@@ -100,8 +100,10 @@ class TrackedIdbFiles implements ProjectFiles {
     await this.inner.writeText(path, text);
     if (path !== PROJECT_FILE) return;
     try {
-      const title = (JSON.parse(text) as { title?: unknown }).title;
+      const doc = JSON.parse(text) as { title?: unknown; projectType?: unknown };
+      const title = doc.title;
       if (typeof title === 'string') this.ref.title = title;
+      if (doc.projectType === 'turbomedia' || doc.projectType === 'storyboard') this.ref.projectType = doc.projectType;
     } catch {
       // le titre reste inchangé
     }
@@ -119,7 +121,7 @@ export class IndexedDbBackend implements StorageBackend {
   }
 
   async createProject(_target: FolderTarget, project: Project): Promise<ProjectRef> {
-    const ref: ProjectRef = { id: project.id, title: project.title, location: 'Cet appareil (IndexedDB)', updatedAt: project.updatedAt };
+    const ref: ProjectRef = { id: project.id, title: project.title, projectType: project.projectType, location: 'Cet appareil (IndexedDB)', updatedAt: project.updatedAt };
     await new IdbProjectFiles(ref.id).writeText(PROJECT_FILE, serializeProject(project));
     await idbProjectStore.put(ref);
     return ref;
@@ -133,7 +135,12 @@ export class IndexedDbBackend implements StorageBackend {
     const stored = await idbProjectStore.get<ProjectRef>(ref.id);
     if (!stored) throw new Error('Projet introuvable dans ce navigateur');
     const files = new TrackedIdbFiles(new IdbProjectFiles(stored.id), stored);
-    return { ref: stored, files, project: await readProjectDocument(files) };
+    const project = await readProjectDocument(files);
+    if (stored.projectType !== project.projectType) {
+      stored.projectType = project.projectType;
+      await idbProjectStore.put(stored);
+    }
+    return { ref: stored, files, project };
   }
 
   loadCover(ref: ProjectRef): Promise<Blob | undefined> {
