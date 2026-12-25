@@ -16,13 +16,17 @@ import {
   type Asset,
   type StoryboardPlan,
 } from '@turbomedia/core';
+import { Dialog } from '../components/Dialog';
 import { Field, NumberField, TextField } from '../components/fields';
+import { ASSET_ICONS } from '../components/format';
 import { notify, notifyError } from '../components/notify';
 import { importFiles } from '../services/assetImport';
-import { useEditor, useSession } from '../state/context';
+import { useAssetUrlsVersion, useEditor, useSession, useThumbnailsVersion } from '../state/context';
+import type { Thumbnail } from '../state/thumbnails';
 
 const FRAMING_OPTIONS = Object.fromEntries(Object.entries(SHOT_FRAMING_LABELS).map(([k, v]) => [k, `${v.short} — ${v.label}`])) as Record<keyof typeof SHOT_FRAMING_LABELS, string>;
 const STATUS_OPTIONS = Object.fromEntries(Object.entries(SHOT_STATUS_LABELS).map(([k, v]) => [k, v.label])) as Record<keyof typeof SHOT_STATUS_LABELS, string>;
+const WAVEFORM_BAR_WIDTH = 0.8;
 
 const sceneKey = (sequenceId: string, sceneId: string) => `${sequenceId}:${sceneId}`;
 
@@ -69,6 +73,10 @@ function AssetPicker({
   selectedIds: readonly string[] | undefined;
   onToggle: (assetId: string) => void;
 }) {
+  const { assetUrls } = useSession();
+  useAssetUrlsVersion();
+  const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
+  const previewUrl = previewAsset ? assetUrls.resolve(previewAsset) : '';
   return (
     <Field label={label}>
       {assets.length === 0 ? (
@@ -76,14 +84,99 @@ function AssetPicker({
       ) : (
         <div className="storyboard__assets">
           {assets.map((asset) => (
-            <label key={asset.id} className="checkbox">
-              <input type="checkbox" checked={selectedIds?.includes(asset.id) ?? false} onChange={() => onToggle(asset.id)} />
-              {asset.name}
-            </label>
+            <AssetChoice
+              key={asset.id}
+              asset={asset}
+              checked={selectedIds?.includes(asset.id) ?? false}
+              onToggle={() => onToggle(asset.id)}
+              onPreview={() => setPreviewAsset(asset)}
+            />
           ))}
         </div>
       )}
+      {previewAsset && (
+        <AssetPreviewDialog
+          asset={previewAsset}
+          url={previewUrl}
+          onClose={() => setPreviewAsset(null)}
+        />
+      )}
     </Field>
+  );
+}
+
+function useStoryboardAssetThumbnail(asset: Asset): Thumbnail | undefined {
+  const { assetUrls, thumbnails } = useSession();
+  useAssetUrlsVersion();
+  useThumbnailsVersion();
+  const url = assetUrls.resolve(asset);
+
+  useEffect(() => {
+    if (url) thumbnails.ensure(asset, url);
+  }, [asset, thumbnails, url]);
+
+  return thumbnails.resolve(asset);
+}
+
+function AssetChoice({ asset, checked, onToggle, onPreview }: { asset: Asset; checked: boolean; onToggle: () => void; onPreview: () => void }) {
+  const { assetUrls } = useSession();
+  useAssetUrlsVersion();
+  const thumb = useStoryboardAssetThumbnail(asset);
+  const url = assetUrls.resolve(asset);
+  const previewable = (asset.type === 'image' || asset.type === 'video' || asset.type === 'audio') && !!url;
+  return (
+    <div className="storyboard-asset">
+      <button type="button" className="storyboard-asset__thumb" onClick={previewable ? onPreview : undefined} disabled={!previewable} title={previewable ? 'Prévisualiser' : 'Aperçu indisponible'}>
+        {thumb ? (
+          thumb.kind === 'audio' ? (
+            <svg viewBox={`0 0 ${thumb.peaks.length} 100`} preserveAspectRatio="none" aria-hidden>
+              {thumb.peaks.map((peak, i) => (
+                <rect key={i} x={i} y={(100 - Math.max(4, peak * 100)) / 2} width={WAVEFORM_BAR_WIDTH} height={Math.max(4, peak * 100)} />
+              ))}
+            </svg>
+          ) : (
+            <img src={thumb.url} alt="" />
+          )
+        ) : (
+          <span>{ASSET_ICONS[asset.type]}</span>
+        )}
+      </button>
+      <label className="checkbox storyboard-asset__label">
+        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <span title={asset.name}>{asset.name}</span>
+      </label>
+      <button type="button" className="icon-button storyboard-asset__preview" onClick={onPreview} disabled={!previewable} title={previewable ? 'Ouvrir la prévisualisation' : 'Aperçu indisponible'}>
+        👁
+      </button>
+    </div>
+  );
+}
+
+function AssetPreviewDialog({ asset, url, onClose }: { asset: Asset; url: string; onClose: () => void }) {
+  return (
+    <Dialog
+      title={`Aperçu — ${asset.name}`}
+      onClose={onClose}
+      footer={
+        <button type="button" onClick={onClose}>
+          Fermer
+        </button>
+      }
+    >
+      <div className="storyboard-preview">
+        {(asset.type === 'image' || asset.type === 'video' || asset.type === 'audio') && url ? (
+          asset.type === 'image' ? (
+            <img src={url} alt={asset.name} className="storyboard-preview__media" />
+          ) : asset.type === 'video' ? (
+            <video src={url} controls className="storyboard-preview__media" />
+          ) : (
+            <audio src={url} controls className="storyboard-preview__audio" />
+          )
+        ) : (
+          <p className="hint">Aperçu non disponible pour ce type de ressource.</p>
+        )}
+      </div>
+    </Dialog>
   );
 }
 
