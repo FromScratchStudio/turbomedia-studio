@@ -155,6 +155,7 @@ function mergeShots(first: Shot, second: Shot, survivor: 'first' | 'second'): Sh
   }
   merged.characters = [...(first.characters ?? []), ...(second.characters ?? [])];
   merged.palette = [...(first.palette ?? []), ...(second.palette ?? [])];
+  merged.assetIds = [...(first.assetIds ?? []), ...(second.assetIds ?? [])];
   return cleanShot(merged);
 }
 
@@ -184,6 +185,9 @@ export function cleanShot(shot: Shot): Shot {
   const palette = uniqueStrings(shot.palette ?? [], (c) => c.trim().toLowerCase(), (c) => c).filter((c) => HEX_COLOR.test(c));
   if (palette.length > 0) result.palette = palette;
   else delete result.palette;
+  const assetIds = uniqueStrings(shot.assetIds ?? [], (id) => id.trim(), (id) => id);
+  if (assetIds.length > 0) result.assetIds = assetIds;
+  else delete result.assetIds;
   return result;
 }
 

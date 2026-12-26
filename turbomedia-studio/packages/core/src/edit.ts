@@ -720,16 +720,34 @@ export function addAsset(project: Project, asset: Asset): Project {
 /** Retire l'asset, les calques qui l'utilisent, et sa couverture (projet ou séquence) le cas échéant
  *  (le fichier sur disque n'est pas supprimé). */
 export function removeAsset(project: Project, assetId: string): Project {
+  const strip = (ids: readonly string[] | undefined): string[] | undefined => {
+    const next = ids?.filter((id) => id !== assetId) ?? [];
+    return next.length > 0 ? next : undefined;
+  };
   const next: Project = {
     ...project,
     assets: project.assets.filter((a) => a.id !== assetId),
     sequences: project.sequences.map((s) => {
       const layers = s.layers.filter((l) => l.assetId !== assetId);
-      if (s.cover?.assetId !== assetId) return { ...s, layers };
+      const shots = s.shots.map((shot) => ({ ...shot, assetIds: strip(shot.assetIds) }));
+      if (s.cover?.assetId !== assetId) return { ...s, layers, shots };
       const { cover: _cover, ...rest } = s;
-      return { ...rest, layers };
+      return { ...rest, layers, shots };
     }),
   };
+  if (next.storyboard) {
+    next.storyboard = {
+      sequences: next.storyboard.sequences.map((sequence) => ({
+        ...sequence,
+        assetIds: strip(sequence.assetIds),
+        scenes: sequence.scenes.map((scene) => ({
+          ...scene,
+          assetIds: strip(scene.assetIds),
+          plans: scene.plans.map((plan) => ({ ...plan, assetIds: strip(plan.assetIds) })),
+        })),
+      })),
+    };
+  }
   if (next.cover?.assetId === assetId) delete next.cover;
   if (next.splash?.logoAssetId === assetId) return setProjectSplash(next, { ...next.splash, logoAssetId: undefined, logoTint: undefined });
   return next;
