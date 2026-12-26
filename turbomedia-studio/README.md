@@ -35,6 +35,18 @@ Ou servez `apps/editor/dist/` (après `npm run build`) avec n'importe quel serve
 
 L'accueil détecte les modes disponibles et permet de basculer de l'un à l'autre. En `npm run dev`, si le serveur local tourne en parallèle (`npm run serve`), `/api` lui est relayé et les deux modes sont disponibles.
 
+### Mode desktop .NET (standalone)
+
+Portage desktop en C# dans `apps/desktop-dotnet` : shell natif + serveur local C# + éditeur web embarqué.
+
+```bash
+npm run build
+apps/desktop-dotnet/tools/sync-editor-assets.sh
+dotnet run --project apps/desktop-dotnet/TurboMedia.Desktop.csproj
+```
+
+Le détail (architecture, options `--data`, variables d'environnement) est documenté dans `apps/desktop-dotnet/README.md`.
+
 ## Structure du workspace
 
 ```
@@ -46,6 +58,7 @@ packages/
 apps/
   server/   Serveur Node sans dépendance : API fichiers sécurisée, registre des projets, service de l'éditeur
   editor/   Application React (Vite) : accueil, éditeur, aperçu, export
+  desktop-dotnet/  Shell desktop C# (.NET + Photino) + serveur local C# compatible `/api` (embarque `apps/editor/dist`)
 scripts/    Parcours de bout en bout dans Chrome (pilotage DevTools, sans dépendance)
 docs/       Documentation technique et mesures
 ```
